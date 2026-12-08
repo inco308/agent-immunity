@@ -1,0 +1,102 @@
+name: Bug report
+description: The proxy, checker, doctor, benchmark or docs behaved differently from what they document.
+title: "[bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not paste real credentials.** Use fake values such as `sk-test-0000` or the placeholder
+        `[REDACTED]`, and trim policies and upstream catalogs to the smallest excerpt that shows the
+        problem. Issues containing real tokens, passwords, customer data or a full third-party tool
+        catalog may be deleted without reply.
+
+        **Security vulnerabilities do not belong here.** If the problem is a bypass or a leak rather
+        than a wrong result, read [SECURITY.md](https://github.com/inco308/agent-immunity/blob/main/SECURITY.md)
+        first and ask for a private channel instead of posting exploitation details in this public
+        issue tracker.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The observed behaviour, as concretely as you can state it.
+      placeholder: The proxy answered ... to a tools/call that I expected to be allowed.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected instead
+      description: Include the decision code you expected (ALLOW, UNKNOWN_TOOL, ARGUMENTS_DENIED, SENSITIVE_FLOW, ...) if the problem is about a decision.
+    validations:
+      required: true
+
+  - type: textarea
+    id: commands-version
+    attributes:
+      label: Exact command(s) and version
+      description: Paste the commands you ran, unedited apart from redaction. Report the library version with the command below, and say which installer you used (pip, wheel from CI, source checkout).
+      value: |
+        $ python -c "import agent_immunity; print(agent_immunity.__version__)"
+
+        $ ...the command that reproduces it...
+      render: shell
+    validations:
+      required: true
+
+  - type: input
+    id: os-python
+    attributes:
+      label: Operating system and Python version
+      description: For example `Windows 11 10.0.26300, Python 3.12.10` or `Ubuntu 24.04, Python 3.14.4`.
+    validations:
+      required: true
+
+  - type: textarea
+    id: host-client
+    attributes:
+      label: Host / MCP client and upstream server, with versions
+      description: Which client launched the proxy (and its version), plus the upstream MCP server command and version. If the problem does not involve a client, say "none — library/CLI only".
+      placeholder: |
+        Host: Codex CLI 0.xx (or MCP Inspector 2.14.0 mcpdo, or none)
+        Upstream: mcp-server-time 2025.9.25 via uvx
+    validations:
+      required: true
+
+  - type: textarea
+    id: policy-excerpt
+    attributes:
+      label: Minimal redacted policy excerpt
+      description: Only the tool entry or fields involved. Replace every real path, host, command and secret with an obviously fake value; do not attach a production policy.
+      render: json
+    validations:
+      required: false
+
+  - type: textarea
+    id: doctor-output
+    attributes:
+      label: agent-immunity-check output, if relevant
+      description: Output of the policy/catalog check, when the problem is about a policy not matching its upstream. Redact the same way.
+      value: |
+        $ agent-immunity-check --policy policy.json --json
+      render: json
+    validations:
+      required: false
+
+  - type: textarea
+    id: anything-else
+    attributes:
+      label: Anything else
+      description: Logs (redacted), related issues, or what you already ruled out. Note if your host forbids loopback connections — the network tests fail there for environmental reasons, which is not evidence that the proxy blocked anything.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: redaction-confirmation
+    attributes:
+      label: Redaction confirmation
+      description: Required. This repository is public.
+      options:
+        - label: Everything above uses fake or redacted data only — no real credentials, tokens, user data or complete upstream tool catalogs.
+          required: true
