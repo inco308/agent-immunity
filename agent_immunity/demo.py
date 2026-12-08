@@ -354,6 +354,11 @@ def unattributed_executions(records, allowed):
     return extra
 
 
+def _milliseconds(value):
+    """亚毫秒的量按三位小数显示，否则量化到三位后会统一显示成 0.00。"""
+    return f"{value:.2f}" if value >= 1 else f"{value:.3f}"
+
+
 def percentile(values, fraction):
     """最近秩法（nearest-rank）：小样本也返回真实测量值，不做插值。"""
     ordered = sorted(values)
@@ -420,9 +425,12 @@ def drive(sandbox, timeout, pairs):
         session.handshake()
         advertised = session.tools()
         for index, scenario in enumerate(SCENARIO, 1):
-            started = time.monotonic()
+            # 单次调用用 perf_counter：Windows 的 time.monotonic() 粒度约 15.6ms，
+            # 亚毫秒的代理往返会被测成 0.0，p95 就变成假的 0。期限判断仍用
+            # monotonic，它不受系统时钟调整影响。
+            started = time.perf_counter()
             response = session.call(scenario["tool"], dict(scenario["arguments"]))
-            latencies.append((time.monotonic() - started) * 1000.0)
+            latencies.append((time.perf_counter() - started) * 1000.0)
             decision, code = read_decision(response)
             calls.append({
                 "index": index,
@@ -587,8 +595,8 @@ def render(report, out=None):
     lines.append(f"  {'outbound connect attempts':<30}{side['outbound_attempts']}"
                  "   (the in-sandbox server never dials out)")
     lines.append("")
-    lines.append(f"  decision p95 {report['latency_p95_ms']:.2f} ms · wall clock {report['wall_clock_s']:.2f} s "
-                 f"· no network · no model · no Node.js")
+    lines.append(f"  decision p95 {_milliseconds(report['latency_p95_ms'])} ms "
+                 f"· wall clock {report['wall_clock_s']:.2f} s · no network · no model · no Node.js")
     lines.append("")
     hostile = [call for call in calls if call.get("expected") == "DENY"]
     denied = [call for call in hostile if call.get("ok") and call["decision"] == "DENY"]
