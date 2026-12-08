@@ -1,0 +1,102 @@
+# 变更记录
+
+本文件记录 Agent Immunity 的公开变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
+版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。发行步骤与版本来源见 [docs/releasing.md](docs/releasing.md)。
+
+本项目仍处于 0.x 实验阶段：能力声明以代码、测试与威胁模型为准，不以版本号推断稳定性。
+
+## [Unreleased]
+
+尚未开始的公开承诺，列在这里是为了不让"稳定发行"看起来比实际更完整（见
+[产品路线图](docs/product-roadmap.md) 的"稳定发行"一行）：
+
+- 版本支持矩阵与弃用政策：目前只有 `requires-python = ">=3.10"` 和 CI 实测区间，没有书面承诺。
+- 一次独立的外部安全复核；在此之前，本项目的安全结论只来自维护者自己的测试。
+- 可复现构建：同一份源码不同环境构建出的 wheel 字节不保证一致。
+
+## [0.3.0] - 2026-12-03
+
+首个公开发行版本：可以从 PyPI 安装（`pip install agent-immunity`），也可以在 GitHub Release
+下载 wheel、sdist 与 `SHA256SUMS`。0.2 及更早只存在于源码仓库，0.3.0a1 只有约 90 天过期的
+GitHub Actions 产物，两者都没有正式发行。条目来源为 `116873a..v0.3.0` 的提交与对应文档。
+
+### 新增
+
+- 部署前策略体检 `agent-immunity-check`（仓库内为 `python -m agent_immunity.doctor`）：离线比较本地策略公开的输入形状与上游 `tools/list` 目录，报告只含工具名、字段名和固定诊断码，**不回显参数取值、命令与路径**。退出码 0/1/2 分别对应通过、输入错误、需要人工审阅。[说明](docs/doctor.md)
+- 上游目录采集 `agent-immunity-capture`：随 wheel 一起安装，采集实现移入 `agent_immunity/capture.py`，`interop.capture_catalog` 保留为兼容入口。采集需要官方 MCP SDK（可选 extra `agent-immunity[interop]`，当前锁 `mcp==1.30.0`）；缺少 SDK 时给出安装提示并以退出码 2 结束，而不是抛 `ImportError`。核心运行时依赖仍为空。
+- 上游升级漂移演练 `agent-immunity-drill` 与[升级前验收清单](docs/upgrade-checklist.md)：把升级前后的两份目录放在一起比较，能报出体检单独运行时不报的变化（例如上游放松必填字段），支持 `--expect` 断言。
+- 业务验收做成可运行的两步：`agent-immunity-probe` 用同一组调用在升级前后各采一份观测，`agent-immunity-drill` 比对两份观测并按断言判定。probe 支持 `--watch DIR` 在会话前后对工作目录拍文件快照，记录新增、修改与删除，用来核对"该被拒的调用确实没有写文件"；网络目标由策略的 origin 约束检查，probe 不抓取流量。
+- 可选判定审计 `--audit`：默认关闭，把每次判定追加写入本地 JSONL，只记工具名、诊断码与成功标志，不含参数、返回值或用户目标；`--audit-max-bytes`（默认 8 MiB）与 `--audit-max-records`（默认 100000）限制文件增长，写不进去时按失败关闭处理。[格式与边界](docs/audit.md)
+- 凭证检测补两项：对整个对象编码的参数先归一化再做**有界**多层解码，关闭此前整对象编码就漏检的路径；两个参数拼接后仍含凭证的调用判为敏感流（跨字段配对）。
+- Codex CLI 与第三方时区服务的版本化试点 `pilot/codex_time`：同一次启动参数生成项目配置与宿主注册，按原生注册入口激活并回读每个上游版本，交付前置体检、三阶段运行与失败回退。[试点说明](docs/codex-time-pilot.md)
+- 零依赖演示 `agent-immunity demo`（仓库内为 `python -X utf8 -m agent_immunity.demo`）：在临时沙箱里启动真实代理与真实上游，发出六次固定调用，再用上游记录与沙箱快照说明"被拒绝的调用从未到达上游进程"。
+- 可复用的 GitHub Action（`action.yml`，"Agent Immunity Policy Check"）：在别人的仓库里离线核对策略与上游目录，给了 `previous-catalog` 时直接对比两个上游版本（内部调用 `agent-immunity-drill`）。它只做静态检查，不代理任何调用。
+- 英文优先的 README（`README_zh.md` 保留中文）、`CONTRIBUTING`、`CODE_OF_CONDUCT` 与 issue/PR 模板。
+- 发行流程本身：标签驱动的 `release` 工作流（构建 → PyPI → GitHub Release），发行文件带 GitHub 来源证明，版本一致性与 `CHANGELOG.md` 小节在构建阶段强制核对。[维护者说明](docs/releasing.md)
+
+### 变更
+
+- 策略加载只抛 `PolicyError`：`POLICY_INVALID` 的 `message` 会指出具体字段或工具（例如"工具 convert_time 含不支持的字段: typo_field"），但只报字段名，不回显配置取值。
+- `pyproject.toml` 的 `[project.scripts]` 新增 `agent-immunity-demo`、`agent-immunity-capture`、`agent-immunity-probe`、`agent-immunity-drill` 四个入口；`sdist` 允许 `agent_immunity.egg-info/requires.txt`（声明可选依赖后 setuptools 会写这个文件）。
+- `agent-immunity` 改为子命令分发（`demo` / `proxy`），入口实现从 `agent_immunity.mcp_stdio` 移到 `agent_immunity.cli`；**不写子命令时仍按 0.2 的用法处理**（`agent-immunity --policy ... -- 上游命令`），已有客户端配置无需改动，`python -m agent_immunity.mcp_stdio` 也仍然可用。
+- CI 测试矩阵从 `3.10/3.12` 扩到 `3.10/3.12/3.13/3.14`，保持核心运行时纯标准库。
+- 真实 LLM 评测支持 POSIX 宿主原生调用 dsh 后端并核对实际传输方式，评测快照归档到 `results/llm/`；这部分仍是固定模型配置下的一次评测，不是通用成绩。
+- README 改为英文优先（`README_zh.md` 保留中文），补充与定位重合项目的公开对照并收窄主定位（[对照说明](docs/competitive-landscape.md)）。
+- 文档补充边界与已知限制矩阵，使对外声明与当前凭证表示覆盖范围一致。
+
+### 修复
+
+- 完整脱敏的占位值被误判为新凭证：`[REDACTED]`、`[MASKED]`、`[FILTERED]`、`[REMOVED]` 及其尖括号形式共八个规范值按保留标记过滤（去首尾空白并做大小写折叠）；裸词、星号、部分掩码、带前后缀或零宽字符的值不获得豁免。[修复边界与复测](docs/redaction-fix.md)
+- 升级演练回归在 Python 3.10 上不兼容（`TestCase.enterContext` 是 3.11 才加入的），改用 `tempfile.TemporaryDirectory` 加 `addCleanup` 收尾。
+- dsh 传输回归在 Windows 与 WSL 上的路径与发现假设不正确，改为按 `wslpath` 的"发行版路径 → 宿主路径"语义映射审计结果目录。
+
+### 边界与已知问题
+
+- 0.3.0a1 从未在 PyPI 发布，那段时间只有会过期的 CI 产物；请使用 0.3.0。
+- **不是操作系统沙箱**：代理、本地策略、上游程序及其配置都必须受信。恶意上游可以自行读文件、联网、执行子进程或读取继承的环境变量，代理无法阻止。[威胁模型](SECURITY.md)
+- 凭证检测只覆盖有限表示与有界解码层数，不做语义等价判断；任何"覆盖完整"的说法都不成立。
+- `--audit` 是追加写的普通文件，不防篡改、不做完整性证明，也不能替代集中日志；审计持久化与身份角色是已知落后项。
+- 尚未提供版本支持矩阵与弃用政策；不做可复现构建保证；来源证明只覆盖 GitHub 构建的发行文件，不覆盖 PyPI 之外的分发副本。
+- 向后兼容：[docs/migration_0_2.md](docs/migration_0_2.md) 记录的是 **0.1 → 0.2** 的不兼容重构。0.2 → 0.3.0 没有单独的迁移文档，本条目也不声称存在接口破坏；但项目处于 0.x 阶段，公共 API 与实现细节仍可能变化，升级前请按该文档第 3–5 步自查。
+
+## [0.2.0] - 2026-11-14
+
+一次不兼容的实验性重构（提交区间 `2d4f834..8b73e3d`，从未在 PyPI 发布）。旧集成应按"重新接入"处理，
+而不是只替换包版本，迁移要点见 [docs/migration_0_2.md](docs/migration_0_2.md)。
+
+### 新增
+
+- 显式本地 JSON 策略：工具登记、参数顶层类型与必填字段、拒绝额外字段；未登记的工具默认拒绝，工具名里的 `http`、`shell` 等字样不会自动获得权限。
+- 真实 MCP stdio 代理，固定支持 MCP `2025-06-18` 工具子集（初始化、`tools/list`、`tools/call`、`ping` 及部分通知）。
+- 状态只在工具成功返回后提交（`begin → complete`，异常时 `abort`）；拒绝、工具错误、异常、超时与取消分别处理，无法确认结果时关闭会话。
+- 文件工具检查配置的根目录、网络工具检查 HTTP/HTTPS origin、执行工具匹配完整参数白名单。
+- 从工具结果中提取有限类型的凭证，分别记录"来源不可信"与"包含敏感数据"两种标记。
+- 官方 Inspector 与独立 MCP SDK 的端到端互操作验证，以及真实 LLM 规划评测与独立副作用验收（手动模型 CI 档位）。
+- 发布三端真实模型评测结果，并在 CI 中使用已验证的 4B 模型。
+
+### 变更
+
+- 撤除模拟内核事件、合成 PCAP 与假 LLM 基线等演示式产物；对外描述改为以代码、测试与威胁模型为准。
+- 只实现固定 stdio 工具子集，不宣称 SSE 或透明兼容。
+
+### 修复
+
+- Windows 非严格路径解析下链接环被放行。
+- Ollama 结构化工具参数不正确，以及拒绝之后的任务恢复问题。
+
+### 边界与已知问题
+
+- 代理、策略与上游程序必须受信，本项目不是操作系统沙箱。[威胁模型](SECURITY.md)
+- 取消或超时一律按"结果不确定"处理，关闭会话，且不得解释为"未执行"。
+
+## [0.1.0] - 2026-09-22
+
+首个开源发布（提交区间 `0ac0570..f1e4c71`，含双语文档整理），从未在 PyPI 发布。当时通过用户目标推断
+授权、并带模拟工具注册表与合成轨迹；这些能力在 0.2 中被撤除，请**不要把 0.1 的行为当作文档所述的当前行为**。
+
+0.1.0 与 0.2.0 从未打过 git 标签，下面两条链接因此指向提交区间，而不是 Release 页面。
+
+[Unreleased]: https://github.com/inco308/agent-immunity/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/inco308/agent-immunity/releases/tag/v0.3.0
+[0.2.0]: https://github.com/inco308/agent-immunity/compare/2d4f834...8b73e3d
+[0.1.0]: https://github.com/inco308/agent-immunity/compare/0ac0570...f1e4c71

@@ -29,14 +29,20 @@ python -m agent_immunity.doctor --policy examples/policy.json --catalog artifact
 
 报告含本地登记的工具名、字段名和固定诊断码。它不包含参数实值、完整命令或整份目录。通过检查后仍需要验证工具实际使用哪些文件、地址或子进程，以及运行账户能做什么。采集完到实际调用之间的上游变化，需要在升级时重新检查。[上游升级前的验收清单](upgrade-checklist.md)把这项检查连同业务验收与副作用验收固定成步骤，并给出 `agent-immunity-drill`（仓库内为 `python -m agent_immunity.drill`）：它把升级前后的两份目录放在一起比较，因此能报出 doctor 单独运行时不报的变化（例如上游放松必填字段）。
 
-## 获取开发者预览包
+## 安装与获取发行包
 
-在对应提交的 GitHub Actions `verify` 页面下载 `agent-immunity-dist` 并解压。在该目录用 `sha256sum -c SHA256SUMS`，或在 PowerShell 中用 `Get-FileHash -Algorithm SHA256` 核对 wheel 与源码包摘要。在新的虚拟环境执行以下命令即可试用本轮版本。
+0.3.0 起经 PyPI 发布，在干净虚拟环境中直接安装即可：
 
 ```text
-python -m pip install --no-index --no-deps ./agent_immunity-0.3.0a1-py3-none-any.whl
+python -m pip install agent-immunity
+agent-immunity demo
 agent-immunity-check --help
-agent-immunity --help
 ```
 
-wheel 安装只使用本地文件。从源码包安装时需要构建后端。示例策略与上游脚本可在对应提交的 `examples/` 目录获取。工作流产物有保留期限，正式版本、长期下载地址以及签名与来源验证属于发行路线图中的后续工作。SHA-256 用于校验文件内容。[产品路线图](product-roadmap.md)
+若该版本尚未出现在 PyPI（首发之前，或需要按某个提交固定产物），改用 CI 产物：在对应提交的 GitHub Actions `verify` 页面下载 `agent-immunity-dist` 并解压，在该目录用 `sha256sum -c SHA256SUMS`，或在 PowerShell 中用 `Get-FileHash -Algorithm SHA256` 核对 wheel 与源码包摘要，然后离线安装。wheel 文件名随版本变化：
+
+```text
+python -m pip install --no-index --no-deps ./agent_immunity-<版本>-py3-none-any.whl
+```
+
+推送 `v*` 标签时由 `release.yml` 构建并发布，同时生成 GitHub Release（wheel、sdist、`SHA256SUMS`）与构建来源证明；维护者步骤、失败与撤版处理见[发行流程](releasing.md)。CI 工作流产物有保留期限，长期下载地址以 PyPI 与 GitHub Release 为准。wheel 安装只使用本地文件，从源码包安装需要构建后端。示例策略与上游脚本可在对应提交的 `examples/` 目录获取。SHA-256 用于校验文件内容；来源证明只覆盖 GitHub 构建的产物，项目尚未提供可复现构建保证与独立安全复核，这些仍属[产品路线图](product-roadmap.md)的后续工作。
