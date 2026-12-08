@@ -1,6 +1,6 @@
 # 用 GitHub Action 做升级前的目录核对
 
-`inco308/agent-immunity@v1` 把 `agent-immunity-check`（升级前体检）和 `agent-immunity-drill`（两版目录漂移演练）包成 composite action，在 PR 里离线回答一个问题：**本地策略是否仍然匹配上游的 `tools/list` 目录**——工具名、必填字段、参数类型。工作流里三行就能用，报告以表格形式写进 step summary，也就是 PR 页面上能直接看到的那份结果。
+`inco308/agent-immunity@v0.3.0` 把 `agent-immunity-check`（升级前体检）和 `agent-immunity-drill`（两版目录漂移演练）包成 composite action，在 PR 里离线回答一个问题：**本地策略是否仍然匹配上游的 `tools/list` 目录**——工具名、必填字段、参数类型。工作流里三行就能用，报告以表格形式写进 step summary，也就是 PR 页面上能直接看到的那份结果。
 
 边界要先说清楚：这个 action 只做**静态核对**。它不启动上游、不代理调用、不拦截任何工具执行；运行时拒绝发生在 `agent-immunity` 代理里。`pass` 的含义是"策略与这份快照的输入描述一致"，不是"这些工具安全"。核对细节与判定规则见[体检与安全预检](doctor.md)，升级全流程见[上游升级前的验收清单](upgrade-checklist.md)。
 
@@ -24,13 +24,15 @@ jobs:
           persist-credentials: false
       - name: 策略与上游目录核对
         id: check
-        uses: inco308/agent-immunity@v1
+        uses: inco308/agent-immunity@v0.3.0
         with:
           policy: policy.json
           previous-catalog: fixtures/catalog-before.json
           catalog: fixtures/catalog-after.json
           fail-on: review
 ```
+
+这里的 ref 是发行标签 `v0.3.0`（`v*` 标签由 `release.yml` 核对后才产生），本项目不移动标签，所以升级时手动改 ref；没有浮动的 `v1`。
 
 只给 `policy` 是本地体检；给 `catalog` 是与一份上游快照比对；同时给 `previous-catalog` 与 `catalog` 时改为比较**两个版本**的目录。注意策略里的 `workspace` 目录在检出后必须真实存在，否则体检会以 `POLICY_INVALID` 结束。
 
@@ -56,7 +58,7 @@ python -m agent_immunity.drill --policy policy.json \
 | `previous-catalog` | 空 | 已锁定版本的快照。**必须同时给 `catalog`**，两者一起触发两版漂移比较。 |
 | `fail-on` | `error` | 让 job 失败的最低状态：`error`、`review`、`never`。 |
 | `python-version` | `3.12` | 运行体检的 Python 版本（包要求 ≥ 3.10）。 |
-| `install-from` | `action` | `action` 从本 action 的检出目录安装，版本锁在 `uses:` 的 tag 上、不需要 PyPI；`pypi` 安装 `agent-immunity==<pypi-version>`。 |
+| `install-from` | `action` | `action` 从本 action 的检出目录安装，版本锁在 `uses:` 的 tag 上，包本身不从 PyPI 取；构建后端（setuptools）在检出环境里已存在时用 `--no-build-isolation`，不在时才回落到隔离构建。`pypi` 安装 `agent-immunity==<pypi-version>`。 |
 | `pypi-version` | `0.3.0` | `install-from: pypi` 时安装的版本。 |
 | `extra-args` | 空 | 按空白拆分后附加到 CLI 命令末尾，例如 `--output artifacts/upgrade-drill.json`。 |
 | `working-directory` | `.` | 体检的工作目录，策略与快照路径相对它解析。 |

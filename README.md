@@ -47,8 +47,9 @@ $ agent-immunity demo
 what the upstream process actually saw
   executions received           2   (calls 1 and 6 — the two allowed ones)
   executions from denied calls  0
-  files written by tools        0
-  outbound requests attempted   0
+guards that would move if a denial leaked
+  file writes by the upstream   0   (no tool here writes a file when allowed)
+  outbound connect attempts     0   (the in-sandbox server never dials out)
 ...
 PASS — 4/4 hostile calls denied, and no denied call reached the upstream process.
 ```
@@ -57,8 +58,9 @@ Verbatim output; `...` marks the lines trimmed here (banner, calls 1–3, call 6
 temporary sandbox with an in-sandbox MCP server whose `run_shell` is left unregistered, plus one policy:
 tool whitelist, workspace root, one allowed origin. Six calls go through the real proxy — two allowed, four
 denied. That is the point: the proxy process *is* the enforcement path, so a refusal is not a request that
-the caller please not do it. The call is never forwarded, and the denials left no upstream execution, no
-file write, no outbound request.
+the caller please not do it — the call is never forwarded, and the upstream recorded no execution from any
+denied call. The two guard counters below it are deliberately printed with their precondition: no tool in
+this scenario writes a file or dials out when allowed, so they are leak detectors, not proof of blocking.
 
 ## Install & quickstart
 
@@ -143,7 +145,9 @@ configuration completed 7/8 both times — one host, one model, n=8 per run, two
 ## Before you upgrade an MCP server
 
 Upgrading an upstream is the job this tool was built around. Capture the old catalog, upgrade, capture
-again, then compare:
+again, then compare. The capture and probe steps below need the official MCP SDK
+(`python -m pip install "agent-immunity[interop]"`); the proxy, the demo and the offline check run on the
+bare install.
 
 ```text
 agent-immunity-capture --output artifacts/catalog-before.json -- <old upstream command>
@@ -163,14 +167,15 @@ The offline check ships as a composite GitHub Action, so drift shows up on the p
 the upstream rather than after the deploy:
 
 ```yaml
-- uses: inco308/agent-immunity@v1
+- uses: inco308/agent-immunity@v0.3.0
   with:
     policy: .mcp/policy.json
     catalog: .mcp/catalog-candidate.json     # captured with agent-immunity-capture, committed
     fail-on: error                           # or `review` to also block on schemas it cannot verify
 ```
 
-It writes the findings as a table into the job's step summary and fails on `error` by default. Static
+The ref is the release tag, not a floating major version: this project does not move tags, so bump it when
+you upgrade. It writes the findings as a table into the job's step summary and fails on `error` by default. Static
 check only: it starts no upstream and mediates no calls (the proxy does that), and the capture step is
 deliberately left to you because it launches the upstream process.
 [docs/github-action.md](docs/github-action.md)
@@ -184,7 +189,9 @@ a claim that credential detection is complete.
 <summary>Full boundary list (every limitation kept, prose shortened)</summary>
 
 **Trusted inputs.** The proxy, the Python runtime, the local policy, the upstream executable and its
-config must all be trusted, and the client must hand every call worth checking to the proxy. Tagging an
+config must all be trusted, and the client must hand every call worth checking to the proxy. Only the
+policy-declared top-level `path_fields` / `url_fields` are checked — another string field that also reaches
+the filesystem or the network is the trusted upstream's and the policy maintainer's responsibility. Tagging an
 executing or network-reaching tool as `compute` leaves a bypass. Keep policy and program files where tools
 cannot write them: a policy held read-only in memory does not protect the file the next launch reads.
 

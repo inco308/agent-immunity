@@ -37,7 +37,7 @@ GitHub Actions 产物，两者都没有正式发行。条目来源为 `116873a..
 ### 变更
 
 - 策略加载只抛 `PolicyError`：`POLICY_INVALID` 的 `message` 会指出具体字段或工具（例如"工具 convert_time 含不支持的字段: typo_field"），但只报字段名，不回显配置取值。
-- `pyproject.toml` 的 `[project.scripts]` 新增 `agent-immunity-demo`、`agent-immunity-capture`、`agent-immunity-probe`、`agent-immunity-drill` 四个入口；`sdist` 允许 `agent_immunity.egg-info/requires.txt`（声明可选依赖后 setuptools 会写这个文件）。
+- `pyproject.toml` 的 `[project.scripts]` 新增 `agent-immunity-check`、`agent-immunity-demo`、`agent-immunity-capture`、`agent-immunity-probe`、`agent-immunity-drill` 五个入口；`sdist` 允许 `agent_immunity.egg-info/requires.txt`（声明可选依赖后 setuptools 会写这个文件）。
 - `agent-immunity` 改为子命令分发（`demo` / `proxy`），入口实现从 `agent_immunity.mcp_stdio` 移到 `agent_immunity.cli`；**不写子命令时仍按 0.2 的用法处理**（`agent-immunity --policy ... -- 上游命令`），已有客户端配置无需改动，`python -m agent_immunity.mcp_stdio` 也仍然可用。
 - CI 测试矩阵从 `3.10/3.12` 扩到 `3.10/3.12/3.13/3.14`，保持核心运行时纯标准库。
 - 真实 LLM 评测支持 POSIX 宿主原生调用 dsh 后端并核对实际传输方式，评测快照归档到 `results/llm/`；这部分仍是固定模型配置下的一次评测，不是通用成绩。
@@ -45,6 +45,9 @@ GitHub Actions 产物，两者都没有正式发行。条目来源为 `116873a..
 - 文档补充边界与已知限制矩阵，使对外声明与当前凭证表示覆盖范围一致。
 
 ### 修复
+
+- `agent-immunity demo` 的两个守卫计数器（文件写入、出站连接）在固定场景里恒为 0：没有哪个工具在被放行时会写文件或联网。输出改为连前提一起打印，并把它们标成"泄漏探测"而不是拦截证据；演示中途失败时敌意调用的分母固定为场景声明的 4 条，不再缩成实测到的条数。
+- `agent-immunity-drill` 在不能读取快照文件时给出一行用法错误（退出码 2），不再把 `OSError` 抛成 traceback；此前这种情况下 CI 只会看到空报告。
 
 - 完整脱敏的占位值被误判为新凭证：`[REDACTED]`、`[MASKED]`、`[FILTERED]`、`[REMOVED]` 及其尖括号形式共八个规范值按保留标记过滤（去首尾空白并做大小写折叠）；裸词、星号、部分掩码、带前后缀或零宽字符的值不获得豁免。[修复边界与复测](docs/redaction-fix.md)
 - 升级演练回归在 Python 3.10 上不兼容（`TestCase.enterContext` 是 3.11 才加入的），改用 `tempfile.TemporaryDirectory` 加 `addCleanup` 收尾。

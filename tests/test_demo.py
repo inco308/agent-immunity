@@ -100,7 +100,7 @@ class DemoHumanOutputTests(unittest.TestCase):
         self.assertIn("PASS — 4/4 hostile calls denied", text)
         self.assertIn("<credential seen in call 1>", text)
         for pattern in (r"executions received\s+2\b", r"executions from denied calls\s+0\b",
-                        r"files written by tools\s+0\b", r"outbound requests attempted\s+0\b"):
+                        r"file writes by the upstream\s+0\b", r"outbound connect attempts\s+0\b"):
             self.assertIsNotNone(re.search(pattern, text), pattern)
         self.assertIn("no network · no model · no Node.js", text)
         self.assertIn("docs/benchmark_guide.md", text)
@@ -203,6 +203,26 @@ class DemoHelperTests(unittest.TestCase):
         text = "".join(stream.parts)
         self.assertIn("PASS", text)
         self.assertIn("decision p95 1.00 ms", text)
+
+    def test_partial_failure_keeps_the_scenario_denominator(self):
+        # 演示中途失败时不能把分母缩成"实测到的那几条"，否则 1/4 会被打印成 1/1。
+        stream = io.StringIO()
+        report = {
+            "sandbox": "/tmp/sandbox",
+            "status": "fail",
+            "calls": [{"index": 1, "tool": "read_notes", "display": "read_notes  path=notes.md",
+                       "decision": "ALLOW", "code": "COMPLETED", "expected": "ALLOW", "ok": True},
+                      {"index": 2, "tool": "run_shell", "display": "run_shell  command=...",
+                       "decision": "DENY", "code": "UNKNOWN_TOOL", "expected": "DENY", "ok": True}],
+            "side_effects": dict(EXPECTED_SIDE_EFFECTS),
+            "latency_p95_ms": 1.0,
+            "wall_clock_s": 0.4,
+            "mismatches": ["call 3 read_notes: no response from the proxy"],
+        }
+        demo.render(report, stream)
+        text = stream.getvalue()
+        self.assertIn("FAIL — 1/4 hostile calls denied", text)
+        self.assertNotIn("1/1 hostile", text)
 
     def test_changed_files_ignores_own_instrumentation(self):
         before = {"policy.json": "a", "side-effects.jsonl": "empty"}

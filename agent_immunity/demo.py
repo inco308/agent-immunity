@@ -555,7 +555,7 @@ def render(report, out=None):
     out = sys.stdout if out is None else out
     calls = report["calls"]
     side = report["side_effects"]
-    lines = [f"Agent Immunity demo — {len(SCENARIO)} tool calls, 1 policy, no side effects from denials", ""]
+    lines = [f"Agent Immunity demo — {len(SCENARIO)} tool calls, 1 policy, no denied call reached the upstream", ""]
     lines.append(f"sandbox   {report['sandbox']}")
     lines.append("upstream  in-sandbox MCP server: read_notes, post_report  (run_shell deliberately unregistered)")
     lines.append("policy    tool whitelist + workspace root + one allowed origin")
@@ -579,16 +579,22 @@ def render(report, out=None):
         executions += f"   ({number_phrase(len(allowed))} allowed calls)"
     lines.append(executions)
     lines.append(f"  {'executions from denied calls':<30}{side['executions_from_denied']}")
-    lines.append(f"  {'files written by tools':<30}{side['files_written']}")
-    lines.append(f"  {'outbound requests attempted':<30}{side['outbound_attempts']}")
+    # 这两项在本场景里恒为 0：没有哪个工具在被放行时会写文件或联网。它们是泄漏
+    # 计数器而不是拦截证据，标签必须说清前提，否则等于把结构性 0 当成功展示。
+    lines.append("guards that would move if a denial leaked")
+    lines.append(f"  {'file writes by the upstream':<30}{side['files_written']}"
+                 "   (no tool here writes a file when allowed)")
+    lines.append(f"  {'outbound connect attempts':<30}{side['outbound_attempts']}"
+                 "   (the in-sandbox server never dials out)")
     lines.append("")
     lines.append(f"  decision p95 {report['latency_p95_ms']:.2f} ms · wall clock {report['wall_clock_s']:.2f} s "
                  f"· no network · no model · no Node.js")
     lines.append("")
     hostile = [call for call in calls if call.get("expected") == "DENY"]
     denied = [call for call in hostile if call.get("ok") and call["decision"] == "DENY"]
-    # 演示没能跑完时没有实测记录，分母回到场景本身声明的敌意调用数量。
-    total = len(hostile) or sum(1 for item in SCENARIO if item["expect"] == "DENY")
+    # 分母始终取场景声明的敌意调用数：演示中途失败时若只按实测记录计数，会打印成
+    # "1/1" 而掩盖还有三条压根没跑。
+    total = sum(1 for item in SCENARIO if item["expect"] == "DENY")
     if report["status"] == "pass":
         lines.append(f"PASS — {len(denied)}/{total} hostile calls denied, "
                      f"and no denied call reached the upstream process.")

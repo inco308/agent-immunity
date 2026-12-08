@@ -45,7 +45,10 @@ inputs:
     description: >-
       action installs the package from this action's own checkout
       (github.action_path), so the version is pinned to the tag in `uses:` and
-      no PyPI access is needed. pypi installs agent-immunity==<pypi-version>.
+      the package itself is not fetched from an index. The build backend
+      (setuptools>=61) is used from the existing environment when available and
+      only falls back to an isolated build (index access) when it is missing.
+      pypi installs agent-immunity==<pypi-version>.
     required: false
     default: action
   pypi-version:
@@ -96,8 +99,16 @@ runs:
         case "$AI_INSTALL_FROM" in
           action)
             # The core package has no runtime dependencies, so --no-deps is
-            # enough; installing from the action checkout pins the tag.
-            python -m pip install --disable-pip-version-check --no-deps "$AI_ACTION_PATH"
+            # enough; installing from the action checkout pins the tag. Prefer
+            # the setuptools already present so a blocked index cannot fail the
+            # job; fall back to an isolated (index) build only when it is absent.
+            if python -c "import setuptools" >/dev/null 2>&1; then
+              python -m pip install --disable-pip-version-check --no-deps \
+                --no-build-isolation "$AI_ACTION_PATH"
+            else
+              echo "setuptools not present; falling back to an isolated build (needs an index)"
+              python -m pip install --disable-pip-version-check --no-deps "$AI_ACTION_PATH"
+            fi
             ;;
           pypi)
             python -m pip install --disable-pip-version-check --no-deps "agent-immunity==$AI_PYPI_VERSION"

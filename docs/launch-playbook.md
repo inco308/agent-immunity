@@ -18,7 +18,7 @@
 | 英文 README + 中文 README_zh | 本次发布 | 英文为默认入口，边界描述未削弱 |
 | PyPI Trusted Publishing + GitHub Release + 来源证明 | 本次发布 | 打 `v0.3.0` 后产物出现在 PyPI 与 Release |
 | 贡献入口（CONTRIBUTING、issue 表单、PR 模板） | 本次发布 | 新增用例的路径写清楚 |
-| GitHub Action（升级前策略漂移检查） | 本次发布 | 三行 YAML 接入后能看到 `pass` / `error` |
+| GitHub Action（升级前策略漂移检查） | 本次发布 | 三行 YAML 接入后能看到 `pass` / `error`；`uses:` 用发行标签 `@v0.3.0`，本项目不移动标签，升级时改 ref |
 | 仓库 topics | 已完成 | `mcp`、`llm-security`、`prompt-injection` 等 9 个 |
 
 ## 阶段二：一次性人工动作（只能由维护者做）

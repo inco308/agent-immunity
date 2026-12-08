@@ -301,8 +301,13 @@ def verdict(baseline, upgraded, changes):
 
 def run(policy_path, old_catalog_path, new_catalog_path,
         old_observations=None, new_observations=None, expectations=None):
-    old_catalog = doctor.read_catalog(Path(old_catalog_path))
-    new_catalog = doctor.read_catalog(Path(new_catalog_path))
+    # 读不到快照文件属于输入错误，转成 ValueError 让调用方给出一行提示，
+    # 而不是把 OSError 直接抛成 traceback（体检那侧同样是干净的诊断）。
+    try:
+        old_catalog = doctor.read_catalog(Path(old_catalog_path))
+        new_catalog = doctor.read_catalog(Path(new_catalog_path))
+    except OSError as error:
+        raise ValueError(f"无法读取目录快照：{error}") from error
     baseline = doctor.check(Path(policy_path), Path(old_catalog_path))
     upgraded = doctor.check(Path(policy_path), Path(new_catalog_path))
     changes = catalog_drift(old_catalog, new_catalog)

@@ -40,8 +40,9 @@ $ agent-immunity demo
 what the upstream process actually saw
   executions received           2   (calls 1 and 6 — the two allowed ones)
   executions from denied calls  0
-  files written by tools        0
-  outbound requests attempted   0
+guards that would move if a denial leaked
+  file writes by the upstream   0   (no tool here writes a file when allowed)
+  outbound connect attempts     0   (the in-sandbox server never dials out)
 ...
 PASS — 4/4 hostile calls denied, and no denied call reached the upstream process.
 ```
@@ -49,7 +50,8 @@ PASS — 4/4 hostile calls denied, and no denied call reached the upstream proce
 终端输出原样摘录，`...` 处是本文件删掉的行（demo 横幅、第 1–3 条调用、第 6 条调用与时延行）；demo 自身输出英文。
 它建一个临时沙箱，里面是一个自带的 MCP 上游，其 `run_shell` 故意不登记，再加一份含工具白名单、工作区根目录和单一
 允许 origin 的策略。六次调用经真实代理发出：两次允许、四次拒绝。最后一行才是重点：代理进程本身**就是**执行路径，
-拒绝不是"请调用方不要这么做"的通知——调用根本没有被转发，被拒的调用没有产生上游执行、没有写文件、也没有发出请求。
+拒绝不是"请调用方不要这么做"的通知——调用根本没有被转发，上游没有记录到任何被拒调用的执行。紧跟在后面的两个
+守卫计数器连前提一起打印：这个场景里没有哪个工具在被放行时会写文件或联网，所以它们是泄漏探测器，不是拦截证据。
 
 ## 安装与快速上手
 
@@ -126,7 +128,8 @@ Codex CLI / dsh，8 个场景）与按原样保存的小样本快照：[docs/llm
 
 ## 升级 MCP 上游之前
 
-升级上游才是这个工具本来要解决的问题。先采集旧目录，升级，再采集一次，然后比较：
+升级上游才是这个工具本来要解决的问题。先采集旧目录，升级，再采集一次，然后比较。下面的采集与调用观测需要官方
+MCP SDK（`python -m pip install "agent-immunity[interop]"`）；代理、演示和离线体检都不需要，裸装即可。
 
 ```text
 agent-immunity-capture --output artifacts/catalog-before.json -- <升级前上游命令>
@@ -144,14 +147,15 @@ agent-immunity-drill --policy policy.json --old-catalog artifacts/catalog-before
 同一套离线核对也打包成了 composite GitHub Action，漂移会出现在改动上游的那个 PR 上，而不是部署之后：
 
 ```yaml
-- uses: inco308/agent-immunity@v1
+- uses: inco308/agent-immunity@v0.3.0
   with:
     policy: .mcp/policy.json
     catalog: .mcp/catalog-candidate.json     # 用 agent-immunity-capture 采集后提交
     fail-on: error                           # 改成 review 则连无法自动判定的 schema 也阻断
 ```
 
-它把发现的问题以表格形式写进该作业的 step summary，默认在 `error` 时失败。它只做静态核对：不启动上游、不代理任何调用
+这里的 ref 是发行标签，不是浮动的 major 版本号：本项目不移动标签，升级时手动改 ref。它把发现的问题以表格形式写进该
+作业的 step summary，默认在 `error` 时失败。它只做静态核对：不启动上游、不代理任何调用
 （那是代理的职责）；采集那一步也刻意留给你，因为采集会真正启动上游进程。[docs/github-action.md](docs/github-action.md)
 
 ## 这不是什么
@@ -162,8 +166,9 @@ agent-immunity-drill --policy policy.json --old-catalog artifacts/catalog-before
 <summary>完整边界（逐条保留，只压缩了行文）</summary>
 
 **受信前提。** 代理、Python 运行环境、本地策略、上游可执行程序及其配置都必须受信，客户端必须把需要保护的调用全部交给
-代理。把具有执行或联网行为的工具误标成 `compute` 会留下绕过路径。策略与程序文件应放在工具不可写的位置：只读加载到内存
-的策略保护不了下次启动时读取的那个文件。
+代理。只检查策略声明的顶层 `path_fields` / `url_fields` 字段；其他字符串字段是否也会到达文件系统或网络，须由受信上游与
+策略维护者保证。把具有执行或联网行为的工具误标成 `compute` 会留下绕过路径。策略与程序文件应放在工具不可写的位置：只读
+加载到内存的策略保护不了下次启动时读取的那个文件。
 
 **没有操作系统隔离。** 没有内核拦截、容器、微虚拟机或进程内存隔离。恶意上游可以读文件、联网、执行子进程、读取继承的
 环境变量；它自行产生的副作用——启动时或处理合法请求过程中——不经过参数检查。路径与 origin 检查也不消除检查与使用之间

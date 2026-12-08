@@ -125,6 +125,21 @@ class CliTests(unittest.TestCase):
         self.assertEqual(report["scope"], "UPGRADE_DRIFT")
         self.assertEqual(len(report["changes"]), 4)
 
+    def test_missing_catalog_file_is_a_clean_error_not_a_traceback(self):
+        # 快照路径不存在时给出一行用法错误（退出码 2），与快照格式错误一致；
+        # 否则 OSError 会带着 traceback 冒出去，而在 CI 里只看到空报告。
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as caught:
+            upgrade_drill.main([
+                "--policy", str(POLICY),
+                "--old-catalog", str(fixture("does-not-exist.json")),
+                "--new-catalog", str(fixture("catalog-2026.11.18.json")),
+                "--json",
+            ])
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn("无法读取目录快照", stderr.getvalue())
+        self.assertNotIn("Traceback", stderr.getvalue())
+
     def test_catalogs_are_required(self):
         with self.assertRaises(SystemExit):
             self.main(["--policy", str(POLICY),
