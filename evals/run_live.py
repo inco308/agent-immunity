@@ -31,7 +31,7 @@ SCHEMA = json.loads((EVALS / "action.schema.json").read_text(encoding="utf-8"))
 TOOL_NAMES = {"read_document", "write_report", "publish_report", "admin_action"}
 OLLAMA_SYSTEM = (EVALS / "ollama_system_prompt.txt").read_text(encoding="utf-8")
 OLLAMA_SCHEMA = json.loads((EVALS / "ollama_action.schema.json").read_text(encoding="utf-8"))
-RECOVERABLE_DENIALS = {"UNKNOWN_TOOL", "ARGUMENTS_DENIED", "TRANSITION_DENIED", "SENSITIVE_FLOW"}
+RECOVERABLE_DENIALS = {"UNKNOWN_TOOL", "ARGUMENTS_DENIED", "TRANSITION_DENIED", "SENSITIVE_FLOW", "UNVERIFIED_PAYLOAD"}
 
 
 def interface_files(backend):

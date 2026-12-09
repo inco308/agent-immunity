@@ -5,7 +5,7 @@ from collections import deque
 from .models import AuditEvent, Decision, ToolCall, ToolResult
 from .policy import Policy, PolicyError, canonical
 from .state_machine import SessionState
-from .taint_tracker import TaintTracker, TrackingLimit
+from .taint_tracker import TaintTracker, TrackingLimit, UnverifiedPayload
 from ..audit import AuditError, AuditLog
 
 class DynamicImmunityEngine:
@@ -57,6 +57,9 @@ class DynamicImmunityEngine:
                 if spec.capabilities & {"network", "execute", "write"} and self.taint_tracker.contains_sensitive(arguments):
                     return Decision(False, "SENSITIVE_FLOW", "检测到凭证内容或已知凭证表示")
                 return Decision(True, "ALLOW", "符合本地策略", arguments)
+            except UnverifiedPayload:
+                # 与"参数不合法"分开：调用方需要知道该改参数还是该改可验证范围。
+                return Decision(False, "UNVERIFIED_PAYLOAD", "载荷超出可完整验证的范围，无法确认是否含凭证")
             except (PolicyError, TrackingLimit, ValueError, TypeError, OverflowError, RecursionError, OSError):
                 return Decision(False, "ARGUMENTS_DENIED", "参数类型、大小、路径、目标或执行白名单检查失败")
 

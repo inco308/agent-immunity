@@ -80,6 +80,7 @@ body:
       options:
         - UNKNOWN_TOOL
         - ARGUMENTS_DENIED
+        - UNVERIFIED_PAYLOAD
         - SENSITIVE_FLOW
         - ALLOW
     validations:

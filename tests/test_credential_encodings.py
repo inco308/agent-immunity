@@ -105,10 +105,21 @@ class PaddedEncodingTests(unittest.TestCase):
         blob = zlib.compress(("A" * 200000 + CASES["secret"]).encode("utf-8"))
         decision = self.decide(base64.b64encode(blob).decode("ascii"))
         self.assertFalse(decision.allowed, "解压输出被截断却放行了")
+        # 与 ARGUMENTS_DENIED 分开：调用方据此判断该改参数还是该改可验证范围。
+        self.assertEqual(decision.code, "UNVERIFIED_PAYLOAD")
 
     def test_large_benign_payload_still_passes(self):
         decision = self.decide("A" * 200000)
         self.assertTrue(decision.allowed, f"良性大载荷被误拒: {decision.code}")
+
+    def test_oversized_arguments_remain_arguments_denied(self):
+        # UNVERIFIED_PAYLOAD 只留给"检查没做完"；超出策略上限仍属参数不合法。
+        data = policy_data(self.temporary.name, origin=ORIGIN)
+        data["max_bytes"] = 1024
+        engine = DynamicImmunityEngine(Policy.from_dict(data))
+        decision = engine.begin(ToolCall("sink-1", "web_request",
+                                          {"url": ORIGIN + "/leak", "payload": "A" * 4096}))
+        self.assertEqual(decision.code, "ARGUMENTS_DENIED")
 
 
 class GateBypassTests(unittest.TestCase):
