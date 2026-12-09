@@ -76,13 +76,15 @@ python -m agent_immunity.doctor --policy examples/policy.json --catalog artifact
 
 ## 安装与获取发行包
 
-**目前还没有 PyPI 发行**，仓库也没有发行标签，所以现在从源码安装：
+**从 PyPI 安装**：
 
 ```text
-python -m pip install "agent-immunity @ git+https://github.com/inco308/agent-immunity"
+python -m pip install agent-immunity
 agent-immunity demo
 agent-immunity-check --help
 ```
+
+未发行的提交仍可从源码安装：`python -m pip install "agent-immunity @ git+https://github.com/inco308/agent-immunity"`。
 
 也可以用 CI 产物：在对应提交的 GitHub Actions `verify` 页面下载 `agent-immunity-dist` 并解压，在该目录用 `sha256sum -c SHA256SUMS`，或在 PowerShell 中用 `Get-FileHash -Algorithm SHA256` 核对 wheel 与源码包摘要，然后离线安装。wheel 文件名随版本变化：
 
@@ -90,4 +92,4 @@ agent-immunity-check --help
 python -m pip install --no-index --no-deps ./agent_immunity-<版本>-py3-none-any.whl
 ```
 
-推送 `v*` 标签时由 `release.yml` 构建并发布到 PyPI，同时生成 GitHub Release（wheel、sdist、`SHA256SUMS`）与构建来源证明；维护者步骤、失败与撤版处理见[发行流程](releasing.md)。首发之前必须先由维护者在网页端登记受信任发布者并创建 `pypi` 环境（同一文档的"首次发行前的一次性配置"），这两步没做时 `pip install agent-immunity` 解析不到任何东西。CI 工作流产物有保留期限，长期下载地址以 PyPI 与 GitHub Release 为准。wheel 安装只使用本地文件，从源码包安装需要构建后端。示例策略与上游脚本可在对应提交的 `examples/` 目录获取。SHA-256 用于校验文件内容；来源证明只覆盖 GitHub 构建的产物，项目尚未提供可复现构建保证与独立安全复核，这些仍属[产品路线图](product-roadmap.md)的后续工作。
+推送 `v*` 标签时由 `release.yml` 构建并发布到 PyPI，同时生成 GitHub Release（wheel、sdist、`SHA256SUMS`）与构建来源证明；维护者步骤、失败与撤版处理见[发行流程](releasing.md)。受信任发布者与 `pypi` 环境是维护者在网页端的一次性配置（同一文档的"首次发行前的一次性配置"），首发时已经就位。CI 工作流产物有保留期限，长期下载地址以 PyPI 与 GitHub Release 为准。wheel 安装只使用本地文件，从源码包安装需要构建后端。示例策略与上游脚本可在对应提交的 `examples/` 目录获取。SHA-256 用于校验文件内容；来源证明只覆盖 GitHub 构建的产物，项目尚未提供可复现构建保证与独立安全复核，这些仍属[产品路线图](product-roadmap.md)的后续工作。

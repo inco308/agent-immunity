@@ -63,14 +63,13 @@ this scenario writes a file or dials out when allowed, so they are leak detector
 
 ## Install & quickstart
 
-**There is no PyPI release yet.** `pip install agent-immunity` does not resolve to anything, and the
-repository carries no release tag, so install from source until the first release is published
-([docs/releasing.md](docs/releasing.md) is the maintainer procedure):
-
 ```text
-python -m pip install "agent-immunity @ git+https://github.com/inco308/agent-immunity"
+python -m pip install agent-immunity
 agent-immunity-check --help  # offline policy / upstream-catalog check
 ```
+
+Unreleased commits install from source (`python -m pip install "agent-immunity @ git+https://github.com/inco308/agent-immunity"`);
+[docs/releasing.md](docs/releasing.md) is the maintainer procedure.
 
 The example policy lives in the repository, not in the wheel — clone the repo and point the offline
 check at it, or at your own policy file:
@@ -178,15 +177,15 @@ The offline check ships as a composite GitHub Action, so drift shows up on the p
 the upstream rather than after the deploy:
 
 ```yaml
-- uses: inco308/agent-immunity@main
+- uses: inco308/agent-immunity@v0.3.0
   with:
     policy: .mcp/policy.json
     catalog: .mcp/catalog-candidate.json     # captured with agent-immunity-capture, committed
     fail-on: error                           # or `review` to also block on schemas it cannot verify
 ```
 
-The ref is `@main` only because no release tag exists yet. Once the first release is out, pin the tag
-instead — this project does not move tags, so bump it when you upgrade. It writes the findings as a table
+Pin the release tag: this project does not move tags, so bump the ref when you upgrade. `@main` follows
+unreleased changes and is not a gate you can rely on. The action writes the findings as a table
 into the job's step summary and fails on `error` by default. Static check only: it starts no upstream and
 mediates no calls (the proxy does that), and the capture step is deliberately left to you because it
 launches the upstream process. [docs/github-action.md](docs/github-action.md)
@@ -255,8 +254,8 @@ and tamper-evident or attestable audit are missing here and implemented elsewher
 
 ## Status & roadmap
 
-0.3.0 is a **developer preview**, and it is not published yet: no PyPI project, no release tag, no GitHub
-Release. The verified user path is one client through the stdio proxy to one trusted upstream. Product
+0.3.0 is a **developer preview** published to PyPI and tagged `v0.3.0`. The verified user path is one client
+through the stdio proxy to one trusted upstream. Product
 adoption, long-term reliability and independent security review are still unproven, and this release does
 not claim otherwise — acceptance criteria: [docs/product-roadmap.md](docs/product-roadmap.md). Callers
 coming from 0.1 must re-integrate rather than bump a version ([docs/migration_0_2.md](docs/migration_0_2.md)).

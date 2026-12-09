@@ -14,12 +14,10 @@
 - 一次独立的外部安全复核；在此之前，本项目的安全结论只来自维护者自己的测试。
 - 可复现构建：同一份源码不同环境构建出的 wheel 字节不保证一致。
 
-## [0.3.0] - 待发布
+## [0.3.0] - 2026-12-09
 
-**尚未发布。** PyPI 上没有 `agent-immunity` 项目，仓库没有 `v0.3.0` 标签，也没有 GitHub Release，因此现在只能从源码
-安装（`python -m pip install "agent-immunity @ git+https://github.com/inco308/agent-immunity"`），
-`pip install agent-immunity` 解析不到任何东西。本小节是发行候选的说明正文：标签推送后由 `release.yml` 原样截取成
-发行说明，届时把上面的"待发布"换成实际日期。0.2 及更早只存在于源码仓库，0.3.0a1 只有约 90 天过期的 GitHub Actions
+首个正式发行版：`pip install agent-immunity` 可用，仓库有 `v0.3.0` 标签与 GitHub Release。本小节即发行说明正文，由
+`release.yml` 从这里原样截取。0.2 及更早只存在于源码仓库，0.3.0a1 只有约 90 天过期的 GitHub Actions
 产物，两者都没有正式发行。条目来源为 `116873a` 之后的提交与对应文档。
 
 ### 新增
@@ -69,7 +67,7 @@
 
 ### 边界与已知问题
 
-- 0.3.0a1 从未在 PyPI 发布，那段时间只有会过期的 CI 产物；**0.3.0 本身也尚未发布**，目前请从源码安装。
+- 0.3.0a1 从未在 PyPI 发布，那段时间只有会过期的 CI 产物；0.3.0 是首个正式发行版，从 PyPI 与 GitHub Release 获取。
 - **不是操作系统沙箱**：代理、本地策略、上游程序及其配置都必须受信。恶意上游可以自行读文件、联网、执行子进程或读取继承的环境变量，代理无法阻止。[威胁模型](SECURITY.md)
 - 凭证检测只覆盖有限表示与有界解码层数，不做语义等价判断；任何"覆盖完整"的说法都不成立。
 - `--audit` 是追加写的普通文件，不防篡改、不做完整性证明，也不能替代集中日志；审计持久化与身份角色是已知落后项。
@@ -111,11 +109,9 @@
 首个开源发布（提交区间 `0ac0570..f1e4c71`，含双语文档整理），从未在 PyPI 发布。当时通过用户目标推断
 授权、并带模拟工具注册表与合成轨迹；这些能力在 0.2 中被撤除，请**不要把 0.1 的行为当作文档所述的当前行为**。
 
-0.1.0 与 0.2.0 从未打过 git 标签，下面两条链接因此指向提交区间，而不是 Release 页面。
+0.1.0 与 0.2.0 从未打过 git 标签，它们的链接因此指向提交区间，而不是 Release 页面。
 
-[Unreleased]: https://github.com/inco308/agent-immunity/compare/8b73e3d...HEAD
+[Unreleased]: https://github.com/inco308/agent-immunity/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/inco308/agent-immunity/releases/tag/v0.3.0
 [0.2.0]: https://github.com/inco308/agent-immunity/compare/2d4f834...8b73e3d
 [0.1.0]: https://github.com/inco308/agent-immunity/compare/0ac0570...f1e4c71
-
-<!-- 0.3.0 的标签与 Release 尚不存在，所以这里没有 [0.3.0] 的链接定义（带方括号的小节标题会原样显示）。
-     发行后在此补上 [0.3.0]: .../releases/tag/v0.3.0，并把 [Unreleased] 的比较基准改成 v0.3.0。 -->
