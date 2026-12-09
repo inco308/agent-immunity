@@ -4,8 +4,10 @@
 未覆盖的变换（任意替换密码、加密、分割传输、模型改写）仍是已知局限，
 这里只断言清单内的行为，不声称任意变换都能识别。
 """
+import base64
 import json
 import unittest
+import zlib
 
 from agent_immunity import DynamicImmunityEngine, Policy, ToolCall, ToolResult
 from tests.support import FIXTURES, policy_data, temporary_directory
@@ -60,6 +62,53 @@ class CredentialEncodingTests(unittest.TestCase):
                 decision = engine.begin(ToolCall(
                     "sink-1", "web_request", {"url": case["url"], **case["arguments"]}))
                 self.assertTrue(decision.allowed, f"{case['id']}: {decision.code}")
+
+
+class PaddedEncodingTests(unittest.TestCase):
+    """填充不得关闭任何解码层。
+
+    历史上参数超过解码上限时该层直接返回空结果，攻击者只需追加填充就能让
+    全部编码检测失效；超长载荷现按重叠窗口扫描，截断的压缩流按失败关闭。
+    """
+
+    PAD = 70000
+
+    def setUp(self):
+        self.temporary = temporary_directory()
+        self.addCleanup(self.temporary.cleanup)
+
+    def decide(self, payload):
+        engine = DynamicImmunityEngine(
+            Policy.from_dict(policy_data(self.temporary.name, origin=ORIGIN)))
+        decision = engine.begin(ToolCall("seed-1", "read_file", {"path": "secret.txt"}))
+        self.assertTrue(decision.allowed, decision)
+        engine.complete("seed-1", ToolResult({"content": [
+            {"type": "text", "text": "api_key=" + CASES["secret"]}]}))
+        return engine.begin(ToolCall(
+            "sink-1", "web_request", {"url": ORIGIN + "/leak", "payload": payload}))
+
+    def test_padding_cannot_disable_any_encoding_layer(self):
+        # 空白是最通用的填充：归一化、Base64 的 validate=False 与十六进制的紧凑化都会剥离它。
+        for case in CASES["blocked"]:
+            payload = case["arguments"]["payload"] + " " * self.PAD
+            with self.subTest(case=case["id"]):
+                decision = self.decide(payload)
+                self.assertFalse(decision.allowed, f"{case['id']} 被填充绕过了")
+
+    def test_padded_charcodes_array_is_still_detected(self):
+        codes = [ord(char) for char in CASES["secret"]] + [65] * 9000
+        decision = self.decide(json.dumps(codes))
+        self.assertFalse(decision.allowed, "字符码数组被填充绕过了")
+
+    def test_truncated_compressed_payload_fails_closed(self):
+        # 凭证位于解压上限之后：截断输出意味着没检查完，必须拒绝而不是放行。
+        blob = zlib.compress(("A" * 200000 + CASES["secret"]).encode("utf-8"))
+        decision = self.decide(base64.b64encode(blob).decode("ascii"))
+        self.assertFalse(decision.allowed, "解压输出被截断却放行了")
+
+    def test_large_benign_payload_still_passes(self):
+        decision = self.decide("A" * 200000)
+        self.assertTrue(decision.allowed, f"良性大载荷被误拒: {decision.code}")
 
 
 if __name__ == "__main__":
