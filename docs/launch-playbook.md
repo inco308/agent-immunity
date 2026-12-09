@@ -9,16 +9,16 @@
 
 因此下表的目标不是"变得比它们更安全"，而是"让第一次接触的人在两分钟内看见一个别处看不到的结果"。
 
-## 阶段一：能被装上（本次发布已完成的部分）
+## 阶段一：能被装上（多数已完成，发行相关的三项要等阶段二做完）
 
 | 动作 | 状态 | 完成判据 |
 | --- | --- | --- |
-| `pip install agent-immunity` 可用 | 本次发布 | 干净虚拟环境安装后 `agent-immunity demo` 通过 |
-| `agent-immunity demo` 零依赖演示 | 本次发布 | 六次调用、四次拒绝、上游只收到两次执行，退出码 0 |
-| 英文 README + 中文 README_zh | 本次发布 | 英文为默认入口，边界描述未削弱 |
-| PyPI Trusted Publishing + GitHub Release + 来源证明 | 本次发布 | 打 `v0.3.0` 后产物出现在 PyPI 与 Release |
-| 贡献入口（CONTRIBUTING、issue 表单、PR 模板） | 本次发布 | 新增用例的路径写清楚 |
-| GitHub Action（升级前策略漂移检查） | 本次发布 | 三行 YAML 接入后能看到 `pass` / `error`；`uses:` 用发行标签 `@v0.3.0`，本项目不移动标签，升级时改 ref |
+| `pip install agent-immunity` 可用 | **待发行** | 干净虚拟环境安装后 `agent-immunity demo` 通过。现在解析不到任何东西，只能从源码安装 |
+| `agent-immunity demo` 零依赖演示 | 已完成 | 六次调用、四次拒绝、上游只收到两次执行，退出码 0 |
+| 英文 README + 中文 README_zh | 已完成 | 英文为默认入口，边界描述未削弱 |
+| PyPI Trusted Publishing + GitHub Release + 来源证明 | **待发行** | 打 `v0.3.0` 后产物出现在 PyPI 与 Release |
+| 贡献入口（CONTRIBUTING、issue 表单、PR 模板） | 已完成 | 新增用例的路径写清楚 |
+| GitHub Action（升级前策略漂移检查） | 已完成，ref 待发行 | 三行 YAML 接入后能看到 `pass` / `error`；发行后 `uses:` 用标签 `@v0.3.0`，本项目不移动标签，升级时改 ref。标签产生之前只能用 `@main` |
 | 仓库 topics | 已完成 | `mcp`、`llm-security`、`prompt-injection` 等 9 个 |
 
 ## 阶段二：一次性人工动作（只能由维护者做）

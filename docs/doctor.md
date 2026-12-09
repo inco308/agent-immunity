@@ -43,7 +43,7 @@ JSON 中的 `comparison.scope` 为 `added_tools_capabilities_file_roots_and_netw
 
 要核对上游，将所有分页中的工具名和 `inputSchema` 存为 UTF-8 JSON，传给 `--catalog`。采集器直接连接上游，因为代理返回的列表已经用本地策略替换了输入描述。快照会在已识别的 schema 节点去掉文档注解，包括描述、示例和默认值。
 
-采集需要官方 MCP SDK，核心运行时不需要。安装 wheel 后执行 `python -m pip install 'agent-immunity[interop]'` 即可使用 `agent-immunity-capture`；仓库内也可用 `python -m agent_immunity.capture`，或按 [互操作指南](interop.md) 用哈希锁定依赖。缺少 SDK 时采集器会给出安装提示并以退出码 2 结束。下面的示例从源码仓库运行，示例上游只依赖标准库。
+采集需要官方 MCP SDK，核心运行时不需要。执行 `python -m pip install 'mcp==1.30.0'`（或已安装包的 `agent-immunity[interop]` extra）即可使用 `agent-immunity-capture`；仓库内也可用 `python -m agent_immunity.capture`，或按 [互操作指南](interop.md) 用哈希锁定依赖。缺少 SDK 时采集器会给出安装提示并以退出码 2 结束。下面的示例从源码仓库运行，示例上游只依赖标准库。
 
 ```text
 python -m interop.capture_catalog --output artifacts/upstream-tools.json -- python examples/local_tools.py
@@ -64,18 +64,18 @@ python -m agent_immunity.doctor --policy examples/policy.json --catalog artifact
 
 ## 安装与获取发行包
 
-0.3.0 起经 PyPI 发布，在干净虚拟环境中直接安装即可：
+**目前还没有 PyPI 发行**，仓库也没有发行标签，所以现在从源码安装：
 
 ```text
-python -m pip install agent-immunity
+python -m pip install "agent-immunity @ git+https://github.com/inco308/agent-immunity"
 agent-immunity demo
 agent-immunity-check --help
 ```
 
-若该版本尚未出现在 PyPI（首发之前，或需要按某个提交固定产物），改用 CI 产物：在对应提交的 GitHub Actions `verify` 页面下载 `agent-immunity-dist` 并解压，在该目录用 `sha256sum -c SHA256SUMS`，或在 PowerShell 中用 `Get-FileHash -Algorithm SHA256` 核对 wheel 与源码包摘要，然后离线安装。wheel 文件名随版本变化：
+也可以用 CI 产物：在对应提交的 GitHub Actions `verify` 页面下载 `agent-immunity-dist` 并解压，在该目录用 `sha256sum -c SHA256SUMS`，或在 PowerShell 中用 `Get-FileHash -Algorithm SHA256` 核对 wheel 与源码包摘要，然后离线安装。wheel 文件名随版本变化：
 
 ```text
 python -m pip install --no-index --no-deps ./agent_immunity-<版本>-py3-none-any.whl
 ```
 
-推送 `v*` 标签时由 `release.yml` 构建并发布，同时生成 GitHub Release（wheel、sdist、`SHA256SUMS`）与构建来源证明；维护者步骤、失败与撤版处理见[发行流程](releasing.md)。CI 工作流产物有保留期限，长期下载地址以 PyPI 与 GitHub Release 为准。wheel 安装只使用本地文件，从源码包安装需要构建后端。示例策略与上游脚本可在对应提交的 `examples/` 目录获取。SHA-256 用于校验文件内容；来源证明只覆盖 GitHub 构建的产物，项目尚未提供可复现构建保证与独立安全复核，这些仍属[产品路线图](product-roadmap.md)的后续工作。
+推送 `v*` 标签时由 `release.yml` 构建并发布到 PyPI，同时生成 GitHub Release（wheel、sdist、`SHA256SUMS`）与构建来源证明；维护者步骤、失败与撤版处理见[发行流程](releasing.md)。首发之前必须先由维护者在网页端登记受信任发布者并创建 `pypi` 环境（同一文档的"首次发行前的一次性配置"），这两步没做时 `pip install agent-immunity` 解析不到任何东西。CI 工作流产物有保留期限，长期下载地址以 PyPI 与 GitHub Release 为准。wheel 安装只使用本地文件，从源码包安装需要构建后端。示例策略与上游脚本可在对应提交的 `examples/` 目录获取。SHA-256 用于校验文件内容；来源证明只覆盖 GitHub 构建的产物，项目尚未提供可复现构建保证与独立安全复核，这些仍属[产品路线图](product-roadmap.md)的后续工作。
