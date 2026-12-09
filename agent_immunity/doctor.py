@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .core.policy import (UNSUPPORTED_VERSION_HINT, Policy, PolicyError, UnsupportedPolicyVersion,
                           contained, resolved, strict_json)
+from .core.taint_tracker import DEFAULT_FIELDS
 
 
 MESSAGES = {
@@ -161,12 +162,21 @@ def tool_expansions(spec, old):
         for field in sorted(set(old.url_fields) - set(spec.url_fields)):
             if field in spec.parameters:
                 yield "POLICY_URL_FIELDS_REDUCED", field, {"network"}, None
-    for field in sorted(set(old.sensitive_fields) - set(spec.sensitive_fields)):
-        yield "POLICY_SENSITIVE_FIELDS_REDUCED", field, None, None
+    # sensitive_fields 约束的是工具结果的键；运行时把它小写后与内置名单取并集，
+    # 因此只有既不在候选策略里、也不在内置名单里的名字才算失去跟踪。
+    tracked = {field.lower() for field in spec.sensitive_fields} | DEFAULT_FIELDS
+    lost = {}
+    for field in old.sensitive_fields:
+        lost.setdefault(field.lower(), field)
+    for name, field in sorted(lost.items()):
+        if name not in tracked:
+            yield "POLICY_SENSITIVE_FIELDS_REDUCED", field, None, None
     for field in sorted(set(spec.parameters) - set(old.parameters)):
         yield "POLICY_PARAMETER_ADDED", field, None, None
     for field in sorted(set(spec.parameters) & set(old.parameters)):
-        if spec.parameters[field] != old.parameters[field]:
+        # integer 是 number 的子集：本地收窄到 integer 仍是收窄。
+        if spec.parameters[field] != old.parameters[field] and not (
+                old.parameters[field] == "number" and spec.parameters[field] == "integer"):
             yield "POLICY_PARAMETER_TYPE_CHANGED", field, None, None
     # 连参数一起删掉时该字段再也传不进来，属于收窄；只在字段仍可被传入时才报。
     for field in sorted(set(old.required) - set(spec.required)):
@@ -248,7 +258,8 @@ def check(policy_path, catalog_path=None, *, baseline_path=None):
                     record("POLICY_STATE_CHANGED", name)
         for state in transition_expansions(baseline.transitions, policy.transitions):
             record("POLICY_TRANSITIONS_EXPANDED", field=state)
-        for key in ("max_bytes", "max_secrets", "max_events"):
+        # max_events 只决定内存里保留多少条事件，没有任何判定读它；提高它不授予任何权限。
+        for key in ("max_bytes", "max_secrets"):
             if getattr(policy, key) > getattr(baseline, key):
                 record("POLICY_LIMITS_RAISED", field=key)
         report["comparison"]["status"] = "compared"

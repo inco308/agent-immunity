@@ -74,11 +74,26 @@ class StepSummaryTests(unittest.TestCase):
         # 换行不能冲出表格行：表头、分隔行与一条数据行。
         self.assertEqual(len(rows), 3)
         for row in rows:
-            # 六个列：行首行尾各一个竖线，加五个分隔符。
-            self.assertEqual(unescaped_pipes(row), 7, row)
-            self.assertEqual(unescaped_specials(row), [], row)
+            # 八个列：行首行尾各一个竖线，加七个分隔符。
+            self.assertEqual(unescaped_pipes(row), 9, row)
         self.assertIn("https", rows[2])
         self.assertIn("x row", rows[2])
+        for row in rows:
+            self.assertEqual(unescaped_specials(row), [], row)
+        # 不可信文本不能打开代码跨度：GFM 在代码跨度内不处理反斜杠转义，
+        # 因此全文不能出现未转义的反引号。
+        self.assertEqual(re.findall(r"(?<!\\)`", output), [])
+
+    def test_hostile_threshold_cannot_break_out_of_an_inline_slot(self):
+        output = self.render({
+            "schema_version": 1, "scope": "policy", "status": "review", "registered_tools": 1,
+            "hidden_tools": None,
+            "comparison": {"scope": "s", "status": "compared", "not_compared": []},
+            "findings": [],
+        }, mode="baseline", baseline_fail_on="`x` ![i](https://evil.invalid/x.png) | y")
+        line = next(item for item in output.splitlines() if "Fails this job at" in item)
+        self.assertEqual(unescaped_specials(line), [], line)
+        self.assertEqual(unescaped_pipes(line), 0, line)
 
     def test_baseline_comparison_and_capabilities_are_visible(self):
         output = self.render({
@@ -87,7 +102,9 @@ class StepSummaryTests(unittest.TestCase):
             "comparison": {"scope": "added_tools_capabilities", "status": "compared",
                            "not_compared": ["output_untrusted：当前只写入污点标记"]},
             "findings": [{"code": "POLICY_EXEC_ARGUMENTS_ADDED", "severity": "review", "tool": "run",
-                          "capabilities": ["execute"], "count": 2, "message": "m"}],
+                          "capabilities": ["execute"], "count": 2, "message": "m"},
+                         {"code": "POLICY_INVALID", "severity": "error", "policy_role": "baseline",
+                          "message": "m"}],
         }, mode="baseline", baseline_fail_on="never")
         self.assertIn("Baseline comparison", output)
         self.assertIn("Capabilities", output)
@@ -95,6 +112,12 @@ class StepSummaryTests(unittest.TestCase):
         self.assertIn("Not compared:", output)
         self.assertIn("untrusted", output)
         self.assertIn("never", output)
+        # 只报条数的诊断必须在摘要里给出条数与策略角色，否则读者看不到报告里已有的信息。
+        # 诊断码里的下划线会被转义，因此按不含标点的片段定位这一行。
+        row = next(line for line in output.splitlines() if "EXEC" in line)
+        self.assertIn("Count", output)
+        self.assertIn("| 2 |", row)
+        self.assertIn("baseline", output)
 
     def test_unreadable_report_says_so_instead_of_rendering_nothing(self):
         self.report.write_text("not json", encoding="utf-8")

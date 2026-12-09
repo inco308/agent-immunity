@@ -26,11 +26,11 @@ agent-immunity-check --policy candidate.json --baseline deployed.json --json
 | `POLICY_NETWORK_ORIGINS_EXPANDED` | 两份策略都保留 `network`，且候选的 `origins` 不是基线的子集。 |
 | `POLICY_EXEC_ARGUMENTS_ADDED` | 两份策略都保留 `execute`，候选的 `allowed_arguments` 新增条目，`count` 为新增条数。 |
 | `POLICY_PATH_FIELDS_REDUCED` / `POLICY_URL_FIELDS_REDUCED` | 基线受检的字段在候选策略里不再是路径/URL 字段，而该字段仍可被传入、工具仍具备对应能力。字段连参数一起删除时不报。 |
-| `POLICY_SENSITIVE_FIELDS_REDUCED` | 基线的 `sensitive_fields` 在候选策略里被移除，工具结果中的对应凭证不再被跟踪。 |
-| `POLICY_PARAMETER_ADDED` / `POLICY_PARAMETER_TYPE_CHANGED` / `POLICY_REQUIRED_REDUCED` | 候选策略新增参数、改变参数类型，或不再要求某个仍存在的参数。 |
+| `POLICY_SENSITIVE_FIELDS_REDUCED` | 基线的 `sensitive_fields` 在候选策略里被移除，工具结果中的对应凭证不再被跟踪。运行时把策略里的名字小写后与内置名单（`password`、`api_key`、`access_token` 等九个）取并集，因此删掉内置名单里已有的名字、或只改大小写都不产生诊断。 |
+| `POLICY_PARAMETER_ADDED` / `POLICY_PARAMETER_TYPE_CHANGED` / `POLICY_REQUIRED_REDUCED` | 候选策略新增参数、改变参数类型，或不再要求某个仍存在的参数。`number` 收窄为 `integer` 属于收窄，不报。 |
 | `POLICY_STATE_CHANGED` | 基线有状态表时，工具映射到的状态名发生变化。 |
 | `POLICY_TRANSITIONS_EXPANDED` | 基线拒绝、候选允许的状态转移；基线有状态表而候选整表为空等于放行全部转移，`field` 为来源状态。 |
-| `POLICY_LIMITS_RAISED` | `max_bytes`、`max_secrets` 或 `max_events` 高于基线，`field` 为上限名。 |
+| `POLICY_LIMITS_RAISED` | `max_bytes` 或 `max_secrets` 高于基线，`field` 为上限名。`max_events` 只决定内存里保留多少条事件，没有任何判定读它，因此不比较。 |
 
 比较依据是检查时宿主解析出的实际目录。迁移工作区后，即使两份策略里的相对路径相同，也可能指向旧范围以外的目录。若符号链接在部署后被改指，仅凭旧策略文件无法还原它当时指向的位置。已有工具在两份策略中都保留 `network` 时，按协议、经 IDNA 规范化的小写主机名和有效端口比较 `origins`；仅显式写出默认端口、调整顺序或删除目标都不触发。
 

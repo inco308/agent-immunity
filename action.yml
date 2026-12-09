@@ -242,9 +242,10 @@ runs:
         def cell(value):
             """把不可信文本安全地放进表格单元格或行内位置。
 
-            报告里的工具名与字段名来自上游目录与策略文件，攻击者可控：换行会冲出表格行，
-            反引号会闭合代码跨度，尖括号会在摘要里渲染成 HTML，方括号与感叹号能注入链接
-            和图片。这里转义全部 ASCII 标点，GFM 会把它们还原成字面量。
+            漂移演练的工具名与字段名来自上游目录，攻击者可控；体检模式下来自本地策略文件。
+            换行会冲出表格行，尖括号会在摘要里渲染成 HTML，方括号与感叹号能注入链接和图片，
+            反引号会闭合代码跨度。这里转义全部 ASCII 标点，GFM 会把它们还原成字面量；
+            GFM 在代码跨度内不处理反斜杠转义，因此不要把 cell() 的结果包进反引号。
             """
             text = " ".join(str(value).split())
             return "".join("\\" + char if char in string.punctuation else char for char in text)
@@ -260,7 +261,7 @@ runs:
         print(f"### agent-immunity: {icons.get(status, ':grey_question:')} {cell(status)}\n")
 
         if mode == "drill":
-            print(f"Scope `{cell(report.get('scope'))}` — comparing two upstream snapshots.\n")
+            print(f"Scope {cell(report.get('scope'))} — comparing two upstream snapshots.\n")
             table(["Check", "Status", "Findings"], [
                 [name, report[name]["status"], len(report[name]["findings"])]
                 for name in ("baseline", "upgraded") if name in report])
@@ -275,21 +276,22 @@ runs:
             print("\nNot measured: " + ", ".join(cell(item) for item in report.get("not_measured", [])))
         else:
             hidden = report.get("hidden_tools")
-            print(f"Scope `{cell(report.get('scope'))}` — {report.get('registered_tools')} registered "
+            print(f"Scope {cell(report.get('scope'))} — {report.get('registered_tools')} registered "
                   f"tool(s), hidden tools: {'not compared' if hidden is None else hidden}.\n")
             comparison = report.get("comparison")
             if comparison:
-                print(f"Baseline comparison `{cell(comparison.get('status'))}` — scope "
-                      f"`{cell(comparison.get('scope'))}`. Fails this job at "
-                      f"`{cell(os.environ.get('AI_BASELINE_FAIL_ON', 'review'))}`.\n")
+                print(f"Baseline comparison {cell(comparison.get('status'))} — scope "
+                      f"{cell(comparison.get('scope'))}. Fails this job at "
+                      f"{cell(os.environ.get('AI_BASELINE_FAIL_ON', 'review'))}.\n")
                 not_compared = comparison.get("not_compared") or []
                 if not_compared:
                     print("Not compared: " + "; ".join(cell(item) for item in not_compared) + "\n")
             findings = report.get("findings") or []
             if findings:
-                table(["Code", "Severity", "Tool", "Field", "Capabilities", "Message"], [
-                    [f.get("code"), f.get("severity"), f.get("tool", ""), f.get("field", ""),
-                     ", ".join(f.get("capabilities") or []), f.get("message", "")]
+                table(["Code", "Severity", "Role", "Tool", "Field", "Capabilities", "Count", "Message"], [
+                    [f.get("code"), f.get("severity"), f.get("policy_role", ""), f.get("tool", ""),
+                     f.get("field", ""), ", ".join(f.get("capabilities") or []),
+                     "" if f.get("count") is None else f.get("count"), f.get("message", "")]
                     for f in findings])
             else:
                 print("No findings.")

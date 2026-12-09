@@ -173,6 +173,9 @@ class PolicyComparisonTests(unittest.TestCase):
              {"count": "integer", "mode": "string"}, ["count"], [("POLICY_PARAMETER_ADDED", "mode")]),
             ({"count": "integer"}, ["count"],
              {"count": "number"}, ["count"], [("POLICY_PARAMETER_TYPE_CHANGED", "count")]),
+            # integer 是 number 的子集：本地收窄到 integer 仍是收窄。
+            ({"count": "number"}, ["count"],
+             {"count": "integer"}, ["count"], []),
             ({"count": "integer", "mode": "string"}, ["count", "mode"],
              {"count": "integer", "mode": "string"}, ["count"], [("POLICY_REQUIRED_REDUCED", "mode")]),
             # 连参数一起删掉：此前可传的调用现在被拒，属于收窄。
@@ -223,15 +226,40 @@ class PolicyComparisonTests(unittest.TestCase):
             path.write_text(json.dumps(policy), encoding="utf-8")
 
         write(self.baseline)
-        write(self.candidate, max_bytes=524288, max_events=512)
+        write(self.candidate, max_bytes=524288, max_secrets=256)
         code, report = self.invoke()
         self.assertEqual((code, report["status"]), (2, "review"))
         self.assertEqual([(f["code"], f["field"]) for f in report["findings"]],
-                         [("POLICY_LIMITS_RAISED", "max_bytes"), ("POLICY_LIMITS_RAISED", "max_events")])
+                         [("POLICY_LIMITS_RAISED", "max_bytes"), ("POLICY_LIMITS_RAISED", "max_secrets")])
         # 降低或保持上限不产生诊断。
         write(self.candidate, max_bytes=1024, max_secrets=8, max_events=16)
         code, report = self.invoke()
         self.assertEqual((code, report["findings"]), (0, []))
+        # max_events 只决定内存里保留多少条事件，没有任何判定读它；提高它不授予权限。
+        write(self.candidate, max_events=4096)
+        code, report = self.invoke()
+        self.assertEqual((code, report["findings"]), (0, []))
+
+    def test_sensitive_fields_already_tracked_at_runtime_are_not_reported(self):
+        def tool(fields):
+            return {"capabilities": ["compute"], "sensitive_fields": fields}
+
+        for old, new, expected in (
+            # 内置名单始终被跟踪：从策略里删掉不改变运行时行为。
+            (["api_key", "password"], [], []),
+            # 运行时按小写匹配：只改大小写不改变运行时行为。
+            (["Custom_Tok"], ["custom_tok"], []),
+            (["dest"], ["dest"], []),
+            # 真正失去跟踪的名字仍然要报。
+            (["dest"], [], [("POLICY_SENSITIVE_FIELDS_REDUCED", "dest")]),
+            (["dest", "api_key"], ["api_key"], [("POLICY_SENSITIVE_FIELDS_REDUCED", "dest")]),
+        ):
+            with self.subTest(old=old, new=new):
+                self.write_policy(self.baseline, {"docs": tool(old)})
+                self.write_policy(self.candidate, {"docs": tool(new)})
+                code, report = self.invoke()
+                self.assertEqual(code, 2 if expected else 0)
+                self.assertEqual([(f["code"], f.get("field")) for f in report["findings"]], expected)
 
     def test_expansion_compares_directory_trees_for_each_retained_file_capability(self):
         child = PRIVATE_DIR + "/child"

@@ -82,7 +82,7 @@ python -X utf8 -m agent_immunity.doctor --policy <policy> --baseline <baseline> 
 python -X utf8 -m agent_immunity.drill  --policy <policy> --old-catalog <previous-catalog> --new-catalog <catalog> --json
 ```
 
-给了 `baseline` 时，step summary 会多印一段比较范围与"未比较"清单，findings 表格多一列 `capabilities`；报告里的工具名与字段名来自上游目录与策略文件，摘要对全部 ASCII 标点做转义，避免注入 Markdown 链接或冲出表格行。
+给了 `baseline` 时，step summary 会多印一段比较范围与"未比较"清单，findings 表格多出 `capabilities`、`role`（`candidate` / `baseline`）与 `count` 三列。摘要对全部 ASCII 标点做转义，并且不把转义结果包进代码跨度（GFM 在代码跨度内不处理反斜杠转义），避免注入 Markdown 链接、图片或冲出表格行。漂移演练模式下的工具名与字段名来自上游目录，攻击者可控；体检模式下来自本地策略文件。
 
 ## 选 `fail-on` 与读报告
 
