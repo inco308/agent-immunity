@@ -19,7 +19,7 @@ class DynamicImmunityEngine:
         self.user_goal = user_goal
         self.state = SessionState(policy.transitions)
         self.taint_tracker = TaintTracker(policy.max_secrets, policy.max_bytes)
-        self.events = deque(maxlen=policy.max_events)
+        self.events: deque[AuditEvent] = deque(maxlen=policy.max_events)
         self._pending = None
         self._closed = False
         self._audit_failed = False

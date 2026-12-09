@@ -48,6 +48,21 @@ jobs:
       - name: 核对标签、包版本与变更记录一致
         id: meta
         run: |
+          # workflow_dispatch 的输入是任意字符串，checkout 的 ref 也接受分支名：
+          # 存在同名分支时，名为 v0.3.0 的分支内容会被发布到 PyPI。
+          git fetch --tags --force --quiet
+          if ! git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+            echo "refs/tags/$RELEASE_TAG 不存在：发行只能由 v* 标签触发，同名分支不能代替标签。" >&2
+            exit 1
+          fi
+          if [ "$(git cat-file -t "refs/tags/$RELEASE_TAG")" != "tag" ]; then
+            echo "$RELEASE_TAG 是轻量标签；发行标签必须是附注标签（git tag -a），轻量标签无法携带签名与说明。" >&2
+            exit 1
+          fi
+          if [ "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" != "$(git rev-parse HEAD)" ]; then
+            echo "检出的提交不是 $RELEASE_TAG 标签指向的提交（可能存在同名分支），发行中止。" >&2
+            exit 1
+          fi
           version=$(python -X utf8 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
           installed=$(python -X utf8 -c 'import agent_immunity; print(agent_immunity.__version__)')
           if [ "$installed" != "$version" ]; then

@@ -207,16 +207,27 @@ runs:
             print("The check did not produce a readable report; see the check step log.")
             raise SystemExit(0)
 
+        def cell(value):
+            """把不可信文本安全地放进表格单元格或行内位置。
+
+            报告里的工具名与字段名来自上游目录，攻击者可控：换行会冲出表格行，反引号会
+            闭合代码跨度，尖括号会在摘要里渲染成 HTML。
+            """
+            text = str(value)
+            for old, new in (("\\", "\\\\"), ("|", "\\|"), ("`", "\\`"), ("<", "&lt;"), (">", "&gt;")):
+                text = text.replace(old, new)
+            return " ".join(text.split())
+
         def table(headers, rows):
             for row in (headers, ["---"] * len(headers), *rows):
-                print("| " + " | ".join(str(cell).replace("|", "\\|") for cell in row) + " |")
+                print("| " + " | ".join(cell(item) for item in row) + " |")
 
         icons = {"pass": ":white_check_mark:", "review": ":warning:", "error": ":x:"}
         status = report.get("status", "unknown")
-        print(f"### agent-immunity: {icons.get(status, ':grey_question:')} {status}\n")
+        print(f"### agent-immunity: {icons.get(status, ':grey_question:')} {cell(status)}\n")
 
         if mode == "drill":
-            print(f"Scope `{report.get('scope')}` — comparing two upstream snapshots.\n")
+            print(f"Scope `{cell(report.get('scope'))}` — comparing two upstream snapshots.\n")
             table(["Check", "Status", "Findings"], [
                 [name, report[name]["status"], len(report[name]["findings"])]
                 for name in ("baseline", "upgraded") if name in report])
@@ -228,10 +239,10 @@ runs:
                     for c in changes])
             else:
                 print("\nNo catalog changes.")
-            print("\nNot measured: " + ", ".join(report.get("not_measured", [])))
+            print("\nNot measured: " + ", ".join(cell(item) for item in report.get("not_measured", [])))
         else:
             hidden = report.get("hidden_tools")
-            print(f"Scope `{report.get('scope')}` — {report.get('registered_tools')} registered "
+            print(f"Scope `{cell(report.get('scope'))}` — {report.get('registered_tools')} registered "
                   f"tool(s), hidden tools: {'not compared' if hidden is None else hidden}.\n")
             findings = report.get("findings") or []
             if findings:
