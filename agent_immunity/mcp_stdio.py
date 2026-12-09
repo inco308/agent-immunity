@@ -102,19 +102,29 @@ class StdioProxy:
         except (OSError, ValueError):
             pass
 
-    def fail(self, code, message):
+    def fail(self, code, message, *, request_id=None):
         # 先提交状态再写帧：emit 现在会因客户端背压失败，写失败不能跳过 abort。
-        request_id = self.pending["id"] if self.pending else None
+        uncertain = False
+        if request_id is None and self.pending:
+            request_id = self.pending["id"]
+            uncertain = self.pending.get("call") is not None
         self.engine.abort()
         self.pending = None
         self.running = False
         self.exit_code = 1
         if request_id is not None:
-            self.emit(error(request_id, code, message))
+            reply = error(request_id, code, message)
+            if uncertain:
+                # 入队后写线程可能已交付请求。通信失败无法证明操作是否生效。
+                reply["error"]["message"] += "。工具调用结果未知，请先核对实际状态，勿自动重试。"
+                reply["error"]["data"] = {"agent_immunity": {"outcome": "unknown", "automatic_retry": False}}
+            self.emit(reply)
 
     def dispatch(self, message, call=None):
-        self.pending = {"id": message["id"], "method": message["method"], "call": call, "deadline": time.monotonic() + self.timeout}
+        self.pending = {"id": message["id"], "method": message["method"], "deadline": time.monotonic() + self.timeout}
         self.send(message)
+        # 先保留 ID 用于报告本地发送失败，只有成功入队的工具请求才可能已执行。
+        self.pending["call"] = call
 
     def client_message(self, req):
         if not isinstance(req, dict) or req.get("jsonrpc") != "2.0" or not isinstance(req.get("method"), str):
@@ -245,8 +255,9 @@ class StdioProxy:
             if self.engine.closed:
                 self.running = False
                 self.exit_code = 1
-        self.emit({"jsonrpc": "2.0", "id": pending["id"], "result": result})
+        # 先清空在途状态再写帧：客户端可能在此刻断开，不能再为同一请求补发第二份答复。
         self.pending = None
+        self.emit({"jsonrpc": "2.0", "id": pending["id"], "result": result})
 
     def run(self):
         try:
