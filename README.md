@@ -201,6 +201,10 @@ effects it produces on its own — at startup, or inside a legitimate call — n
 Path and origin checks do not remove check-to-use races: symlink swaps, hard links, DNS answers,
 redirects, proxying, extra requests the upstream makes.
 
+To try local file tools on Linux, mount the input directory read-only and give the container a single
+writable output directory. That is a deployment sample for the *upstream*, not isolation for this proxy,
+and it changes nothing above: [Docker least-privilege deployment sample](docs/container-deployment.md).
+
 **Credential matching is textual and bounded.** Before comparison both sides are NFKC-normalised,
 stripped of invisible characters and whitespace, case-folded, and argument text is decoded up to two
 layers. Compared variants: plaintext, percent-encoding, Base64 (standard and URL-safe, padded or not),
