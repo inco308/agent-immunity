@@ -28,15 +28,33 @@ inputs:
       Path to the snapshot of the currently pinned upstream version. Needs
       catalog (the candidate version) as well; when both are set the action
       runs agent-immunity-drill and compares the two snapshots instead of
-      checking one.
+      checking one. Cannot be combined with baseline.
+    required: false
+    default: ""
+  baseline:
+    description: >-
+      Path to the previously accepted policy JSON, relative to
+      working-directory. When set, the action also compares the candidate
+      policy against it and reports every authorization the candidate
+      loosens: added tools and capabilities, wider file roots and network
+      origins, added execute allow-list entries, fields that lost their path
+      or URL check, parameter, state and transition changes, raised limits.
+      Cannot be combined with previous-catalog.
     required: false
     default: ""
   fail-on:
     description: >-
       Lowest report status that fails the job: error (default), review, or
-      never.
+      never. Not used when baseline is set — see baseline-fail-on.
     required: false
     default: error
+  baseline-fail-on:
+    description: >-
+      Lowest report status that fails the job while a baseline comparison
+      runs: review (default), error, or never. Every comparison finding is
+      review severity, so fail-on: error would never block a loosened policy.
+    required: false
+    default: review
   python-version:
     description: Python version used for the check (the package needs >= 3.10).
     required: false
@@ -127,6 +145,7 @@ runs:
         AI_POLICY: ${{ inputs.policy }}
         AI_CATALOG: ${{ inputs.catalog }}
         AI_PREVIOUS_CATALOG: ${{ inputs.previous-catalog }}
+        AI_BASELINE: ${{ inputs.baseline }}
         AI_EXTRA_ARGS: ${{ inputs.extra-args }}
       run: |
         set -uo pipefail
@@ -143,13 +162,25 @@ runs:
           echo "::error::previous-catalog also needs catalog (the candidate snapshot)"
           exit 1
         fi
+        if [ -n "$AI_BASELINE" ] && [ -n "$AI_PREVIOUS_CATALOG" ]; then
+          # baseline compares two policies, previous-catalog compares two
+          # upstream catalogs; running both in one step would hide one of them.
+          echo "::error::baseline and previous-catalog are different comparisons; run them as separate steps"
+          exit 1
+        fi
 
-        # --previous-catalog comparison uses the two-snapshot drill; a single
-        # catalog uses the doctor; no catalog is the local-only check.
+        # --previous-catalog comparison uses the two-snapshot drill; a baseline
+        # compares two policies; a single catalog uses the doctor; no catalog
+        # is the local-only check.
         if [ -n "$AI_PREVIOUS_CATALOG" ]; then
           mode=drill
           module=agent_immunity.drill
           args=(--policy "$AI_POLICY" --old-catalog "$AI_PREVIOUS_CATALOG" --new-catalog "$AI_CATALOG" --json)
+        elif [ -n "$AI_BASELINE" ]; then
+          mode=baseline
+          module=agent_immunity.doctor
+          args=(--policy "$AI_POLICY" --baseline "$AI_BASELINE" --json)
+          if [ -n "$AI_CATALOG" ]; then args+=(--catalog "$AI_CATALOG"); fi
         elif [ -n "$AI_CATALOG" ]; then
           mode=catalog
           module=agent_immunity.doctor
@@ -193,10 +224,11 @@ runs:
       env:
         AI_REPORT: ${{ steps.check.outputs.report }}
         AI_MODE: ${{ steps.check.outputs.mode }}
+        AI_BASELINE_FAIL_ON: ${{ inputs.baseline-fail-on }}
       run: |
         set -uo pipefail
         python -X utf8 - "$AI_REPORT" "$AI_MODE" <<'PY' >> "$GITHUB_STEP_SUMMARY"
-        import json, sys
+        import json, os, string, sys
 
         path, mode = sys.argv[1], sys.argv[2]
         try:
@@ -210,16 +242,17 @@ runs:
         def cell(value):
             """把不可信文本安全地放进表格单元格或行内位置。
 
-            报告里的工具名与字段名来自上游目录，攻击者可控：换行会冲出表格行，反引号会
-            闭合代码跨度，尖括号会在摘要里渲染成 HTML。
+            报告里的工具名与字段名来自上游目录与策略文件，攻击者可控：换行会冲出表格行，
+            反引号会闭合代码跨度，尖括号会在摘要里渲染成 HTML，方括号与感叹号能注入链接
+            和图片。这里转义全部 ASCII 标点，GFM 会把它们还原成字面量。
             """
-            text = str(value)
-            for old, new in (("\\", "\\\\"), ("|", "\\|"), ("`", "\\`"), ("<", "&lt;"), (">", "&gt;")):
-                text = text.replace(old, new)
-            return " ".join(text.split())
+            text = " ".join(str(value).split())
+            return "".join("\\" + char if char in string.punctuation else char for char in text)
 
         def table(headers, rows):
-            for row in (headers, ["---"] * len(headers), *rows):
+            print("| " + " | ".join(cell(item) for item in headers) + " |")
+            print("| " + " | ".join("---" for _ in headers) + " |")
+            for row in rows:
                 print("| " + " | ".join(cell(item) for item in row) + " |")
 
         icons = {"pass": ":white_check_mark:", "review": ":warning:", "error": ":x:"}
@@ -244,10 +277,19 @@ runs:
             hidden = report.get("hidden_tools")
             print(f"Scope `{cell(report.get('scope'))}` — {report.get('registered_tools')} registered "
                   f"tool(s), hidden tools: {'not compared' if hidden is None else hidden}.\n")
+            comparison = report.get("comparison")
+            if comparison:
+                print(f"Baseline comparison `{cell(comparison.get('status'))}` — scope "
+                      f"`{cell(comparison.get('scope'))}`. Fails this job at "
+                      f"`{cell(os.environ.get('AI_BASELINE_FAIL_ON', 'review'))}`.\n")
+                not_compared = comparison.get("not_compared") or []
+                if not_compared:
+                    print("Not compared: " + "; ".join(cell(item) for item in not_compared) + "\n")
             findings = report.get("findings") or []
             if findings:
-                table(["Code", "Severity", "Tool", "Field", "Message"], [
-                    [f.get("code"), f.get("severity"), f.get("tool", ""), f.get("field", ""), f.get("message", "")]
+                table(["Code", "Severity", "Tool", "Field", "Capabilities", "Message"], [
+                    [f.get("code"), f.get("severity"), f.get("tool", ""), f.get("field", ""),
+                     ", ".join(f.get("capabilities") or []), f.get("message", "")]
                     for f in findings])
             else:
                 print("No findings.")
@@ -258,15 +300,26 @@ runs:
       shell: bash
       env:
         AI_FAIL_ON: ${{ inputs.fail-on }}
+        AI_BASELINE_FAIL_ON: ${{ inputs.baseline-fail-on }}
+        AI_MODE: ${{ steps.check.outputs.mode }}
         AI_STATUS: ${{ steps.check.outputs.status }}
         AI_CLI_EXIT: ${{ steps.check.outputs.cli-exit }}
         AI_REPORT: ${{ steps.check.outputs.report }}
       run: |
         set -uo pipefail
-        case "$AI_FAIL_ON" in
+        # 比较两份策略时全部诊断都是 review 严重度，用 fail-on: error 会让放宽的授权
+        # 永远不阻断，因此基线模式单独取阈值。
+        if [ "$AI_MODE" = baseline ]; then
+          threshold="$AI_BASELINE_FAIL_ON"
+          threshold_input=baseline-fail-on
+        else
+          threshold="$AI_FAIL_ON"
+          threshold_input=fail-on
+        fi
+        case "$threshold" in
           error|review|never) ;;
           *)
-            echo "::error::fail-on must be one of error, review, never (got '$AI_FAIL_ON')"
+            echo "::error::$threshold_input must be one of error, review, never (got '$threshold')"
             exit 1
             ;;
         esac
@@ -279,12 +332,12 @@ runs:
             exit 0
             ;;
           review|error)
-            if [ "$AI_FAIL_ON" = never ]; then
-              echo "::warning::status $AI_STATUS not enforced because fail-on=never"
+            if [ "$threshold" = never ]; then
+              echo "::warning::status $AI_STATUS not enforced because $threshold_input=never"
               exit 0
             fi
-            if [ "$AI_STATUS" = review ] && [ "$AI_FAIL_ON" = error ]; then
-              echo "::warning::status review does not fail this job (fail-on=error); read the step summary"
+            if [ "$AI_STATUS" = review ] && [ "$threshold" = error ]; then
+              echo "::warning::status review does not fail this job ($threshold_input=error); read the step summary"
               exit 0
             fi
             echo "::error::status $AI_STATUS — see the step summary and $AI_REPORT"

@@ -15,7 +15,17 @@ PRIVATE_TOOL = "removed_private_tool_713"
 PRIVATE_VALUE = "SYNTHETIC_PRIVATE_ARGUMENT_814"
 PRIVATE_URL = "https://private-comparison.example.invalid"
 PRIVATE_DIR = "private_docs_405"
-SCOPE = "added_tools_capabilities_file_roots_and_network_origins"
+SCOPE = ("added_tools_capabilities_roots_origins_execute_allowlist_checked_fields_"
+         "parameters_state_transitions_and_limits")
+NOT_COMPARED = [
+    "output_untrusted：当前只写入污点标记，不参与任何判定",
+    "工具描述与工具结果内容：策略不解释，代理也不清洗",
+    "策略之外的上游行为：只比较两份策略的声明",
+]
+
+
+def comparison(status):
+    return {"scope": SCOPE, "status": status, "not_compared": NOT_COMPARED}
 
 
 def file_tool(*capabilities, roots=(".",)):
@@ -76,7 +86,7 @@ class PolicyComparisonTests(unittest.TestCase):
         inputs = {path: path.read_bytes() for path in (self.baseline, self.candidate)}
         code, report = self.invoke()
         self.assertEqual((code, report["status"]), (2, "review"))
-        self.assertEqual(report["comparison"], {"scope": SCOPE, "status": "compared"})
+        self.assertEqual(report["comparison"], comparison("compared"))
         self.assertEqual(
             [(f["tool"], f["code"], f["capabilities"], f["severity"]) for f in report["findings"]],
             [(new_name, "POLICY_TOOL_ADDED", ["compute", "network"], "review"),
@@ -89,27 +99,139 @@ class PolicyComparisonTests(unittest.TestCase):
         for path, content in inputs.items():
             self.assertEqual(path.read_bytes(), content)
 
-    def test_unchanged_reordered_reduced_or_out_of_scope_changes_pass(self):
-        def execute_tool(value):
+    def test_unchanged_reordered_reduced_or_removed_changes_pass(self):
+        def execute_tool(*values):
             return {"capabilities": ["execute"], "parameters": {"value": "string"},
-                    "allowed_arguments": [{"value": value}]}
+                    "allowed_arguments": [{"value": value} for value in values]}
 
         self.write_policy(self.baseline, {
             PRIVATE_TOOL: {"capabilities": ["compute"]}, "ordered": file_tool("write", "read"),
             "unchanged": file_tool("read"), "reduce": file_tool("compute", "read"),
-            "run": execute_tool("old"),
+            "run": execute_tool("old", "kept"),
         })
         self.write_policy(self.candidate, {
             "ordered": file_tool("read", "write"), "unchanged": file_tool("read"),
-            "reduce": file_tool("read"), "run": execute_tool(PRIVATE_VALUE),
+            "reduce": file_tool("read"), "run": execute_tool("kept"),
         })
         code, report = self.invoke()
         self.assertEqual((code, report["status"], report["findings"]), (0, "pass", []))
-        self.assertEqual(report["comparison"], {"scope": SCOPE, "status": "compared"})
+        self.assertEqual(report["comparison"], comparison("compared"))
         code, single = self.invoke(compare=False)
         self.assertEqual(code, 0)
         self.assertEqual(single, {"schema_version": 1, "scope": "policy", "status": "pass",
                                   "registered_tools": 4, "hidden_tools": None, "findings": []})
+
+    def test_added_execute_allowlist_entries_are_reported_as_a_count(self):
+        # 白名单条目是完整参数对象，回显等于回显命令与路径，因此只报条数。
+        def execute_tool(*values):
+            return {"capabilities": ["execute"], "parameters": {"value": "string"},
+                    "allowed_arguments": [{"value": value} for value in values]}
+
+        self.write_policy(self.baseline, {"run": execute_tool("old")})
+        self.write_policy(self.candidate, {"run": execute_tool("old", PRIVATE_VALUE, "second")})
+        code, report = self.invoke()
+        self.assertEqual((code, report["status"]), (2, "review"))
+        self.assertEqual([(f["code"], f["tool"], f["capabilities"], f["count"]) for f in report["findings"]],
+                         [("POLICY_EXEC_ARGUMENTS_ADDED", "run", ["execute"], 2)])
+        code, output = self.invoke(as_json=False)
+        self.assertEqual(code, 2)
+        self.assertIn("2 条", output)
+
+    def test_fields_that_lose_their_check_are_reported_only_while_still_accepted(self):
+        base = {"capabilities": ["read", "write", "network"], "roots": ["."],
+                "parameters": {"path": "string", "dest": "string", "url": "string", "callback": "string"},
+                "required": ["path", "dest", "url", "callback"],
+                "path_fields": ["path", "dest"], "url_fields": ["url", "callback"],
+                "origins": [PRIVATE_URL], "sensitive_fields": ["dest"]}
+        loosened = dict(base, path_fields=["path"], url_fields=["url"], sensitive_fields=[])
+        dropped = {"capabilities": ["read", "write", "network"], "roots": ["."],
+                   "parameters": {"path": "string", "url": "string"},
+                   "path_fields": ["path"], "url_fields": ["url"], "origins": [PRIVATE_URL],
+                   # sensitive_fields 约束的是工具结果的键，与参数是否还存在无关。
+                   "sensitive_fields": ["dest"]}
+        for candidate, expected in (
+            (loosened, [("POLICY_PATH_FIELDS_REDUCED", "dest", ["read", "write"]),
+                        ("POLICY_URL_FIELDS_REDUCED", "callback", ["network"]),
+                        ("POLICY_SENSITIVE_FIELDS_REDUCED", "dest", None)]),
+            # 连参数一起删掉：字段再也传不进来，属于收窄。
+            (dropped, []),
+        ):
+            with self.subTest(candidate=sorted(candidate)):
+                self.write_policy(self.baseline, {"docs": base})
+                self.write_policy(self.candidate, {"docs": candidate})
+                code, report = self.invoke()
+                self.assertEqual(code, 2 if expected else 0)
+                self.assertEqual([(f["code"], f.get("field"), f.get("capabilities")) for f in report["findings"]],
+                                 expected)
+
+    def test_parameter_shape_changes_are_reported(self):
+        def tool(parameters, required):
+            return {"capabilities": ["compute"], "parameters": parameters, "required": required}
+
+        for old, old_required, new, new_required, expected in (
+            ({"count": "integer"}, ["count"],
+             {"count": "integer", "mode": "string"}, ["count"], [("POLICY_PARAMETER_ADDED", "mode")]),
+            ({"count": "integer"}, ["count"],
+             {"count": "number"}, ["count"], [("POLICY_PARAMETER_TYPE_CHANGED", "count")]),
+            ({"count": "integer", "mode": "string"}, ["count", "mode"],
+             {"count": "integer", "mode": "string"}, ["count"], [("POLICY_REQUIRED_REDUCED", "mode")]),
+            # 连参数一起删掉：此前可传的调用现在被拒，属于收窄。
+            ({"count": "integer", "mode": "string"}, ["count", "mode"],
+             {"count": "integer"}, ["count"], []),
+        ):
+            with self.subTest(old=old, new=new):
+                self.write_policy(self.baseline, {"calc": tool(old, old_required)})
+                self.write_policy(self.candidate, {"calc": tool(new, new_required)})
+                code, report = self.invoke()
+                self.assertEqual(code, 2 if expected else 0)
+                self.assertEqual([(f["code"], f.get("field")) for f in report["findings"]], expected)
+
+    def test_state_and_transition_loosening_are_reported(self):
+        def write(path, tools, transitions):
+            policy = {"version": 1, "workspace": "../workspace", "tools": tools, "transitions": transitions}
+            path.write_text(json.dumps(policy), encoding="utf-8")
+
+        gated = {"capabilities": ["compute"], "state": "gate"}
+        opened = {"capabilities": ["compute"], "state": "open"}
+        both = {"docs": gated, "other": opened}
+        cases = (
+            # 基线限制 START→gate；候选整表为空等于放行全部转移。
+            (both, {"START": ["gate"]}, both, {}, ["POLICY_TRANSITIONS_EXPANDED"]),
+            # 候选为已有状态新增转移目标。
+            (both, {"START": ["gate"]}, both, {"START": ["gate", "open"]}, ["POLICY_TRANSITIONS_EXPANDED"]),
+            # 状态名改变后，工具可能从基线不允许的状态被调用。
+            (both, {"START": ["gate"]}, {"docs": opened, "other": opened}, {"START": ["open"]},
+             ["POLICY_STATE_CHANGED", "POLICY_TRANSITIONS_EXPANDED"]),
+            # 基线没有状态表：候选加表或改状态名都只能收紧。
+            (both, {}, {"docs": opened, "other": opened}, {"START": ["open"]}, []),
+            # 候选删掉一个状态的转移目标：收紧。
+            (both, {"START": ["gate"], "gate": ["gate"]}, both, {"START": ["gate"]}, []),
+        )
+        for old_tools, old_transitions, new_tools, new_transitions, expected in cases:
+            with self.subTest(old=old_transitions, new=new_transitions):
+                write(self.baseline, old_tools, old_transitions)
+                write(self.candidate, new_tools, new_transitions)
+                code, report = self.invoke()
+                self.assertEqual(code, 2 if expected else 0)
+                self.assertEqual([f["code"] for f in report["findings"]], expected)
+
+    def test_raised_limits_are_reported_by_name(self):
+        def write(path, **limits):
+            policy = {"version": 1, "workspace": "../workspace",
+                      "tools": {"calc": {"capabilities": ["compute"]}}}
+            policy.update(limits)
+            path.write_text(json.dumps(policy), encoding="utf-8")
+
+        write(self.baseline)
+        write(self.candidate, max_bytes=524288, max_events=512)
+        code, report = self.invoke()
+        self.assertEqual((code, report["status"]), (2, "review"))
+        self.assertEqual([(f["code"], f["field"]) for f in report["findings"]],
+                         [("POLICY_LIMITS_RAISED", "max_bytes"), ("POLICY_LIMITS_RAISED", "max_events")])
+        # 降低或保持上限不产生诊断。
+        write(self.candidate, max_bytes=1024, max_secrets=8, max_events=16)
+        code, report = self.invoke()
+        self.assertEqual((code, report["findings"]), (0, []))
 
     def test_expansion_compares_directory_trees_for_each_retained_file_capability(self):
         child = PRIVATE_DIR + "/child"
@@ -170,9 +292,10 @@ class PolicyComparisonTests(unittest.TestCase):
         })
         code, report = self.invoke()
         self.assertEqual((code, report["status"]), (2, "review"))
-        self.assertCountEqual([(f["code"], f["tool"], f["capabilities"]) for f in report["findings"]], [
+        self.assertCountEqual([(f["code"], f["tool"], f.get("capabilities")) for f in report["findings"]], [
             ("POLICY_CAPABILITIES_ADDED", "docs", ["write"]), ("POLICY_FILE_ROOTS_EXPANDED", "docs", ["read"]),
-            ("POLICY_CAPABILITIES_ADDED", "worker", ["read"]), ("POLICY_TOOL_ADDED", "new", ["write"]),
+            ("POLICY_CAPABILITIES_ADDED", "worker", ["read"]), ("POLICY_PARAMETER_ADDED", "worker", None),
+            ("POLICY_TOOL_ADDED", "new", ["write"]),
         ])
 
     def test_network_comparison_uses_runtime_origin_identity(self):
@@ -212,10 +335,11 @@ class PolicyComparisonTests(unittest.TestCase):
         catalog.write_text('{"tools":[]}', encoding="utf-8")
         code, report = self.invoke("--catalog", str(catalog))
         self.assertEqual((code, report["status"]), (1, "error"))
-        self.assertCountEqual([(f["code"], f["tool"], f["capabilities"]) for f in report["findings"]
+        self.assertCountEqual([(f["code"], f["tool"], f.get("capabilities")) for f in report["findings"]
                                if f["severity"] == "review"], [
             ("POLICY_NETWORK_ORIGINS_EXPANDED", "fetch", ["network"]),
             ("POLICY_CAPABILITIES_ADDED", "worker", ["network"]),
+            ("POLICY_PARAMETER_ADDED", "worker", None),
             ("POLICY_TOOL_ADDED", "new", ["network"]),
         ])
         self.assertIn("TOOL_MISSING", [f["code"] for f in report["findings"]])
@@ -237,7 +361,7 @@ class PolicyComparisonTests(unittest.TestCase):
                         path.write_bytes(data)
                 code, report = self.invoke()
                 self.assertEqual((code, report["status"]), (1, "error"))
-                self.assertEqual(report["comparison"], {"scope": SCOPE, "status": "not_compared"})
+                self.assertEqual(report["comparison"], comparison("not_compared"))
                 self.assertEqual([(f["code"], f["policy_role"], f["severity"]) for f in report["findings"]],
                                  [(issue, role, "error")])
 
@@ -248,7 +372,7 @@ class PolicyComparisonTests(unittest.TestCase):
         catalog.write_text('{"tools":[]}', encoding="utf-8")
         code, report = self.invoke("--catalog", str(catalog))
         self.assertEqual((code, report["status"]), (1, "error"))
-        self.assertEqual(report["comparison"], {"scope": SCOPE, "status": "not_compared"})
+        self.assertEqual(report["comparison"], comparison("not_compared"))
         self.assertEqual({f["code"] for f in report["findings"]}, {"POLICY_INVALID", "TOOL_MISSING"})
         for finding in report["findings"]:
             self.assertEqual(finding["severity"], "error")
@@ -267,7 +391,7 @@ class PolicyComparisonTests(unittest.TestCase):
         catalog.write_text('{"tools":[]}', encoding="utf-8")
         code, report = self.invoke("--catalog", str(catalog))
         self.assertEqual((code, report["status"]), (1, "error"))
-        self.assertEqual(report["comparison"], {"scope": SCOPE, "status": "compared"})
+        self.assertEqual(report["comparison"], comparison("compared"))
         self.assertEqual({(f["code"], f["severity"]) for f in report["findings"]},
                          {("EXEC_ARGUMENTS_INVALID", "error"), ("TOOL_MISSING", "error"),
                           ("POLICY_TOOL_ADDED", "review")})

@@ -8,7 +8,7 @@
 python -m agent_immunity.doctor --policy examples/policy.json
 ```
 
-## 升级前核对新增工具、能力、目录和网络目标
+## 升级前核对候选策略放宽了哪些授权
 
 从可信的部署记录取得已验收的策略作为 `--baseline`，把准备上线的策略作为 `--policy`。在能访问两份策略所声明目录的宿主上运行以下命令。检查器只读本地文件，分别以各策略文件的位置解析其工作区，再以工作区解析工具的目录。
 
@@ -16,17 +16,29 @@ python -m agent_immunity.doctor --policy examples/policy.json
 agent-immunity-check --policy candidate.json --baseline deployed.json --json
 ```
 
-例如，旧策略只允许工具 `notes` 读取文件，新策略为它增加写入能力时，报告会给出 `POLICY_CAPABILITIES_ADDED`，并在 `capabilities` 中列出 `write`。首次登记的工具会给出 `POLICY_TOOL_ADDED`，列出它声明的全部能力。只移除工具、撤回能力或调整声明顺序时，不会产生新增项。
+只报**放宽**：新增工具、新增能力、扩大的目录与网络目标、新增的执行白名单条目、失去检查的字段、放宽的参数与状态约束、提高的上限。撤回能力、收窄目录、删除白名单条目或参数、删除状态转移目标都不产生诊断。执行白名单条目是完整参数对象，回显等于回显命令与路径，因此只报新增条数（`count`），条目内容留在本地策略文件里。
 
-如果 `notes` 在两份策略中都保留 `read`，可读范围却从 `reports/daily` 扩大到 `reports`，检查器会给出 `POLICY_FILE_ROOTS_EXPANDED`。对每个这样的工具，报告只给出一条目录诊断，`capabilities` 列出两份策略共同声明的读写能力，具体路径留在本地策略文件中。把授权换到旧范围以外的同级目录也会触发。反向收窄到子目录，或添加已被旧根目录覆盖的子目录，均不会触发目录诊断。
+| 诊断码 | 触发条件 |
+| --- | --- |
+| `POLICY_TOOL_ADDED` | 候选策略登记了基线没有的工具，`capabilities` 列出它声明的全部能力。 |
+| `POLICY_CAPABILITIES_ADDED` | 已有工具新增了能力。 |
+| `POLICY_FILE_ROOTS_EXPANDED` | 两份策略都保留的读写能力覆盖到基线目录之外的位置，`capabilities` 列出共同声明的读写能力。 |
+| `POLICY_NETWORK_ORIGINS_EXPANDED` | 两份策略都保留 `network`，且候选的 `origins` 不是基线的子集。 |
+| `POLICY_EXEC_ARGUMENTS_ADDED` | 两份策略都保留 `execute`，候选的 `allowed_arguments` 新增条目，`count` 为新增条数。 |
+| `POLICY_PATH_FIELDS_REDUCED` / `POLICY_URL_FIELDS_REDUCED` | 基线受检的字段在候选策略里不再是路径/URL 字段，而该字段仍可被传入、工具仍具备对应能力。字段连参数一起删除时不报。 |
+| `POLICY_SENSITIVE_FIELDS_REDUCED` | 基线的 `sensitive_fields` 在候选策略里被移除，工具结果中的对应凭证不再被跟踪。 |
+| `POLICY_PARAMETER_ADDED` / `POLICY_PARAMETER_TYPE_CHANGED` / `POLICY_REQUIRED_REDUCED` | 候选策略新增参数、改变参数类型，或不再要求某个仍存在的参数。 |
+| `POLICY_STATE_CHANGED` | 基线有状态表时，工具映射到的状态名发生变化。 |
+| `POLICY_TRANSITIONS_EXPANDED` | 基线拒绝、候选允许的状态转移；基线有状态表而候选整表为空等于放行全部转移，`field` 为来源状态。 |
+| `POLICY_LIMITS_RAISED` | `max_bytes`、`max_secrets` 或 `max_events` 高于基线，`field` 为上限名。 |
 
-比较依据是检查时宿主解析出的实际目录。迁移工作区后，即使两份策略里的相对路径相同，也可能指向旧范围以外的目录。若符号链接在部署后被改指，仅凭旧策略文件无法还原它当时指向的位置。
+比较依据是检查时宿主解析出的实际目录。迁移工作区后，即使两份策略里的相对路径相同，也可能指向旧范围以外的目录。若符号链接在部署后被改指，仅凭旧策略文件无法还原它当时指向的位置。已有工具在两份策略中都保留 `network` 时，按协议、经 IDNA 规范化的小写主机名和有效端口比较 `origins`；仅显式写出默认端口、调整顺序或删除目标都不触发。
 
-已有工具在两份策略中都保留 `network` 时，检查器按协议、经 IDNA 规范化的小写主机名和有效端口比较 `origins`。例如，旧策略只允许 `https://api.example.invalid`，候选策略新增同一主机的 8443 端口，就会给出 `POLICY_NETWORK_ORIGINS_EXPANDED`。每个受影响的工具只产生一条网络诊断，`capabilities` 为 `["network"]`，具体目标留在本地策略中。仅显式写出 HTTPS 默认端口 443、调整目标顺序或删除目标时，均不会触发这条诊断。
+基线没有状态表时，任何状态名都不影响判定，候选策略加表或改状态名都只能收紧，因此不产生诊断。
 
-离线对比只使用策略声明的目标。DNS 解析结果、HTTP 重定向和上游实际发出的请求需在部署环境中验证。上线前还需核对 URL 和路径参数、执行参数白名单及状态约束，并用实际宿主验证允许和拒绝的操作。
+JSON 中的 `comparison.scope` 为 `added_tools_capabilities_roots_origins_execute_allowlist_checked_fields_parameters_state_transitions_and_limits`，`comparison.not_compared` 列出明确没有比较的东西：`output_untrusted`（当前只写入污点标记，不参与任何判定）、工具描述与结果内容（策略不解释，代理也不清洗）、策略之外的上游行为。两份策略均加载成功时 `comparison.status` 为 `compared`；任一份加载失败时为 `not_compared`，对应诊断的 `policy_role` 为 `candidate` 或 `baseline`。可同时加上 `--catalog`，使用上游快照检查候选策略。基线文件有误时，已加载的候选策略仍接受常规检查。
 
-JSON 中的 `comparison.scope` 为 `added_tools_capabilities_file_roots_and_network_origins`。两份策略均加载成功时，`comparison.status` 为 `compared`。任一份加载失败时为 `not_compared`，对应诊断的 `policy_role` 为 `candidate` 或 `baseline`。可同时加上 `--catalog`，使用上游快照检查候选策略。基线文件有误时，已加载的候选策略仍接受常规检查。
+离线对比只使用策略声明的目标。DNS 解析结果、HTTP 重定向和上游实际发出的请求需在部署环境中验证，上线前仍要用实际宿主验证允许和拒绝的操作。
 
 ## 升级后策略加载失败
 
@@ -56,7 +68,7 @@ python -m agent_immunity.doctor --policy examples/policy.json --catalog artifact
 | --- | --- | --- |
 | 0 | `pass` | 所选范围的检查通过。仅给策略时范围为 `policy`；提供目录后为 `policy_and_catalog`。 |
 | 1 | `error` | 修正无效输入、策略落在声明的可写根内、无法匹配的执行白名单条目、缺少登记工具或输入描述冲突。`POLICY_INVALID` 的 `message` 会指出具体字段或工具（例如"工具 convert_time 含不支持的字段: typo_field"），但**不回显配置取值**——版本号、参数类型、路径、限额和命令行都只报字段名，请对照策略文件自行核对。 |
-| 2 | `review` | 审阅新增工具、能力、读写目录范围或网络目标，以及上游超出自动检查范围的 schema 约束。有任何检查错误时优先返回 1。CLI 参数错误也遵循 argparse 的退出码 2。 |
+| 2 | `review` | 审阅候选策略相对基线放宽的授权（新增工具与能力、扩大的目录与网络目标、新增的执行白名单条目、失去检查的字段、放宽的参数与状态约束、提高的上限），以及上游超出自动检查范围的 schema 约束。有任何检查错误时优先返回 1。CLI 参数错误也遵循 argparse 的退出码 2。 |
 
 例如，上游接受 number 时，本地只公开 integer 属于合理收窄。上游明确禁止额外属性时，本地多公开一个字段会给出 `FIELD_NOT_ACCEPTED`。上游增加必填字段会给出 `REQUIRED_MISMATCH`。枚举、嵌套对象限制、引用或组合条件会给出 `SCHEMA_REVIEW`。上游另行公开但本地未登记的工具只计入 `hidden_tools`。有限规则检查的是**本地公开输入描述**与上游声明的关系，执行白名单的取值限制另行校验。
 

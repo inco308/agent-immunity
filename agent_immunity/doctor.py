@@ -14,6 +14,16 @@ MESSAGES = {
     "POLICY_CAPABILITIES_ADDED": "候选策略为已有工具新增了能力，请核对用途和授权边界。",
     "POLICY_FILE_ROOTS_EXPANDED": "此工具保留的读写能力覆盖了原授权目录之外的位置，请核对两份策略的 roots 与 workspace。",
     "POLICY_NETWORK_ORIGINS_EXPANDED": "此工具获准访问原策略范围之外的网络目标，请在本地核对两份策略的 origins。",
+    "POLICY_EXEC_ARGUMENTS_ADDED": "候选策略为保留执行能力的工具新增了执行白名单条目；条目内容不回显，请核对两份策略的 allowed_arguments。",
+    "POLICY_PATH_FIELDS_REDUCED": "候选策略不再把此字段当作路径检查，而此工具仍可读写文件、该字段仍可被传入，请核对 path_fields。",
+    "POLICY_URL_FIELDS_REDUCED": "候选策略不再把此字段当作网络目标检查，而此工具仍可联网、该字段仍可被传入，请核对 url_fields。",
+    "POLICY_SENSITIVE_FIELDS_REDUCED": "候选策略不再把此字段当作敏感字段，工具结果中的对应凭证不再被跟踪，请核对 sensitive_fields。",
+    "POLICY_PARAMETER_ADDED": "候选策略为此工具新增了参数，此前因含未授权字段被拒的调用现在可能被接受。",
+    "POLICY_PARAMETER_TYPE_CHANGED": "候选策略改变了此参数的类型，可接受的取值集合随之变化。",
+    "POLICY_REQUIRED_REDUCED": "候选策略不再要求此参数，此前因缺参被拒的调用现在可能被接受。",
+    "POLICY_STATE_CHANGED": "候选策略改变了此工具映射到的状态名，状态约束的适用范围随之变化，请核对 state 与 transitions。",
+    "POLICY_TRANSITIONS_EXPANDED": "候选策略的状态表比基线宽松：基线拒绝的状态转移现在被允许（基线有状态表而候选为空，等于放行全部转移）。",
+    "POLICY_LIMITS_RAISED": "候选策略提高了此上限，请核对它放宽了哪一类资源约束。",
     "POLICY_WRITABLE": "策略文件落在此工具声明的写入根目录内。请将策略移到受保护的目录。",
     "EXEC_ARGUMENTS_INVALID": "至少一个执行白名单条目无法通过这份策略自身的参数检查。",
     "CATALOG_INVALID": "目录必须是完整的 UTF-8 tools/list 快照，工具名唯一，且没有后续分页。",
@@ -27,9 +37,21 @@ ANNOTATIONS = {"title", "description", "default", "examples", "$comment", "depre
 JSON_TYPES = {"null", "boolean", "object", "array", "number", "integer", "string"}
 EXIT_CODES = {"pass": 0, "error": 1, "review": 2}
 INPUT_ERRORS = (OSError, ValueError, TypeError, RecursionError, OverflowError)
+COMPARISON_SCOPE = ("added_tools_capabilities_roots_origins_execute_allowlist_checked_fields_"
+                    "parameters_state_transitions_and_limits")
+# 明确写出没有比较的东西：读者不能把"通过"理解成"这些也没变"。
+NOT_COMPARED = [
+    "output_untrusted：当前只写入污点标记，不参与任何判定",
+    "工具描述与工具结果内容：策略不解释，代理也不清洗",
+    "策略之外的上游行为：只比较两份策略的声明",
+]
 REVIEW_CODES = frozenset({
     "SCHEMA_REVIEW", "POLICY_TOOL_ADDED", "POLICY_CAPABILITIES_ADDED",
     "POLICY_FILE_ROOTS_EXPANDED", "POLICY_NETWORK_ORIGINS_EXPANDED",
+    "POLICY_EXEC_ARGUMENTS_ADDED", "POLICY_PATH_FIELDS_REDUCED", "POLICY_URL_FIELDS_REDUCED",
+    "POLICY_SENSITIVE_FIELDS_REDUCED", "POLICY_PARAMETER_ADDED", "POLICY_PARAMETER_TYPE_CHANGED",
+    "POLICY_REQUIRED_REDUCED", "POLICY_STATE_CHANGED", "POLICY_TRANSITIONS_EXPANDED",
+    "POLICY_LIMITS_RAISED",
 })
 
 
@@ -111,6 +133,57 @@ def file_roots_expanded(candidate_roots, baseline_roots):
     return False
 
 
+def tool_expansions(spec, old):
+    """已有工具相对基线的放宽项，产出 (诊断码, 字段名, 能力集合, 条数)。
+
+    只报放宽：撤回能力、收窄目录、删除白名单条目都不产生诊断。
+    """
+    added = spec.capabilities - old.capabilities
+    if added:
+        yield "POLICY_CAPABILITIES_ADDED", None, added, None
+    retained = old.capabilities & spec.capabilities
+    file_capabilities = retained & {"read", "write"}
+    if file_capabilities and file_roots_expanded(spec.roots, old.roots):
+        yield "POLICY_FILE_ROOTS_EXPANDED", None, file_capabilities, None
+    if "network" in retained and not spec.origins.issubset(old.origins):
+        yield "POLICY_NETWORK_ORIGINS_EXPANDED", None, {"network"}, None
+    if "execute" in retained:
+        # 白名单条目是完整参数对象，回显等于回显命令与路径；只报条数。
+        count = len(spec.allowed_arguments - old.allowed_arguments)
+        if count:
+            yield "POLICY_EXEC_ARGUMENTS_ADDED", None, {"execute"}, count
+    # 字段仍可被传入、却不再受对应检查时，取值交给上游自行决定。
+    if spec.capabilities & {"read", "write"}:
+        for field in sorted(set(old.path_fields) - set(spec.path_fields)):
+            if field in spec.parameters:
+                yield "POLICY_PATH_FIELDS_REDUCED", field, spec.capabilities & {"read", "write"}, None
+    if "network" in spec.capabilities:
+        for field in sorted(set(old.url_fields) - set(spec.url_fields)):
+            if field in spec.parameters:
+                yield "POLICY_URL_FIELDS_REDUCED", field, {"network"}, None
+    for field in sorted(set(old.sensitive_fields) - set(spec.sensitive_fields)):
+        yield "POLICY_SENSITIVE_FIELDS_REDUCED", field, None, None
+    for field in sorted(set(spec.parameters) - set(old.parameters)):
+        yield "POLICY_PARAMETER_ADDED", field, None, None
+    for field in sorted(set(spec.parameters) & set(old.parameters)):
+        if spec.parameters[field] != old.parameters[field]:
+            yield "POLICY_PARAMETER_TYPE_CHANGED", field, None, None
+    # 连参数一起删掉时该字段再也传不进来，属于收窄；只在字段仍可被传入时才报。
+    for field in sorted(set(old.required) - set(spec.required)):
+        if field in spec.parameters:
+            yield "POLICY_REQUIRED_REDUCED", field, None, None
+
+
+def transition_expansions(old, new):
+    """基线拒绝、候选允许的状态转移来源状态；基线整表为空时不限制，候选整表为空等于放行全部。"""
+    if not old:
+        return []
+    if not new:
+        return [None]
+    return [state for state in sorted(set(old) | set(new))
+            if new.get(state, frozenset()) - old.get(state, frozenset())]
+
+
 def check(policy_path, catalog_path=None, *, baseline_path=None):
     report = {
         "schema_version": 1, "scope": "policy" if catalog_path is None else "policy_and_catalog",
@@ -119,9 +192,10 @@ def check(policy_path, catalog_path=None, *, baseline_path=None):
 
     comparing = baseline_path is not None
     if comparing:
-        report["comparison"] = {"scope": "added_tools_capabilities_file_roots_and_network_origins", "status": "not_compared"}
+        report["comparison"] = {"scope": COMPARISON_SCOPE, "status": "not_compared",
+                                "not_compared": list(NOT_COMPARED)}
 
-    def record(code, tool=None, field=None, detail=None, *, policy_role=None, capabilities=None):
+    def record(code, tool=None, field=None, detail=None, *, policy_role=None, capabilities=None, count=None):
         severity = "review" if code in REVIEW_CODES else "error"
         # detail 来自 PolicyError，只含字段名与策略里写的路径，不含参数实值。
         entry = {"code": code, "severity": severity, "message": detail or MESSAGES[code]}
@@ -133,6 +207,8 @@ def check(policy_path, catalog_path=None, *, baseline_path=None):
             entry["policy_role"] = policy_role
         if capabilities is not None:
             entry["capabilities"] = sorted(capabilities)
+        if count is not None:
+            entry["count"] = count
         report["findings"].append(entry)
         if report["status"] != "error":
             report["status"] = severity
@@ -161,16 +237,20 @@ def check(policy_path, catalog_path=None, *, baseline_path=None):
             old = baseline.tools.get(name)
             if old is None:
                 record("POLICY_TOOL_ADDED", name, capabilities=spec.capabilities)
-            else:
-                added = spec.capabilities - old.capabilities
-                if added:
-                    record("POLICY_CAPABILITIES_ADDED", name, capabilities=added)
-                retained = old.capabilities & spec.capabilities
-                file_capabilities = retained & {"read", "write"}
-                if file_capabilities and file_roots_expanded(spec.roots, old.roots):
-                    record("POLICY_FILE_ROOTS_EXPANDED", name, capabilities=file_capabilities)
-                if "network" in retained and not spec.origins.issubset(old.origins):
-                    record("POLICY_NETWORK_ORIGINS_EXPANDED", name, capabilities=["network"])
+                continue
+            for code, field, capabilities, count in tool_expansions(spec, old):
+                record(code, name, field, capabilities=capabilities, count=count)
+        # 基线没有状态表时任何状态名都不影响判定，候选策略只能收紧，不会放宽。
+        if baseline.transitions:
+            for name, spec in sorted(policy.tools.items()):
+                old = baseline.tools.get(name)
+                if old is not None and spec.state != old.state:
+                    record("POLICY_STATE_CHANGED", name)
+        for state in transition_expansions(baseline.transitions, policy.transitions):
+            record("POLICY_TRANSITIONS_EXPANDED", field=state)
+        for key in ("max_bytes", "max_secrets", "max_events"):
+            if getattr(policy, key) > getattr(baseline, key):
+                record("POLICY_LIMITS_RAISED", field=key)
         report["comparison"]["status"] = "compared"
     for name, spec in sorted(policy.tools.items()):
         # 工具既可能覆盖目标文件，也可能替换通向该文件的链接。
@@ -202,7 +282,7 @@ def check(policy_path, catalog_path=None, *, baseline_path=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--policy", required=True, type=Path, help="本地策略文件")
-    parser.add_argument("--baseline", type=Path, help="已验收的旧策略，用于核对新增工具、能力、读写目录范围和网络目标")
+    parser.add_argument("--baseline", type=Path, help="已验收的旧策略，用于核对候选策略相对它放宽了哪些授权")
     parser.add_argument("--catalog", type=Path, help="从原始上游采集的完整 tools/list 快照")
     parser.add_argument("--json", action="store_true", help="输出适合 CI 使用的 JSON")
     args = parser.parse_args(argv)
@@ -214,17 +294,21 @@ def main(argv=None):
         if "comparison" in report:
             if report["comparison"]["status"] == "not_compared":
                 print("两份策略未能完成对比。")
-            elif any("capabilities" in item for item in report["findings"]):
-                print("发现新增授权，详见下方审阅项。")
+            elif any(item["code"] in REVIEW_CODES for item in report["findings"]):
+                print("发现放宽的授权，详见下方审阅项。")
             else:
-                print("在本次对比范围内未发现新增授权。")
-            print("对比范围包括工具名、声明能力、读写目录和网络能力允许的目标。参数与状态约束需另行核对。")
+                print("在本次对比范围内未发现放宽的授权。")
+            print("对比范围：工具名、声明能力、读写目录、网络目标、执行白名单、受检字段、参数与必填、状态与转移表、三项上限；"
+                  "只报放宽，不报撤回或收窄。")
+            print("未比较：" + "；".join(report["comparison"]["not_compared"]))
         for issue in report["findings"]:
             location = [json.dumps(issue[k], ensure_ascii=True) for k in ("tool", "field") if k in issue]
             if "policy_role" in issue:
                 location.insert(0, "基准策略" if issue["policy_role"] == "baseline" else "候选策略")
             if "capabilities" in issue:
                 location.append(", ".join(issue["capabilities"]))
+            if "count" in issue:
+                location.append(f"{issue['count']} 条")
             print(" ".join([issue["code"], *location, issue["message"]]))
     return EXIT_CODES[report["status"]]
 

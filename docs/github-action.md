@@ -55,8 +55,10 @@ python -m agent_immunity.drill --policy policy.json \
 | --- | --- | --- |
 | `policy` | 必填 | 策略 JSON 路径，相对 `working-directory`。 |
 | `catalog` | 空 | 候选版本（或当前版本）的完整 `tools/list` 快照。留空则只做本地体检。 |
-| `previous-catalog` | 空 | 已锁定版本的快照。**必须同时给 `catalog`**，两者一起触发两版漂移比较。 |
-| `fail-on` | `error` | 让 job 失败的最低状态：`error`、`review`、`never`。 |
+| `previous-catalog` | 空 | 已锁定版本的快照。**必须同时给 `catalog`**，两者一起触发两版漂移比较。不能与 `baseline` 同时给。 |
+| `baseline` | 空 | 已验收的旧策略。给出时额外比较两份策略，报出候选策略放宽的授权：新增工具与能力、扩大的目录与网络目标、新增的执行白名单条目、失去检查的字段、放宽的参数与状态约束、提高的上限。不能与 `previous-catalog` 同时给。 |
+| `fail-on` | `error` | 让 job 失败的最低状态：`error`、`review`、`never`。给了 `baseline` 时不使用，见下一行。 |
+| `baseline-fail-on` | `review` | 基线比较模式下的最低失败状态。比较诊断全部是 `review` 严重度，沿用 `fail-on: error` 会让放宽的授权永远不阻断，因此默认取 `review`。 |
 | `python-version` | `3.12` | 运行体检的 Python 版本（包要求 ≥ 3.10）。 |
 | `install-from` | `action` | `action` 从本 action 的检出目录安装，版本锁在 `uses:` 的 ref 上，包本身不从 PyPI 取；构建后端（setuptools）在检出环境里已存在时用 `--no-build-isolation`，不在时才回落到隔离构建。`pypi` 安装 `agent-immunity==<pypi-version>`——**本项目尚未发布到 PyPI，这个取值现在会失败**，发行后才可用。 |
 | `pypi-version` | `0.3.0` | `install-from: pypi` 时安装的版本。 |
@@ -76,8 +78,11 @@ action 实际执行的命令（核心包零运行时依赖，安装只用 `--no-
 ```text
 python -X utf8 -m agent_immunity.doctor --policy <policy> --json
 python -X utf8 -m agent_immunity.doctor --policy <policy> --catalog <catalog> --json
+python -X utf8 -m agent_immunity.doctor --policy <policy> --baseline <baseline> [--catalog <catalog>] --json
 python -X utf8 -m agent_immunity.drill  --policy <policy> --old-catalog <previous-catalog> --new-catalog <catalog> --json
 ```
+
+给了 `baseline` 时，step summary 会多印一段比较范围与"未比较"清单，findings 表格多一列 `capabilities`；报告里的工具名与字段名来自上游目录与策略文件，摘要对全部 ASCII 标点做转义，避免注入 Markdown 链接或冲出表格行。
 
 ## 选 `fail-on` 与读报告
 
