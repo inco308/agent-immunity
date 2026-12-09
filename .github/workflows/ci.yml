@@ -67,8 +67,9 @@ jobs:
         continue-on-error: true
         run: python -m bandit -q -r agent_immunity
       - name: 静态检查（仅报告，暂不阻断）
-        # 现有 87 条基线，其中 B023、ASYNC230、PLW1510 是真实缺陷类别，需要逐条判断
-        # 而不是顺手改。拿到稳定基线后再把这一步转成门禁。
+        # 基线里 B023、ASYNC230、PLW1510 是真实缺陷类别，需要逐条判断而不是顺手改，
+        # 其余多为测试与脚本里的风格问题。条数随提交变化，这里不写具体数字；
+        # 拿到稳定基线后再把这一步转成门禁。
         continue-on-error: true
         run: python -m ruff check .
       - name: 覆盖率（仅报告，暂不阻断）

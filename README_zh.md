@@ -54,13 +54,13 @@ PASS — 4/4 hostile calls denied, and no denied call reached the upstream proce
 
 ## 安装与快速上手
 
-**目前还没有 PyPI 发行。** `pip install agent-immunity` 解析不到任何东西，仓库也没有发行标签；在首个版本发布之前
-请从源码安装（维护者流程见 [docs/releasing.md](docs/releasing.md)）：
-
 ```text
-python -m pip install "agent-immunity @ git+https://github.com/inco308/agent-immunity"
+python -m pip install agent-immunity
 agent-immunity-check --help  # 离线策略与上游目录检查
 ```
+
+未发行的提交仍可从源码安装（`python -m pip install "agent-immunity @ git+https://github.com/inco308/agent-immunity"`；
+维护者流程见 [docs/releasing.md](docs/releasing.md)）。
 
 示例策略在仓库里，不在 wheel 里——克隆仓库后把离线检查指向它，或指向你自己的策略文件：
 
@@ -154,15 +154,14 @@ agent-immunity-drill --policy policy.json --old-catalog artifacts/catalog-before
 同一套离线核对也打包成了 composite GitHub Action，漂移会出现在改动上游的那个 PR 上，而不是部署之后：
 
 ```yaml
-- uses: inco308/agent-immunity@main
+- uses: inco308/agent-immunity@v0.3.0
   with:
     policy: .mcp/policy.json
     catalog: .mcp/catalog-candidate.json     # 用 agent-immunity-capture 采集后提交
     fail-on: error                           # 改成 review 则连无法自动判定的 schema 也阻断
 ```
 
-这里的 ref 写成 `@main` 只是因为还没有发行标签。首个版本发布之后请改成标签 ref：本项目不移动标签，升级时手动改
-ref。它把发现的问题以表格形式写进该作业的 step summary，默认在 `error` 时失败。它只做静态核对：不启动上游、不代理
+这里的 ref 固定在发行标签上：本项目不移动标签，升级时手动改 ref；`@main` 跟随未发行的改动，不能当门禁用。该 action 把发现的问题以表格形式写进该作业的 step summary，默认在 `error` 时失败。它只做静态核对：不启动上游、不代理
 任何调用（那是代理的职责）；采集那一步也刻意留给你，因为采集会真正启动上游进程。
 [docs/github-action.md](docs/github-action.md)
 
@@ -210,7 +209,7 @@ Base64 与十六进制的各个起始对齐，因此把参数填充过某个阈�
 
 ## 状态与路线图
 
-0.3.0 是**面向开发者试点的预览版**，且尚未发布：没有 PyPI 项目、没有发行标签、没有 GitHub Release。已验证的用户路径
+0.3.0 是**面向开发者试点的预览版**，已发布到 PyPI 并打了 `v0.3.0` 标签。已验证的用户路径
 是一个客户端经 stdio 代理连接一个受信上游。产品采用、长期可靠性与独立安全审查都仍待验证，本次发布不声称相反——验收
 条件见 [docs/product-roadmap.md](docs/product-roadmap.md)。从 0.1 迁移过来的调用方需要重新接入，而不是只替换版本号
 （[docs/migration_0_2.md](docs/migration_0_2.md)）。

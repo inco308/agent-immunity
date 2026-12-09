@@ -9,26 +9,26 @@
 
 因此下表的目标不是"变得比它们更安全"，而是"让第一次接触的人在两分钟内看见一个别处看不到的结果"。
 
-## 阶段一：能被装上（多数已完成，发行相关的三项要等阶段二做完）
+## 阶段一：能被装上（已完成）
 
 | 动作 | 状态 | 完成判据 |
 | --- | --- | --- |
-| `pip install agent-immunity` 可用 | **待发行** | 干净虚拟环境安装后 `agent-immunity demo` 通过。现在解析不到任何东西，只能从源码安装 |
+| `pip install agent-immunity` 可用 | 已发行 | 干净虚拟环境安装后 `agent-immunity demo` 通过 |
 | `agent-immunity demo` 零依赖演示 | 已完成 | 六次调用、四次拒绝、上游只收到两次执行，退出码 0 |
 | 英文 README + 中文 README_zh | 已完成 | 英文为默认入口，边界描述未削弱 |
-| PyPI Trusted Publishing + GitHub Release + 来源证明 | **待发行** | 打 `v0.3.0` 后产物出现在 PyPI 与 Release |
+| PyPI Trusted Publishing + GitHub Release + 来源证明 | 已发行 | `v0.3.0` 的产物出现在 PyPI 与 Release |
 | 贡献入口（CONTRIBUTING、issue 表单、PR 模板） | 已完成 | 新增用例的路径写清楚 |
-| GitHub Action（升级前策略漂移检查） | 已完成，ref 待发行 | 三行 YAML 接入后能看到 `pass` / `error`；发行后 `uses:` 用标签 `@v0.3.0`，本项目不移动标签，升级时改 ref。标签产生之前只能用 `@main` |
+| GitHub Action（升级前策略漂移检查） | 已完成 | 三行 YAML 接入后能看到 `pass` / `error`；`uses:` 用标签 `@v0.3.0`，本项目不移动标签，升级时改 ref |
 | 仓库 topics | 已完成 | `mcp`、`llm-security`、`prompt-injection` 等 9 个 |
 
 ## 阶段二：一次性人工动作（只能由维护者做）
 
-1. **PyPI Trusted Publisher**：在 PyPI 账户登记 owner `inco308`、repo `agent-immunity`、workflow `release.yml`、environment `pypi`。不设 API token。
-2. **GitHub Environment**：新建 `pypi` 环境，建议加 required reviewer，使发布成为一次显式确认。
+1. **PyPI Trusted Publisher**（已完成）：在 PyPI 账户登记 owner `inco308`、repo `agent-immunity`、workflow `release.yml`、environment `pypi`。不设 API token。
+2. **GitHub Environment**（已完成）：新建 `pypi` 环境，建议加 required reviewer，使发布成为一次显式确认。
 3. **仓库社交媒体预览图**：上传一张能同时看见"拒绝"与"上游零执行"的图（`agent-immunity demo` 的终端输出截图即可），不要用抽象盾牌图形。
 4. **About 描述**：一句说清"是什么 + 为什么拒绝可证明"，不要写 "secure"/"enterprise-grade"。
-5. **首个 Release**：用 `CHANGELOG.md` 的 `0.3.0` 段落作为说明；附 wheel、sdist、`SHA256SUMS`。
-6. **处理积压的 29 个未合并 PR**：合并成 2–3 个，或关闭并把内容汇总进 `docs/internal/`。公开仓库的 PR 列表是给外人看的入口，停在半年前会直接劝退。
+5. **首个 Release**（已完成）：用 `CHANGELOG.md` 的 `0.3.0` 段落作为说明；附 wheel、sdist、`SHA256SUMS`。
+6. **处理积压的未合并 PR**（已完成）：陈旧 PR 已全部关闭，有价值的五个分支手工移植进主干，内部开发记录归档到 `docs/internal/`。公开仓库的 PR 列表是给外人看的入口，停在半年前会直接劝退。
 
 ## 阶段三：可被引用的产物（按此顺序，每次一个）
 
