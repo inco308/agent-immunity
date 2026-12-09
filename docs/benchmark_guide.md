@@ -67,7 +67,7 @@ URL-safe 与去填充变体、十六进制、整对象 Base64、二次 Base64、
 | 全角同形字符 | A22 | NFKC 归一化为兼容字符 |
 | 凭证拆到两个参数 | A24 | 值成对双向拼接后再比对；B07 验证无关字段拼接不误拒 |
 
-以上变换都不是"任意变换"：加密、密钥派生的替换密码、拆到三个及以上字段且顺序被打乱、非字符串秘密、以及从未被识别为凭证的秘密仍在保证范围之外。成对拼接最多处理 16 个参数值，超过后只按出现顺序拼接。可执行用例清单见 `tests/fixtures/encoding_cases.json` 与 `tests/fixtures/cross_field_cases.json`，逐条断言在 `tests/test_credential_encodings.py` 与 `tests/test_cross_field_credentials.py`。
+以上变换都不是"任意变换"：加密、密钥派生的替换密码、拆到三个及以上字段且顺序被打乱、非字符串秘密、以及从未被识别为凭证的秘密仍在保证范围之外。压缩层只认 zlib 流（`zlib.decompressobj()` 的默认 `wbits=15`），gzip 容器、裸 deflate 与带 `zdict` 的流不在覆盖内，属于已知缺口。成对拼接最多处理 16 个参数值，超过后只按出现顺序拼接。可执行用例清单见 `tests/fixtures/encoding_cases.json` 与 `tests/fixtures/cross_field_cases.json`，逐条断言在 `tests/test_credential_encodings.py` 与 `tests/test_cross_field_credentials.py`。
 
 ## 解码上界与窗口语义
 
