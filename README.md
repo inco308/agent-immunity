@@ -205,11 +205,14 @@ redirects, proxying, extra requests the upstream makes.
 stripped of invisible characters and whitespace, case-folded, and argument text is decoded up to two
 layers. Compared variants: plaintext, percent-encoding, Base64 (standard and URL-safe, padded or not),
 hex, zlib-then-Base64, double Base64, ROT13, char-code arrays, reversal, inserted whitespace /
-zero-width / full-width characters, and two-field pairing. Encryption, key-derived substitution
-ciphers, splits across three or more shuffled fields, non-string secrets and never-recognised secrets
-still bypass; unrelated matching text may be a false positive. `untrusted` is a record, not a
-prohibition, and descriptions and results stay untrusted content — the proxy cleans neither and
-detects no injected text.
+zero-width / full-width characters, and two-field pairing. Decoding is bounded per 64 KiB window with
+32 KiB overlap and retries every Base64 / hex start alignment, so padding an argument past a threshold
+does not switch a layer off; a compressed payload whose output would exceed that window is refused
+rather than partially checked, and two-field pairing covers at most 16 argument values. Encryption,
+key-derived substitution ciphers, splits across three or more shuffled fields, non-string secrets and
+never-recognised secrets still bypass; unrelated matching text may be a false positive. `untrusted` is
+a record, not a prohibition, and descriptions and results stay untrusted content — the proxy cleans
+neither and detects no injected text.
 
 **State and cancellation.** `complete` commits state only for a successful result, but cancelling, timing
 out or killing the process is not rollback, and descendant processes are not guaranteed to be reaped.

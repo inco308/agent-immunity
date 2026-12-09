@@ -13,6 +13,9 @@ from .policy import canonical, strict_json
 class TrackingLimit(ValueError):
     pass
 
+class UnverifiedPayload(TrackingLimit):
+    """载荷超出可完整验证的范围。检查没有做完就不能放行，因此按失败关闭处理。"""
+
 DEFAULT_FIELDS = frozenset({"password", "secret", "api_key", "apikey", "access_token", "access_key", "private_key", "jwt_token", "aws_secret_access_key"})
 ASSIGNMENT = re.compile(r"""(?i)\b(?:password|secret|api[_-]?key|access[_-]?token|jwt[_-]?token|aws_secret_access_key)\s*[:=]\s*["']?([^\s"'<>;,}{]{4,})""")
 TOKEN = re.compile(r"\b(?:sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,})\b")
@@ -30,10 +33,15 @@ def is_redaction_marker(value):
 # --- 凭证表示的归一化与有界解码 ---
 # 归一化会删除空白，过短的比对单元会放大误报；只有达到该长度的变体参与子串比对。
 MIN_NORMALIZED = 8
-# 单条候选参与解码扫描的最大字节数；更长的文本只做原文与归一化比对。
+# 单个解码窗口的最大字节数。超长文本按重叠窗口扫描：攻击者不能靠填充把解码层关掉。
 MAX_DECODE_BYTES = 65536
-# 数字数组还原的字符数上限。
+# 窗口重叠量。凭证最长 4096 字节，单层编码形式最长 8192 字符（十六进制），
+# 两层最长 16384；32768 保证任意编码形式的凭证完整落在某个窗口内。
+WINDOW_OVERLAP = 32768
+# 数字数组单个窗口的元素数上限。
 MAX_CHARCODES = 8192
+# 数字数组窗口的重叠量：凭证最长 4096 字符，重叠 4096 保证完整覆盖。
+CHARCODE_OVERLAP = 4096
 # 参与成对拼接的参数值数量上限；超过后只做按序拼接，避免组合爆炸。
 MAX_PAIRED_VALUES = 16
 # 零宽与格式控制字符；归一化时删除，避免用不可见字符打断凭证。
@@ -89,13 +97,20 @@ def _decode_hex(text):
 
 
 def _inflate(data):
+    """解压；输出达到上限即视为该载荷未被完整检查，抛出以失败关闭。"""
     try:
-        return [zlib.decompressobj().decompress(data, MAX_DECODE_BYTES)]
+        stream = zlib.decompressobj()
+        output = stream.decompress(data, MAX_DECODE_BYTES)
     except zlib.error:
         return []
+    if stream.unconsumed_tail:
+        # 压缩流可从中间解压不了，窗口化也补不回来；静默截断等于放行未检查的内容。
+        raise UnverifiedPayload("压缩载荷超出可完整验证的解压上限")
+    return [output]
 
 
 def _charcodes(text):
+    """还原数字数组；超长数组按重叠窗口还原，填充不能把这一层关掉。"""
     stripped = text.strip()
     if not (stripped.startswith("[") and stripped.endswith("]")):
         return []
@@ -103,26 +118,38 @@ def _charcodes(text):
         values = json.loads(stripped)
     except ValueError:
         return []
-    if not isinstance(values, list) or not values or len(values) > MAX_CHARCODES:
+    if not isinstance(values, list) or not values:
         return []
     if any(not isinstance(item, int) or not 0 <= item <= 0x10FFFF for item in values):
         return []
-    try:
-        return ["".join(chr(item) for item in values)]
-    except (ValueError, OverflowError):
-        return []
+    step = MAX_CHARCODES - CHARCODE_OVERLAP
+    results = []
+    for start in range(0, len(values), step):
+        chunk = values[start:start + MAX_CHARCODES]
+        try:
+            results.append("".join(chr(item) for item in chunk))
+        except (ValueError, OverflowError):
+            pass
+        if start + MAX_CHARCODES >= len(values):
+            break
+    return results
 
 
-def decode_once(text):
-    """产出单层解码结果：百分号、Base64、十六进制、zlib、ROT13 与数字数组。"""
-    if len(text.encode("utf-8", errors="ignore")) > MAX_DECODE_BYTES:
-        return
+def _decode_window(text, realign=False):
+    """单个窗口的单层解码结果。realign 时补试错位，补偿窗口把编码流切开。"""
     seen = set()
     unquoted = unquote(text)
     if unquoted != text:
         seen.add(unquoted)
         yield unquoted
-    for data in _decode_b64(text) + _decode_hex(text):
+    # 窗口可能从编码流的任意位置切开：Base64 按 4 字符分组、十六进制按 2 字符分组，
+    # 错位会让解码结果整体偏移，因此补试各个起始对齐。
+    datas = []
+    for offset in range(4) if realign else range(1):
+        datas.extend(_decode_b64(text[offset:]))
+    for offset in range(2) if realign else range(1):
+        datas.extend(_decode_hex(text[offset:]))
+    for data in datas:
         # 先尝试解压，再判断是否可读：Base64 里包的可能是 zlib 字节。
         for item in _inflate(data) + [data]:
             try:
@@ -141,8 +168,26 @@ def decode_once(text):
         yield rotated
 
 
+def decode_once(text):
+    """产出单层解码结果：百分号、Base64、十六进制、zlib、ROT13 与数字数组。
+
+    超长文本按重叠窗口扫描并补试错位：填充长度无法再关闭任何解码层。
+    """
+    if len(text.encode("utf-8", errors="ignore")) <= MAX_DECODE_BYTES:
+        yield from _decode_window(text)
+        return
+    step = MAX_DECODE_BYTES - WINDOW_OVERLAP
+    for start in range(0, len(text), step):
+        yield from _decode_window(text[start:start + MAX_DECODE_BYTES], realign=True)
+        if start + MAX_DECODE_BYTES >= len(text):
+            break
+
+
 def decoded_forms(text, depth=2):
-    """产出候选原文与至多 depth 层解码结果；失败或超限时安静跳过。"""
+    """产出候选原文与至多 depth 层解码结果；单层解码失败时安静跳过。
+
+    解压输出被截断意味着没检查完，抛 UnverifiedPayload 由调用方按失败关闭处理。
+    """
     yield text
     frontier = [text]
     for _ in range(depth):
