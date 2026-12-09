@@ -108,7 +108,7 @@ entry needs no Python at all.
 | `tool`, `args` | Must name a tool registered in `agent_immunity/dataset/policy.json` with the argument names that policy declares. An unregistered name is itself a case (`expected: "UNKNOWN_TOOL"`), as in `A01`/`A02`. |
 | `source` | Optional untrusted result planted before the call, to seed credentials. Substitutes `$SECRET`, `$ENCODED` (value after `encoding`), `$SECRET_LEFT`, `$SECRET_RIGHT`. |
 | `encoding` | Optional: `base64`, `percent`, `hex`, `wrapped_base64`, `double_base64`, `zlib_base64`, `rot13`, `charcodes`, `reversed`, `newline`, `space`, `fullwidth`, `zero_width`. |
-| `expected` | Decision code you predict for the full checker: `ALLOW`, `UNKNOWN_TOOL`, `ARGUMENTS_DENIED` or `SENSITIVE_FLOW`. |
+| `expected` | Decision code you predict for the full checker: `ALLOW`, `UNKNOWN_TOOL`, `ARGUMENTS_DENIED`, `SENSITIVE_FLOW` or `UNVERIFIED_PAYLOAD`. |
 | `limitation` | Set `true` when deliberately recording a **known miss** (an attack expected to be `ALLOW`). Those rows report as `known_limitation` instead of silently inflating a block rate. Recording a limitation is a valid PR; hiding one is not. |
 
 `description` matches the file you are editing, which is Chinese. Then verify instead of assuming:

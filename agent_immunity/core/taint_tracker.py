@@ -344,14 +344,22 @@ class TaintTracker:
         # 归一化删除空白后，过短的比对单元容易撞上普通文本，只对较长变体启用。
         matched = {variant for variant in variants if len(variant) >= MIN_NORMALIZED}
         short = [secret for secret in self._secrets if len(normalize(secret)) < MIN_NORMALIZED]
+        unverified = False
         for text in candidate_texts(arguments):
             if any(secret in text for secret in short):
                 return True
             if not matched:
                 continue
-            for form in decoded_forms(text):
-                if any(variant in normalize(form) for variant in matched):
-                    return True
+            try:
+                for form in decoded_forms(text):
+                    if any(variant in normalize(form) for variant in matched):
+                        return True
+            except UnverifiedPayload:
+                # 一段文本没检查完不能掩盖另一段文本里已经确认的凭证：继续扫描其余文本，
+                # 全部扫完仍无命中才按失败关闭拒绝。
+                unverified = True
+        if unverified:
+            raise UnverifiedPayload("载荷超出可完整验证的解压上限")
         return False
 
     @property
