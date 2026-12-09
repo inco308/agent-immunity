@@ -172,7 +172,7 @@ def main(argv=None):
             raise ImportError
         import anyio
     except (ImportError, PackageNotFoundError):
-        print("采集需要官方 MCP SDK：请执行 python -m pip install 'agent-immunity[interop]'，"
+        print("采集需要官方 MCP SDK：请执行 python -m pip install 'mcp==1.30.0'，"
               "或在仓库内执行 python -m pip install --require-hashes -r interop/requirements.lock", file=sys.stderr)
         return 2
 

@@ -25,7 +25,7 @@
 
 ### 2. 采集升级前的完整工具目录
 
-采集需要官方 MCP SDK，演练工具本身只读文件、不依赖 SDK。安装发行包后执行 `python -m pip install 'agent-immunity[interop]'` 即可使用 `agent-immunity-capture`；在仓库内也可以用 `python -m interop.capture_catalog`（环境见 [interop/requirements.lock](../interop/requirements.lock)）：
+采集需要官方 MCP SDK，演练工具本身只读文件、不依赖 SDK。执行 `python -m pip install 'mcp==1.30.0'`（或已安装包的 `agent-immunity[interop]` extra）即可使用 `agent-immunity-capture`；在仓库内也可以用 `python -m interop.capture_catalog`（环境见 [interop/requirements.lock](../interop/requirements.lock)）：
 
 ```text
 agent-immunity-capture --output artifacts/catalog-before.json -- <升级前上游命令>

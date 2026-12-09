@@ -33,8 +33,8 @@ powershell -ExecutionPolicy Bypass -File .\verify.ps1  # Windows
 The core runtime is **standard library only** on Python 3.10+ (`dependencies = []`), so the suite
 runs from a bare interpreter with no virtual environment and no install step; a venv is fine while
 you work, but a PR that needs one to pass the core suite will be questioned. Extras stay optional —
-`python -m pip install 'agent-immunity[interop]'` adds the official MCP SDK, used only to *capture*
-an upstream `tools/list` catalog.
+`python -m pip install 'mcp==1.30.0'` (the pinned `interop` extra) adds the official MCP SDK, used only
+to *capture* an upstream `tools/list` catalog.
 
 `verify.sh` and `verify.ps1` run the same three steps: unittest discovery, the simulated benchmark
 into `artifacts/benchmark.json`, and a `--help` smoke test of the proxy entry point. The shell

@@ -14,11 +14,13 @@
 - 一次独立的外部安全复核；在此之前，本项目的安全结论只来自维护者自己的测试。
 - 可复现构建：同一份源码不同环境构建出的 wheel 字节不保证一致。
 
-## [0.3.0] - 2026-12-03
+## [0.3.0] - 待发布
 
-首个公开发行版本：可以从 PyPI 安装（`pip install agent-immunity`），也可以在 GitHub Release
-下载 wheel、sdist 与 `SHA256SUMS`。0.2 及更早只存在于源码仓库，0.3.0a1 只有约 90 天过期的
-GitHub Actions 产物，两者都没有正式发行。条目来源为 `116873a..v0.3.0` 的提交与对应文档。
+**尚未发布。** PyPI 上没有 `agent-immunity` 项目，仓库没有 `v0.3.0` 标签，也没有 GitHub Release，因此现在只能从源码
+安装（`python -m pip install "agent-immunity @ git+https://github.com/inco308/agent-immunity"`），
+`pip install agent-immunity` 解析不到任何东西。本小节是发行候选的说明正文：标签推送后由 `release.yml` 原样截取成
+发行说明，届时把上面的"待发布"换成实际日期。0.2 及更早只存在于源码仓库，0.3.0a1 只有约 90 天过期的 GitHub Actions
+产物，两者都没有正式发行。条目来源为 `116873a` 之后的提交与对应文档。
 
 ### 新增
 
@@ -33,13 +35,19 @@ GitHub Actions 产物，两者都没有正式发行。条目来源为 `116873a..
 - 可复用的 GitHub Action（`action.yml`，"Agent Immunity Policy Check"）：在别人的仓库里离线核对策略与上游目录，给了 `previous-catalog` 时直接对比两个上游版本（内部调用 `agent-immunity-drill`）。它只做静态检查，不代理任何调用。
 - 英文优先的 README（`README_zh.md` 保留中文）、`CONTRIBUTING`、`CODE_OF_CONDUCT` 与 issue/PR 模板。
 - 发行流程本身：标签驱动的 `release` 工作流（构建 → PyPI → GitHub Release），发行文件带 GitHub 来源证明，版本一致性与 `CHANGELOG.md` 小节在构建阶段强制核对。[维护者说明](docs/releasing.md)
+- 客户端输出按整帧限时：写流交给独立线程，单帧写超时 `--output-timeout`（默认 5 秒）。客户端停止读取会让会话结束并回收上游，而不是把代理挂死；这只保证代理不卡死，不保证客户端已收到写出的帧。
+- 审计路径约束：`--audit` 的目标文件不得落在策略声明的工具可写根目录内（含符号链接回溯），避免工具改写自己的判定日志。
+- 最小权限 Linux 容器部署参考：`deploy/container/` 下的镜像、构建上下文脚本、策略与验收脚本，另有 CI 工作流实际构建并跑一遍。[部署样例](docs/container-deployment.md)
+- 质量门：CI 新增 `mypy` 与 `bandit`（medium 及以上）两道门禁，当前均为 0；`ruff` 与覆盖率先只报告不阻断。工具版本与规则集锁在仓库配置里，避免 runner 的用户级配置让同一份代码在本地与 CI 得出不同结论。
+- 发行闸门：`release.yml` 现在要求 `refs/tags/$RELEASE_TAG` 存在、是附注标签对象、且检出的提交正是该标签指向的提交——`workflow_dispatch` 的输入与 `checkout` 的 ref 都接受分支名，只比较标签名与版本号挡不住同名分支被发布到 PyPI。
+- 安全报告通道：仓库启用 GitHub Private vulnerability reporting，[SECURITY.md](SECURITY.md) 换成真实通道并给出 best-effort 响应窗口。
 
 ### 变更
 
 - 策略加载只抛 `PolicyError`：`POLICY_INVALID` 的 `message` 会指出具体字段或工具（例如"工具 convert_time 含不支持的字段: typo_field"），但只报字段名，不回显配置取值。
 - `pyproject.toml` 的 `[project.scripts]` 新增 `agent-immunity-check`、`agent-immunity-demo`、`agent-immunity-capture`、`agent-immunity-probe`、`agent-immunity-drill` 五个入口；`sdist` 允许 `agent_immunity.egg-info/requires.txt`（声明可选依赖后 setuptools 会写这个文件）。
 - `agent-immunity` 改为子命令分发（`demo` / `proxy`），入口实现从 `agent_immunity.mcp_stdio` 移到 `agent_immunity.cli`；**不写子命令时仍按 0.2 的用法处理**（`agent-immunity --policy ... -- 上游命令`），已有客户端配置无需改动，`python -m agent_immunity.mcp_stdio` 也仍然可用。
-- CI 测试矩阵从 `3.10/3.12` 扩到 `3.10/3.12/3.13/3.14`，保持核心运行时纯标准库。
+- CI 测试矩阵从 `3.10/3.12` 扩到 `3.10/3.11/3.12/3.13/3.14` × `ubuntu/windows/macos`，保持核心运行时纯标准库；POSIX 上跑的是 `verify.sh`（此前 CI 只跑 `verify.ps1`，README 教的脚本从未被 CI 执行）。
 - 真实 LLM 评测支持 POSIX 宿主原生调用 dsh 后端并核对实际传输方式，评测快照归档到 `results/llm/`；这部分仍是固定模型配置下的一次评测，不是通用成绩。
 - README 改为英文优先（`README_zh.md` 保留中文），补充与定位重合项目的公开对照并收窄主定位（[对照说明](docs/competitive-landscape.md)）。
 - 文档补充边界与已知限制矩阵，使对外声明与当前凭证表示覆盖范围一致。
@@ -48,14 +56,14 @@ GitHub Actions 产物，两者都没有正式发行。条目来源为 `116873a..
 
 - `agent-immunity demo` 的两个守卫计数器（文件写入、出站连接）在固定场景里恒为 0：没有哪个工具在被放行时会写文件或联网。输出改为连前提一起打印，并把它们标成"泄漏探测"而不是拦截证据；演示中途失败时敌意调用的分母固定为场景声明的 4 条，不再缩成实测到的条数。
 - `agent-immunity-drill` 在不能读取快照文件时给出一行用法错误（退出码 2），不再把 `OSError` 抛成 traceback；此前这种情况下 CI 只会看到空报告。
-
+- 凭证解码层可被填充关掉：此前解码上界按整条候选文本计，把参数填充过阈值就能让 Base64 / 十六进制等层整体失效。现在上界按窗口计（单个 64 KiB、窗口重叠 32 KiB，并补试各个起始对齐），填充不再关掉任何一层；唯一按失败关闭的上界是解压输出——单个 zlib 流解压超过窗口时无法确认剩余内容，该调用被拒绝而不是只检查前一部分。
 - 完整脱敏的占位值被误判为新凭证：`[REDACTED]`、`[MASKED]`、`[FILTERED]`、`[REMOVED]` 及其尖括号形式共八个规范值按保留标记过滤（去首尾空白并做大小写折叠）；裸词、星号、部分掩码、带前后缀或零宽字符的值不获得豁免。[修复边界与复测](docs/redaction-fix.md)
 - 升级演练回归在 Python 3.10 上不兼容（`TestCase.enterContext` 是 3.11 才加入的），改用 `tempfile.TemporaryDirectory` 加 `addCleanup` 收尾。
 - dsh 传输回归在 Windows 与 WSL 上的路径与发现假设不正确，改为按 `wslpath` 的"发行版路径 → 宿主路径"语义映射审计结果目录。
 
 ### 边界与已知问题
 
-- 0.3.0a1 从未在 PyPI 发布，那段时间只有会过期的 CI 产物；请使用 0.3.0。
+- 0.3.0a1 从未在 PyPI 发布，那段时间只有会过期的 CI 产物；**0.3.0 本身也尚未发布**，目前请从源码安装。
 - **不是操作系统沙箱**：代理、本地策略、上游程序及其配置都必须受信。恶意上游可以自行读文件、联网、执行子进程或读取继承的环境变量，代理无法阻止。[威胁模型](SECURITY.md)
 - 凭证检测只覆盖有限表示与有界解码层数，不做语义等价判断；任何"覆盖完整"的说法都不成立。
 - `--audit` 是追加写的普通文件，不防篡改、不做完整性证明，也不能替代集中日志；审计持久化与身份角色是已知落后项。
@@ -99,7 +107,9 @@ GitHub Actions 产物，两者都没有正式发行。条目来源为 `116873a..
 
 0.1.0 与 0.2.0 从未打过 git 标签，下面两条链接因此指向提交区间，而不是 Release 页面。
 
-[Unreleased]: https://github.com/inco308/agent-immunity/compare/v0.3.0...HEAD
-[0.3.0]: https://github.com/inco308/agent-immunity/releases/tag/v0.3.0
+[Unreleased]: https://github.com/inco308/agent-immunity/compare/8b73e3d...HEAD
 [0.2.0]: https://github.com/inco308/agent-immunity/compare/2d4f834...8b73e3d
 [0.1.0]: https://github.com/inco308/agent-immunity/compare/0ac0570...f1e4c71
+
+<!-- 0.3.0 的标签与 Release 尚不存在，所以这里没有 [0.3.0] 的链接定义（带方括号的小节标题会原样显示）。
+     发行后在此补上 [0.3.0]: .../releases/tag/v0.3.0，并把 [Unreleased] 的比较基准改成 v0.3.0。 -->
