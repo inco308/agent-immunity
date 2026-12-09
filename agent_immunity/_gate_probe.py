@@ -3,7 +3,7 @@
 import subprocess
 
 
-def probe() -> int:
+def probe(command: str) -> int:
     value = 42
-    subprocess.run("echo probe", shell=True)
+    subprocess.run(command, shell=True)
     return value
