@@ -36,4 +36,6 @@ Agent Immunity 0.3.0 是实验性软件（开发者预览，不是生产版本�
 
 请准备最小复现、提交版本、Python/操作系统版本、相关策略片段、预期行为和实际行为。只使用虚构凭证、临时目录及本地测试服务，不要上传真实令牌或用户数据。
 
-先查看仓库的 [Security 页面](https://github.com/inco308/agent-immunity/security) 是否提供私密报告入口；若有，优先通过该入口报告可利用问题。若没有，请通过维护者已公开提供的联系方式协调披露，或先提交不含利用细节和敏感数据的问题说明，请求建立私密沟通渠道。本文件不承诺尚未配置的报告入口或响应时限。
+仓库已开启 GitHub **Private vulnerability reporting**。请通过仓库 [Security 页面](https://github.com/inco308/agent-immunity/security)的 **Report a vulnerability** 私下提交，**不要在公开 issue、PR 或讨论中贴出可利用细节**——公开 tracker 上的可利用绕过会被直接复制利用。
+
+响应为 best-effort，不是 SLA：本项目由单一维护者维护，没有值班轮值。目标是 7 天内确认收到、确认可复现后 30 天内给出修复计划或缓解建议；无法在上述时间内响应时会在私密报告线程里说明。

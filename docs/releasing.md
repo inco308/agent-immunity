@@ -33,6 +33,10 @@ agent_immunity/__init__.py     __version__ = "0.3.0"
 构建阶段失败，不会走到发布。发行说明则由 `CHANGELOG.md` 中 `## [0.3.0]` 开头的同一版本小节截取，工作流里
 不复制第二份文本。
 
+`build` 作业还会核对 ref 本身：`refs/tags/$RELEASE_TAG` 必须存在、必须是附注标签对象、且检出的提交必须正是
+该标签指向的提交。`workflow_dispatch` 的 `tag` 输入是任意字符串，`checkout` 的 `ref` 也接受分支名，所以只比较
+标签名与版本号不足以挡住"存在同名分支"——分支内容会被发布到 PyPI。
+
 例外：`tests/test_codex_pilot.py` 里的 `"gateway": "0.3.0a1"` 是嵌入的**历史试点 fixture**（当时候选环境
 的 `environment.json` 内容），不是版本断言，不要跟着改。
 

@@ -7,9 +7,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
         # 核心运行时只依赖标准库；新增版本按本地实测与 CI 结果逐步放开。
-        python: ["3.10", "3.12", "3.13", "3.14"]
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -19,7 +19,13 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - name: 测试与模拟规则基准
+      # README 教贡献者用的是 verify.sh；此前两个系统都跑 verify.ps1，POSIX 脚本从未被 CI 执行。
+      - name: 测试与模拟规则基准（POSIX）
+        if: runner.os != 'Windows'
+        shell: bash
+        run: ./verify.sh
+      - name: 测试与模拟规则基准（Windows）
+        if: runner.os == 'Windows'
         shell: pwsh
         run: ./verify.ps1
       - name: 安装构建前端
@@ -38,6 +44,40 @@ jobs:
             dist/agent_immunity-*.tar.gz
             dist/SHA256SUMS
           if-no-files-found: error
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      # 版本锁定：这些工具的规则集随版本变化，不锁版本等于门禁会自己漂移。
+      - name: 安装质量工具
+        run: python -m pip install ruff==0.17.6 mypy==2.4.1 bandit==1.9.4 coverage==7.18.0
+      - name: 类型检查（门禁）
+        run: python -m mypy
+      - name: 安全扫描（门禁：medium 及以上）
+        # B404/B603 是"以 shell=False 启动一个上游进程"的结构性结果，B105 命中的是
+        # {"pass": 0, ...} 这类字典键名；全部为 low，不阻断，完整清单在下一步可见。
+        run: python -m bandit -q -r agent_immunity -ll
+      - name: 安全扫描（全部等级，仅报告）
+        continue-on-error: true
+        run: python -m bandit -q -r agent_immunity
+      - name: 静态检查（仅报告，暂不阻断）
+        # 现有 87 条基线，其中 B023、ASYNC230、PLW1510 是真实缺陷类别，需要逐条判断
+        # 而不是顺手改。拿到稳定基线后再把这一步转成门禁。
+        continue-on-error: true
+        run: python -m ruff check .
+      - name: 覆盖率（仅报告，暂不阻断）
+        # 只统计 tests/ 下的单元与进程内集成测试。mcp_stdio.py 等入口的真实子进程路径由
+        # interop 作业覆盖，不在这个数字里，读数时不要当作该模块的总体覆盖率。
+        continue-on-error: true
+        run: |
+          python -m coverage run --source=agent_immunity -m unittest discover -s tests
+          python -m coverage report --skip-covered
   interop:
     strategy:
       fail-fast: false

@@ -84,6 +84,14 @@ def smoke_install(package, work):
                 input=b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n', stdout=subprocess.PIPE)
     if json.loads(reply.stdout) != {"jsonrpc": "2.0", "id": 1, "result": {}}:
         raise ValueError(f"{package.name} 未返回预期的 ping 响应")
+    # README 卖的 5 秒证明此前是发行冒烟里唯一不验证的东西。它经真实代理发出六次调用，
+    # 退出码即判定，因此这里必须真的跑一遍，而不只是 --help。
+    demo = subprocess.run([proxy, "demo"], cwd=work, env=env, stdout=subprocess.PIPE, timeout=180)
+    if demo.returncode != 0 or b"PASS \xe2\x80\x94" not in demo.stdout:
+        raise ValueError(f"{package.name} 的 demo 未通过（退出码 {demo.returncode}）")
+    # 采集/探测/演练入口本身不依赖 SDK，--help 必须可用；真正的采集由 interop 作业覆盖。
+    for script in ("agent-immunity-demo", "agent-immunity-capture", "agent-immunity-probe", "agent-immunity-drill"):
+        run([scripts / (script + ".exe" if windows else script), "--help"])
 
 
 def main():

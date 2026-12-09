@@ -46,3 +46,28 @@ include = ["agent_immunity*"]
 
 [tool.setuptools.package-data]
 "agent_immunity.dataset" = ["*.json"]
+
+# 质量门配置必须写在仓库里：runner 与开发者本机都可能有用户级 ruff/mypy 配置，
+# 缺省时同一份代码在 CI 与本地会得到不同结论。
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+# E501 不入选：源码里有 30 余行超过 120 字符的长表达式，格式化不是本轮目标。
+select = ["E4", "E7", "E9", "F", "B", "ASYNC", "SIM", "UP", "PLW", "ISC", "RUF"]
+ignore = [
+    # 注释、文档字符串与字面量大量使用中文与全角标点，这三条占全部告警的九成以上，
+    # 只会淹没真实问题。
+    "RUF001", "RUF002", "RUF003",
+]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["agent_immunity"]
+ignore_missing_imports = true
+
+[tool.bandit]
+# 代理的全部职责就是以 shell=False 启动一个上游进程，B404/B603 是结构性的必然结果；
+# B105 命中的是 {"pass": 0, ...} 这类字典键名。三者都是 low，门禁只卡 medium 及以上。
+exclude_dirs = ["tests", "artifacts", "dist", "interop"]

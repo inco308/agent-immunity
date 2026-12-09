@@ -3,6 +3,7 @@ import json
 import math
 import ntpath
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from types import MappingProxyType
@@ -118,8 +119,8 @@ class ToolPolicy:
 @dataclass(frozen=True)
 class Policy:
     workspace: Path
-    tools: object
-    transitions: object
+    tools: Mapping[str, ToolPolicy]
+    transitions: Mapping[str, frozenset[str]]
     max_bytes: int = 262144
     max_secrets: int = 128
     max_events: int = 256
