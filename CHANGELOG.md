@@ -41,6 +41,8 @@
 - 质量门：CI 新增 `mypy` 与 `bandit`（medium 及以上）两道门禁，当前均为 0；`ruff` 与覆盖率先只报告不阻断。工具版本与规则集锁在仓库配置里，避免 runner 的用户级配置让同一份代码在本地与 CI 得出不同结论。
 - 发行闸门：`release.yml` 现在要求 `refs/tags/$RELEASE_TAG` 存在、是附注标签对象、且检出的提交正是该标签指向的提交——`workflow_dispatch` 的输入与 `checkout` 的 ref 都接受分支名，只比较标签名与版本号挡不住同名分支被发布到 PyPI。
 - 安全报告通道：仓库启用 GitHub Private vulnerability reporting，[SECURITY.md](SECURITY.md) 换成真实通道并给出 best-effort 响应窗口。
+- 策略与策略的授权对比：`agent-immunity-check --baseline <旧策略>` 离线比较候选策略与基线策略，报出**新增**的工具、能力、文件根目录与网络 origin（只报新增，不报删除或收窄）；文件根目录按"目录自身与完整祖先"匹配，避免逐对比较两份根列表。命中时退出码 2，需要人工复核。[说明](docs/doctor.md)
+- 策略格式版本判定：策略声明了当前网关无法解释的整数 `version` 时抛 `UnsupportedPolicyVersion`（诊断码 `POLICY_VERSION_UNSUPPORTED`），先判版本再解释该格式的工具与权限——未知格式可能包含新字段，按 v1 解释会给出误导性的诊断。代理在启动上游之前就以退出码 2 结束。
 
 ### 变更
 
