@@ -4,6 +4,6 @@ import subprocess
 
 
 def probe() -> int:
-    value: int = "not an integer"
+    value = 42
     subprocess.run("echo probe", shell=True)
     return value
