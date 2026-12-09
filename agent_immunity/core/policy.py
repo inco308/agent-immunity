@@ -12,6 +12,15 @@ from urllib.parse import urlsplit
 class PolicyError(ValueError):
     pass
 
+POLICY_FORMAT_VERSION = 1
+UNSUPPORTED_VERSION_HINT = (
+    f"当前网关支持策略格式 version={POLICY_FORMAT_VERSION}。请恢复最近通过验收的配套策略，"
+    "或使用支持目标策略格式的网关，再运行策略体检。"
+)
+
+class UnsupportedPolicyVersion(PolicyError):
+    """策略声明了当前网关无法解释的整数版本。"""
+
 TOP_LEVEL_FIELDS = {"version", "workspace", "tools", "transitions", "max_bytes", "max_secrets", "max_events"}
 TOOL_FIELDS = {"capabilities", "parameters", "required", "path_fields", "roots", "url_fields", "origins",
                "allowed_arguments", "output_untrusted", "sensitive_fields", "state"}
@@ -147,11 +156,15 @@ class Policy:
     def from_dict(cls, data, base=None):
         if not isinstance(data, dict):
             raise PolicyError("策略必须是 JSON 对象")
+        version = data.get("version")
+        if type(version) is not int:
+            raise PolicyError("策略 version 必须是整数")
+        # 未知格式可能包含新字段。先判定版本，再解释该格式的工具与权限。
+        if version != POLICY_FORMAT_VERSION:
+            raise UnsupportedPolicyVersion(UNSUPPORTED_VERSION_HINT)
         unknown = set(data) - TOP_LEVEL_FIELDS
         if unknown:
             raise PolicyError(f"不支持的顶层字段: {key_phrase(unknown)}")
-        if type(data.get("version")) is not int or data["version"] != 1:
-            raise PolicyError("仅支持 version=1 的策略")
         if not isinstance(data.get("workspace"), str) or not data["workspace"]:
             raise PolicyError("缺少 workspace 字段，必须是非空字符串")
         try:
