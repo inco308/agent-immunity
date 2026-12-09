@@ -9,7 +9,10 @@
 import json
 import os
 from pathlib import Path
+import stat
 import time
+
+from .core.policy import PolicyError, contained, resolved
 
 RECORD_VERSION = 1
 DEFAULT_MAX_BYTES = 8 * 1024 * 1024
@@ -20,6 +23,42 @@ EVENTS = frozenset({"decision", "completion", "abort"})
 
 class AuditError(RuntimeError):
     """审计不可用：调用方必须按失败关闭处理。"""
+
+
+def audit_target(path, policy):
+    """审计文件路径不得经过任何工具可写根目录。
+
+    工具能写进某个根目录，就能把该目录下的组件换成链接，把审计文件重定向到别处，
+    从而截断或伪造日志。因此字面路径与解析后的真实路径都要判包含性，并沿链接逐层
+    回溯，覆盖"先进入可写树、再经另一条链接离开"的情形。
+    """
+    target = Path(path).absolute()
+    roots = {root for spec in policy.tools.values()
+             if "write" in spec.capabilities for root in spec.roots}
+    if not roots:
+        return target
+    pending, seen = [target], set()
+    while pending:
+        item = pending.pop()
+        for part in (item, *item.parents):
+            if part in seen:
+                continue
+            seen.add(part)
+            try:
+                actual = resolved(part)
+            except PolicyError:
+                continue
+            if any(contained(part, root) or contained(actual, root) for root in roots):
+                raise AuditError("审计路径经过工具可写根目录")
+            try:
+                info = part.lstat()
+                link = part.readlink() if stat.S_ISLNK(info.st_mode) or (
+                    getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT) else None
+            except OSError:
+                continue
+            if link is not None:
+                pending.append(part.parent / link)
+    return target
 
 
 class AuditLog:

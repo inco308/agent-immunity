@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 from . import DynamicImmunityEngine, Policy, PolicyError, ToolCall, ToolResult, __version__
-from .audit import AuditError, AuditLog
+from .audit import AuditError, AuditLog, audit_target
 from .core.policy import canonical, strict_json
 
 VERSION = "2025-06-18"
@@ -319,6 +319,7 @@ def main():
         if args.audit_max_records is not None:
             options["max_records"] = args.audit_max_records
         try:
+            audit_target(args.audit, policy)
             audit = AuditLog(args.audit, **options)
         except (AuditError, ValueError) as error:
             # 启动即失败，避免运行到一半才发现审计不可用。
