@@ -227,10 +227,12 @@ diagnostic code and success flag only — no arguments, results or user goals. N
 signing, no remote shipping: whoever can edit the file can edit the log, and it is `flush`ed, not
 `fsync`ed. Write failure or hitting the size cap fails closed.
 
-**Operational.** The client must keep reading stdout; one that stops can block the proxy, and timeout
-handling does not cover that backpressure. No multi-tenant isolation, no cross-session credential
-persistence, no denial-of-service guarantees — frame, queue, credential and event caps bound some resource
-use only. Closing a session clears the in-memory credential set; that is not a memory erasure proof.
+**Operational.** Client output is bounded per frame (`--output-timeout`, default 5 s): a writer thread
+owns the stream and the event loop never blocks on a write, so a client that stops reading ends the
+session and reaps the upstream instead of hanging the proxy. That guarantees the proxy does not wedge;
+it does not guarantee the client received the frames already written. No multi-tenant isolation, no
+cross-session credential persistence, no denial-of-service guarantees — frame, queue, credential and
+event caps bound some resource use only. Closing a session clears the in-memory credential set; that is not a memory erasure proof.
 Normal results still reach the client with any secrets in them; forwarding them to a model service, chat
 output or another connection is outside any later argument check.
 
