@@ -64,6 +64,7 @@
 - 已入队的 `tools/call` 在会话因断线、超时、取消或协议错误终止时，错误里带上 `data.agent_immunity = {"outcome": "unknown", "automatic_retry": false}`，并在消息末尾提示先核对实际状态、勿自动重试；此前代理不带任何标记，agent 可能自动重试已经落地的写操作。转发帧超限或发送队列已满时请求从未入队，不标成结果未知。
 - 完整脱敏的占位值被误判为新凭证：`[REDACTED]`、`[MASKED]`、`[FILTERED]`、`[REMOVED]` 及其尖括号形式共八个规范值按保留标记过滤（去首尾空白并做大小写折叠）；裸词、星号、部分掩码、带前后缀或零宽字符的值不获得豁免。[修复边界与复测](docs/redaction-fix.md)
 - 升级演练回归在 Python 3.10 上不兼容（`TestCase.enterContext` 是 3.11 才加入的），改用 `tempfile.TemporaryDirectory` 加 `addCleanup` 收尾。
+- "没检查完"与"参数不合法"此前共用 `ARGUMENTS_DENIED`：载荷超出可完整验证的范围（解压输出被截断）时调用方无法判断该改参数还是该改可验证范围。现在这类拒绝单独返回 `UNVERIFIED_PAYLOAD`，仍然拒绝且不转发；同一调用里另一段文本已确认含凭证时仍返回 `SENSITIVE_FLOW`（没检查完不能掩盖已确认的凭证），超出策略 `max_bytes` 的调用与嵌套过深等由 `TrackingLimit` 表达的未完成情形仍属 `ARGUMENTS_DENIED`。
 - dsh 传输回归在 Windows 与 WSL 上的路径与发现假设不正确，改为按 `wslpath` 的"发行版路径 → 宿主路径"语义映射审计结果目录。
 
 ### 边界与已知问题

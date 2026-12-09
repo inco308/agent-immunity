@@ -103,7 +103,7 @@ python -m agent_immunity.mcp_stdio --policy examples/policy.json -- python ../lo
 }
 ```
 
-常用策略码包括 `UNKNOWN_TOOL`、`ARGUMENTS_DENIED`、`TRANSITION_DENIED`、`SENSITIVE_FLOW`、`SESSION_BUSY` 和 `SESSION_CLOSED`。结果无法跟踪时返回 `RESULT_REJECTED` 并关闭会话。仅看 `isError` 无法区分上游工具错误与代理拒绝，应结合代理保留元数据和调用上下文处理。上游结果的 `_meta` 必须是对象，其中 `agent_immunity` 命名空间会被移除，防止上游冒充代理决定；其他上游元数据仍按不可信数据处理。
+常用策略码包括 `UNKNOWN_TOOL`、`ARGUMENTS_DENIED`、`TRANSITION_DENIED`、`SENSITIVE_FLOW`、`SESSION_BUSY` 和 `SESSION_CLOSED`。载荷超出可完整验证的范围（解压输出被截断）时返回 `UNVERIFIED_PAYLOAD`：它与 `ARGUMENTS_DENIED` 的区别是"没检查完"而不是"参数不合法"，两者都拒绝该调用且都不转发；同一调用里另一段文本已确认含凭证时仍返回 `SENSITIVE_FLOW`，嵌套过深等其他没检查完的情形仍返回 `ARGUMENTS_DENIED`。结果无法跟踪时返回 `RESULT_REJECTED` 并关闭会话。仅看 `isError` 无法区分上游工具错误与代理拒绝，应结合代理保留元数据和调用上下文处理。上游结果的 `_meta` 必须是对象，其中 `agent_immunity` 命名空间会被移除，防止上游冒充代理决定；其他上游元数据仍按不可信数据处理。
 
 无效参数、未支持方法、解析失败等使用 JSON-RPC 错误。上游响应超时、非 JSON 输出、错误响应 ID、结果形状不支持、通信结束或结果超限会关闭会话。正常工具错误可以继续会话，但不会更新成功状态。
 
