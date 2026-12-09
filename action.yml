@@ -1,0 +1,286 @@
+name: Agent Immunity Policy Check
+description: >-
+  Offline check that a local MCP stdio policy still matches an upstream
+  tools/list catalog — tool names, required fields and parameter types —
+  before you upgrade the server. Static check only: it does not mediate calls.
+author: inco308
+
+branding:
+  icon: shield
+  color: purple
+
+inputs:
+  policy:
+    description: >-
+      Path to the local policy JSON (schema version 1), relative to
+      working-directory. Required.
+    required: true
+  catalog:
+    description: >-
+      Path to a complete upstream tools/list snapshot captured with
+      agent-immunity-capture. When set, the policy is compared against it and
+      the report scope becomes policy_and_catalog. Leave empty for a
+      local-only policy check.
+    required: false
+    default: ""
+  previous-catalog:
+    description: >-
+      Path to the snapshot of the currently pinned upstream version. Needs
+      catalog (the candidate version) as well; when both are set the action
+      runs agent-immunity-drill and compares the two snapshots instead of
+      checking one.
+    required: false
+    default: ""
+  fail-on:
+    description: >-
+      Lowest report status that fails the job: error (default), review, or
+      never.
+    required: false
+    default: error
+  python-version:
+    description: Python version used for the check (the package needs >= 3.10).
+    required: false
+    default: "3.12"
+  install-from:
+    description: >-
+      action installs the package from this action's own checkout
+      (github.action_path), so the version is pinned to the tag in `uses:` and
+      the package itself is not fetched from an index. The build backend
+      (setuptools>=61) is used from the existing environment when available and
+      only falls back to an isolated build (index access) when it is missing.
+      pypi installs agent-immunity==<pypi-version>.
+    required: false
+    default: action
+  pypi-version:
+    description: Version installed when install-from is pypi.
+    required: false
+    default: 0.3.0
+  extra-args:
+    description: >-
+      Extra arguments appended verbatim to the CLI invocation, e.g.
+      "--output artifacts/upgrade-drill.json". Split on whitespace.
+    required: false
+    default: ""
+  working-directory:
+    description: >-
+      Directory the check runs in; policy and catalog paths are relative to it.
+    required: false
+    default: "."
+
+outputs:
+  status:
+    description: Report status — pass, review or error.
+    value: ${{ steps.check.outputs.status }}
+  report:
+    description: Absolute path to the JSON report written by the check.
+    value: ${{ steps.check.outputs.report }}
+  findings-count:
+    description: >-
+      Number of findings in the report: findings for a policy check, catalog
+      changes for a drift drill.
+    value: ${{ steps.check.outputs.findings-count }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v7
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install agent-immunity
+      shell: bash
+      env:
+        AI_INSTALL_FROM: ${{ inputs.install-from }}
+        AI_PYPI_VERSION: ${{ inputs.pypi-version }}
+        AI_ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        case "$AI_INSTALL_FROM" in
+          action)
+            # The core package has no runtime dependencies, so --no-deps is
+            # enough; installing from the action checkout pins the tag. Prefer
+            # the setuptools already present so a blocked index cannot fail the
+            # job; fall back to an isolated (index) build only when it is absent.
+            if python -c "import setuptools" >/dev/null 2>&1; then
+              python -m pip install --disable-pip-version-check --no-deps \
+                --no-build-isolation "$AI_ACTION_PATH"
+            else
+              echo "setuptools not present; falling back to an isolated build (needs an index)"
+              python -m pip install --disable-pip-version-check --no-deps "$AI_ACTION_PATH"
+            fi
+            ;;
+          pypi)
+            python -m pip install --disable-pip-version-check --no-deps "agent-immunity==$AI_PYPI_VERSION"
+            ;;
+          *)
+            echo "::error::install-from must be 'action' or 'pypi' (got '$AI_INSTALL_FROM')"
+            exit 1
+            ;;
+        esac
+
+    - name: Check policy against upstream catalog
+      id: check
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        AI_POLICY: ${{ inputs.policy }}
+        AI_CATALOG: ${{ inputs.catalog }}
+        AI_PREVIOUS_CATALOG: ${{ inputs.previous-catalog }}
+        AI_EXTRA_ARGS: ${{ inputs.extra-args }}
+      run: |
+        set -uo pipefail
+        report="$RUNNER_TEMP/agent-immunity/report.json"
+        mkdir -p "$(dirname "$report")"
+        # Never let a report from an earlier run in the same job be read as
+        # this run's result.
+        rm -f "$report"
+        if [ -z "$AI_POLICY" ]; then
+          echo "::error::the policy input is required"
+          exit 1
+        fi
+        if [ -n "$AI_PREVIOUS_CATALOG" ] && [ -z "$AI_CATALOG" ]; then
+          echo "::error::previous-catalog also needs catalog (the candidate snapshot)"
+          exit 1
+        fi
+
+        # --previous-catalog comparison uses the two-snapshot drill; a single
+        # catalog uses the doctor; no catalog is the local-only check.
+        if [ -n "$AI_PREVIOUS_CATALOG" ]; then
+          mode=drill
+          module=agent_immunity.drill
+          args=(--policy "$AI_POLICY" --old-catalog "$AI_PREVIOUS_CATALOG" --new-catalog "$AI_CATALOG" --json)
+        elif [ -n "$AI_CATALOG" ]; then
+          mode=catalog
+          module=agent_immunity.doctor
+          args=(--policy "$AI_POLICY" --catalog "$AI_CATALOG" --json)
+        else
+          mode=policy
+          module=agent_immunity.doctor
+          args=(--policy "$AI_POLICY" --json)
+        fi
+
+        # Intentional word splitting: extra-args is a whitespace separated flag
+        # list written in the workflow file, never interpolated into this line.
+        # shellcheck disable=SC2206
+        if [ -n "$AI_EXTRA_ARGS" ]; then args+=($AI_EXTRA_ARGS); fi
+
+        # The CLI's own exit code is recorded, not enforced: a failing gate in
+        # this step would hide the report and the step summary from reviewers.
+        echo "running: python -X utf8 -m $module ${args[*]}"
+        python -X utf8 -m "$module" "${args[@]}" > "$report"
+        cli_exit=$?
+        echo "agent-immunity $module exit code $cli_exit"
+
+        status=unknown
+        findings=0
+        if [ -s "$report" ]; then
+          read -r status findings <<< "$(python -X utf8 -c 'import json,sys; r=json.load(open(sys.argv[1], encoding="utf-8")); print(r.get("status","unknown"), len(r.get("findings", r.get("changes", []))))' "$report")"
+        fi
+
+        {
+          echo "status=$status"
+          echo "findings-count=$findings"
+          echo "report=$report"
+          echo "mode=$mode"
+          echo "cli-exit=$cli_exit"
+        } >> "$GITHUB_OUTPUT"
+        echo "status=$status, findings=$findings, report=$report"
+
+    - name: Write step summary
+      if: always()
+      shell: bash
+      env:
+        AI_REPORT: ${{ steps.check.outputs.report }}
+        AI_MODE: ${{ steps.check.outputs.mode }}
+      run: |
+        set -uo pipefail
+        python -X utf8 - "$AI_REPORT" "$AI_MODE" <<'PY' >> "$GITHUB_STEP_SUMMARY"
+        import json, sys
+
+        path, mode = sys.argv[1], sys.argv[2]
+        try:
+            with open(path, encoding="utf-8") as stream:
+                report = json.load(stream)
+        except (OSError, ValueError):
+            print("### agent-immunity: no JSON report\n")
+            print("The check did not produce a readable report; see the check step log.")
+            raise SystemExit(0)
+
+        def table(headers, rows):
+            for row in (headers, ["---"] * len(headers), *rows):
+                print("| " + " | ".join(str(cell).replace("|", "\\|") for cell in row) + " |")
+
+        icons = {"pass": ":white_check_mark:", "review": ":warning:", "error": ":x:"}
+        status = report.get("status", "unknown")
+        print(f"### agent-immunity: {icons.get(status, ':grey_question:')} {status}\n")
+
+        if mode == "drill":
+            print(f"Scope `{report.get('scope')}` — comparing two upstream snapshots.\n")
+            table(["Check", "Status", "Findings"], [
+                [name, report[name]["status"], len(report[name]["findings"])]
+                for name in ("baseline", "upgraded") if name in report])
+            changes = report.get("changes") or []
+            if changes:
+                print()
+                table(["Change", "Tool or call", "Field", "Message"], [
+                    [c.get("kind"), c.get("tool") or c.get("call", ""), c.get("field") or c.get("path", ""), c.get("message", "")]
+                    for c in changes])
+            else:
+                print("\nNo catalog changes.")
+            print("\nNot measured: " + ", ".join(report.get("not_measured", [])))
+        else:
+            hidden = report.get("hidden_tools")
+            print(f"Scope `{report.get('scope')}` — {report.get('registered_tools')} registered "
+                  f"tool(s), hidden tools: {'not compared' if hidden is None else hidden}.\n")
+            findings = report.get("findings") or []
+            if findings:
+                table(["Code", "Severity", "Tool", "Field", "Message"], [
+                    [f.get("code"), f.get("severity"), f.get("tool", ""), f.get("field", ""), f.get("message", "")]
+                    for f in findings])
+            else:
+                print("No findings.")
+            print("\nOffline input-contract check only: it does not mediate runtime calls.")
+        PY
+
+    - name: Apply fail-on gate
+      shell: bash
+      env:
+        AI_FAIL_ON: ${{ inputs.fail-on }}
+        AI_STATUS: ${{ steps.check.outputs.status }}
+        AI_CLI_EXIT: ${{ steps.check.outputs.cli-exit }}
+        AI_REPORT: ${{ steps.check.outputs.report }}
+      run: |
+        set -uo pipefail
+        case "$AI_FAIL_ON" in
+          error|review|never) ;;
+          *)
+            echo "::error::fail-on must be one of error, review, never (got '$AI_FAIL_ON')"
+            exit 1
+            ;;
+        esac
+        if [ ! -s "$AI_REPORT" ]; then
+          echo "::error::agent-immunity wrote no JSON report (CLI exit code $AI_CLI_EXIT); see the check step log"
+          exit 1
+        fi
+        case "$AI_STATUS" in
+          pass)
+            exit 0
+            ;;
+          review|error)
+            if [ "$AI_FAIL_ON" = never ]; then
+              echo "::warning::status $AI_STATUS not enforced because fail-on=never"
+              exit 0
+            fi
+            if [ "$AI_STATUS" = review ] && [ "$AI_FAIL_ON" = error ]; then
+              echo "::warning::status review does not fail this job (fail-on=error); read the step summary"
+              exit 0
+            fi
+            echo "::error::status $AI_STATUS — see the step summary and $AI_REPORT"
+            exit 1
+            ;;
+          *)
+            echo "::error::unexpected status '$AI_STATUS' (CLI exit code $AI_CLI_EXIT); see the check step log"
+            exit 1
+            ;;
+        esac

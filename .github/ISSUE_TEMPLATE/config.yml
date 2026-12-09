@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability, bypass or credential leak
+    url: https://github.com/inco308/agent-immunity/blob/main/SECURITY.md
+    about: Do not open a public issue for an exploitable problem. SECURITY.md explains the threat model and how to ask for a private channel first.
+  - name: Usage question, or how do I wire up a specific MCP client?
+    url: https://github.com/inco308/agent-immunity/issues/new?template=bug_report.yml
+    about: GitHub Discussions are not enabled for this repository, so ask through the bug form and say it is a question. Verified client configurations are a welcome contribution.
+  - name: Contributing guide
+    url: https://github.com/inco308/agent-immunity/blob/main/CONTRIBUTING.md
+    about: How to run the tests and verify.sh locally, what CI runs, code conventions, and a list of small starter tasks.
