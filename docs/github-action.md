@@ -1,5 +1,7 @@
 # 用 GitHub Action 做升级前的目录核对
 
+在外部项目审查变更时，请从可信版本引用本 Action。安装、检查和报告解析使用 Python 隔离模式，避免从待检目录、`PYTHONPATH` 或用户站点导入同名模块。运行环境应提供可写的 Python 安装目录。隔离模式无法保护已被修改的 Action 本身，请勿直接执行来自不可信拉取请求的本地 `uses: ./`。
+
 `inco308/agent-immunity@main` 把 `agent-immunity-check`（升级前体检）和 `agent-immunity-drill`（两版目录漂移演练）包成 composite action，在 PR 里离线回答一个问题：**本地策略是否仍然匹配上游的 `tools/list` 目录**——工具名、必填字段、参数类型。工作流里三行就能用，报告以表格形式写进 step summary，也就是 PR 页面上能直接看到的那份结果。
 
 边界要先说清楚：这个 action 只做**静态核对**。它不启动上游、不代理调用、不拦截任何工具执行；运行时拒绝发生在 `agent-immunity` 代理里。`pass` 的含义是"策略与这份快照的输入描述一致"，不是"这些工具安全"。核对细节与判定规则见[体检与安全预检](doctor.md)，升级全流程见[上游升级前的验收清单](upgrade-checklist.md)。
@@ -56,7 +58,7 @@ python -m agent_immunity.drill --policy policy.json \
 | `policy` | 必填 | 策略 JSON 路径，相对 `working-directory`。 |
 | `catalog` | 空 | 候选版本（或当前版本）的完整 `tools/list` 快照。留空则只做本地体检。 |
 | `previous-catalog` | 空 | 已锁定版本的快照。**必须同时给 `catalog`**，两者一起触发两版漂移比较。不能与 `baseline` 同时给。 |
-| `baseline` | 空 | 已验收的旧策略。给出时额外比较两份策略，报出候选策略放宽的授权：新增工具与能力、扩大的目录与网络目标、新增的执行白名单条目、失去检查的字段、放宽的参数与状态约束、提高的上限。不能与 `previous-catalog` 同时给。 |
+| `baseline` | 空 | 已验收的旧策略。给出时额外比较两份策略，报告保留工具却撤回读写、执行或联网声明的变化，以及下列可能放宽授权的变更：新增工具与能力、扩大的目录与网络目标、新增的执行白名单条目、失去检查的字段、放宽的参数与状态约束、提高的上限。不能与 `previous-catalog` 同时给。 |
 | `fail-on` | `error` | 让 job 失败的最低状态：`error`、`review`、`never`。给了 `baseline` 时不使用，见下一行。 |
 | `baseline-fail-on` | `review` | 基线比较模式下的最低失败状态。比较诊断全部是 `review` 严重度，沿用 `fail-on: error` 会让放宽的授权永远不阻断，因此默认取 `review`。 |
 | `python-version` | `3.12` | 运行体检的 Python 版本（包要求 ≥ 3.10）。 |
@@ -76,10 +78,10 @@ python -m agent_immunity.drill --policy policy.json \
 action 实际执行的命令（核心包零运行时依赖，安装只用 `--no-deps`；输出在 `steps.check.outputs.*` 读取）：
 
 ```text
-python -X utf8 -m agent_immunity.doctor --policy <policy> --json
-python -X utf8 -m agent_immunity.doctor --policy <policy> --catalog <catalog> --json
-python -X utf8 -m agent_immunity.doctor --policy <policy> --baseline <baseline> [--catalog <catalog>] --json
-python -X utf8 -m agent_immunity.drill  --policy <policy> --old-catalog <previous-catalog> --new-catalog <catalog> --json
+python -I -X utf8 -m agent_immunity.doctor --policy <policy> --json
+python -I -X utf8 -m agent_immunity.doctor --policy <policy> --catalog <catalog> --json
+python -I -X utf8 -m agent_immunity.doctor --policy <policy> --baseline <baseline> [--catalog <catalog>] --json
+python -I -X utf8 -m agent_immunity.drill  --policy <policy> --old-catalog <previous-catalog> --new-catalog <catalog> --json
 ```
 
 给了 `baseline` 时，step summary 会多印一段比较范围与"未比较"清单，findings 表格多出 `capabilities`、`role`（`candidate` / `baseline`）与 `count` 三列。摘要对全部 ASCII 标点做转义，并且不把转义结果包进代码跨度（GFM 在代码跨度内不处理反斜杠转义），避免注入 Markdown 链接、图片或冲出表格行。漂移演练模式下的工具名与字段名来自上游目录，攻击者可控；体检模式下来自本地策略文件。
