@@ -111,10 +111,24 @@ class MessageSpecificityTests(unittest.TestCase):
     def test_missing_capabilities_names_tool(self):
         self.assert_reason(policy_dict(tools={"read_file": {"parameters": {}}, "x": {}}), "read_file")
 
-    def test_unsupported_capability_is_named(self):
+    def test_unsupported_capability_is_located_without_echoing_its_value(self):
         data = policy_dict()
         data["tools"]["convert_time"]["capabilities"] = ["compute", "teleport"]
-        self.assert_reason(data, "convert_time", "teleport")
+        message = self.assert_reason(data, "convert_time", "capabilities", "第 2 项", "read", "network")
+        self.assertNotIn("teleport", message)
+
+    def test_unknown_constraint_fields_are_located_by_index(self):
+        for key in ("url_fields", "path_fields"):
+            data = policy_dict()
+            data["tools"]["convert_time"][key] = ["private-value"]
+            message = self.assert_reason(data, "convert_time", key, "第 1 项", "parameters")
+            self.assertNotIn("private-value", message)
+
+    def test_nonfinite_whitelist_entry_is_a_policy_error(self):
+        data = policy_dict(tools={"run": {"capabilities": ["execute"],
+                                          "allowed_arguments": [{"private-command": float("inf")}]}})
+        message = self.assert_reason(data, "run", "allowed_arguments", "第 1 项")
+        self.assertNotIn("private-command", message)
 
     def test_parameter_type_names_tool_and_parameter_without_echoing_type(self):
         data = policy_dict()
@@ -226,6 +240,88 @@ class DoctorSurfacingTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             code = doctor.main(["--policy", str(self.write_policy(data)), "--json"])
         self.assertEqual(code, 1)
+
+    def test_incomplete_permissions_identify_the_first_setting_to_fix(self):
+        file_tool = {"capabilities": ["read"], "parameters": {"path": "string"}, "path_fields": ["path"]}
+        network = {"capabilities": ["network"], "parameters": {"url": "string"}, "url_fields": ["url"]}
+        cases = (
+            ({}, "capabilities", "实际"),
+            ({"capabilities": []}, "capabilities", "实际"),
+            ({"capabilities": ["read"]}, "path_fields", "roots"),
+            ({"capabilities": ["write"], "roots": ["."]}, "path_fields", "路径参数"),
+            (file_tool, "roots", "目录"),
+            (dict(file_tool, capabilities=["write"], roots=[".."]), "roots", "workspace"),
+            ({"capabilities": ["network"]}, "url_fields", "origins"),
+            (dict(network, url_fields=[], origins=["https://private.invalid"]), "url_fields", "URL"),
+            (network, "origins", "网络目标"),
+            ({"capabilities": ["execute"]}, "allowed_arguments", "完整参数对象"),
+            (dict(file_tool, required=[]), "path_fields", "required"),
+            (dict(file_tool, parameters={"path": "number"}), "path_fields", "string"),
+            (dict(network, required=[]), "url_fields", "required"),
+            (dict(network, parameters={"url": "integer"}), "url_fields", "string"),
+        )
+        for spec, field, hint in cases:
+            with self.subTest(spec=spec):
+                report = doctor.check(self.write_policy(policy_dict(tools={"worker": spec})))
+                self.assertEqual(report["status"], "error")
+                finding, = report["findings"]
+                self.assertEqual((finding["code"], finding["severity"]), ("POLICY_INVALID", "error"))
+                self.assertEqual((finding.get("tool"), finding.get("field")), ("worker", field))
+                self.assertIn(hint, finding["message"])
+
+    def test_malformed_origins_keep_location_without_disclosing_values(self):
+        for origin in ("https://private.invalid/path", "https://private.invalid:bad", "https://[private.invalid"):
+            with self.subTest(origin=origin):
+                spec = {"capabilities": ["network"], "parameters": {"target": "string"},
+                        "url_fields": ["target"], "origins": [origin]}
+                path = self.write_policy(policy_dict(tools={"send": spec}))
+                with self.assertRaises(PolicyError):
+                    Policy.load(path)
+                report = doctor.check(path)
+                finding, = report["findings"]
+                self.assertEqual((finding["code"], finding.get("tool"), finding.get("field")),
+                                 ("POLICY_INVALID", "send", "origins"))
+                self.assertIn("https", finding["message"])
+                self.assertNotIn("private.invalid", json.dumps(report))
+
+    def test_cli_locates_invalid_policy_without_rewriting_or_echoing_private_inputs(self):
+        name = "job\n\x1b" + "z" * 80 + "PRIVATE_TAIL"
+        invalid = self.write_policy(policy_dict(tools={name: {
+            "capabilities": ["read"], "path_fields": ["path"], "parameters": {"path": "string"},
+            "roots": ["PRIVATE_DIRECTORY"], "allowed_arguments": [{"cmd": "PRIVATE_COMMAND"}],
+        }}))
+        valid = self.root / "valid.json"
+        valid.write_text(json.dumps(BASE_POLICY), encoding="utf-8")
+        inputs = {path: path.read_bytes() for path in (invalid, valid)}
+        for role, candidate, baseline in (("candidate", invalid, valid), ("baseline", valid, invalid)):
+            args = ["--policy", str(candidate), "--baseline", str(baseline)]
+            if role == "candidate":
+                # 候选策略未加载时不读取工具目录。
+                args += ["--catalog", str(self.root / "catalog.json")]
+            for as_json in (True, False):
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with self.subTest(role=role, as_json=as_json), mock.patch.object(
+                    doctor, "read_catalog", side_effect=AssertionError("不应读取工具目录")
+                ), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                    self.assertEqual(doctor.main(args + (["--json"] if as_json else [])), 1)
+                    output = stdout.getvalue()
+                    for private in ("PRIVATE_", self.root.name, "\x1b", "job\n"):
+                        self.assertNotIn(private, output + stderr.getvalue())
+                    if as_json:
+                        report = json.loads(output)
+                        self.assertEqual(report["comparison"]["status"], "not_compared")
+                        finding, = report["findings"]
+                        self.assertEqual((finding["code"], finding["policy_role"], finding.get("field")),
+                                         ("POLICY_INVALID", role, "roots"))
+                        self.assertTrue(finding["tool"].startswith("job") and finding["tool"].isprintable())
+                        self.assertLessEqual(len(finding["tool"]), 33)
+                    else:
+                        self.assertIn("基准策略" if role == "baseline" else "候选策略", output)
+                        self.assertIn("POLICY_INVALID", output)
+                        self.assertIn('"roots"', output)
+                        self.assertIn('"job', output)
+                    for path, original in inputs.items():
+                        self.assertEqual(path.read_bytes(), original)
 
 
 class ProxyStartupTests(unittest.TestCase):

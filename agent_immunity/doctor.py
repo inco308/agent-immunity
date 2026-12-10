@@ -1,10 +1,12 @@
 """在启动代理前，离线检查本地策略以及可选的上游 tools/list 快照。"""
 import argparse
+import io
 import json
+import sys
 from pathlib import Path
 
-from .core.policy import (UNSUPPORTED_VERSION_HINT, Policy, PolicyError, UnsupportedPolicyVersion,
-                          contained, resolved, strict_json)
+from .core.policy import (UNSUPPORTED_VERSION_HINT, Policy, PolicyError, PolicyFieldError,
+                          UnsupportedPolicyVersion, contained, resolved, strict_json)
 from .core.taint_tracker import DEFAULT_FIELDS
 
 
@@ -27,7 +29,7 @@ MESSAGES = {
     "POLICY_TRANSITIONS_EXPANDED": "候选策略的状态表比基线宽松：基线拒绝的状态转移现在被允许（基线有状态表而候选为空，等于放行全部转移）。",
     "POLICY_LIMITS_RAISED": "候选策略提高了此上限，请核对它放宽了哪一类资源约束。",
     "POLICY_WRITABLE": "策略文件落在此工具声明的写入根目录内。请将策略移到受保护的目录。",
-    "EXEC_ARGUMENTS_INVALID": "至少一个执行白名单条目无法通过这份策略自身的参数检查。",
+    "EXEC_ARGUMENTS_INVALID": "请核对 allowed_arguments 中每组参数的必填项、类型、路径和网络目标。至少一组未通过本地检查。",
     "CATALOG_INVALID": "目录必须是完整的 UTF-8 tools/list 快照，工具名唯一，且没有后续分页。",
     "TOOL_MISSING": "策略登记的工具没有出现在这份上游目录中。",
     "REQUIRED_MISMATCH": "上游要求一个本地输入描述没有要求的字段。",
@@ -200,6 +202,21 @@ def transition_expansions(old, new):
             if new.get(state, frozenset()) - old.get(state, frozenset())]
 
 
+def deployment_issues(policy, path, supplied):
+    """核对最终策略路径与执行参数。供已有策略体检和落盘前校验共用。"""
+    for name, spec in sorted(policy.tools.items()):
+        # 工具既可能覆盖目标文件，也可能替换通向该文件的链接。
+        if "write" in spec.capabilities and any(contained(p, root) for root in spec.roots for p in (path, supplied)):
+            yield "POLICY_WRITABLE", name
+        if "execute" in spec.capabilities:
+            for encoded in sorted(spec.allowed_arguments):
+                try:
+                    policy.validate_arguments(spec, strict_json(encoded))
+                except INPUT_ERRORS:
+                    yield "EXEC_ARGUMENTS_INVALID", name
+                    break
+
+
 def check(policy_path, catalog_path=None, *, baseline_path=None):
     report = {
         "schema_version": 1, "scope": "policy" if catalog_path is None else "policy_and_catalog",
@@ -213,7 +230,7 @@ def check(policy_path, catalog_path=None, *, baseline_path=None):
 
     def record(code, tool=None, field=None, detail=None, *, policy_role=None, capabilities=None, count=None):
         severity = "review" if code in REVIEW_CODES else "error"
-        # detail 来自 PolicyError，只含字段名与策略里写的路径，不含参数实值。
+        # detail 只使用加载器给出的诊断，不附带用户的参数、命令或路径值。
         entry = {"code": code, "severity": severity, "message": detail or MESSAGES[code]}
         if tool is not None:
             entry["tool"] = tool
@@ -242,6 +259,8 @@ def check(policy_path, catalog_path=None, *, baseline_path=None):
     except UnsupportedPolicyVersion:
         # 版本问题必须先于 PolicyError 判定：它是 PolicyError 的子类。
         record("POLICY_VERSION_UNSUPPORTED", field="version", policy_role=policy_role)
+    except PolicyFieldError as error:
+        record("POLICY_INVALID", error.tool, error.field, str(error), policy_role=policy_role)
     except PolicyError as error:
         record("POLICY_INVALID", detail=str(error), policy_role=policy_role)
     except INPUT_ERRORS:
@@ -269,17 +288,8 @@ def check(policy_path, catalog_path=None, *, baseline_path=None):
             if getattr(policy, key) > getattr(baseline, key):
                 record("POLICY_LIMITS_RAISED", field=key)
         report["comparison"]["status"] = "compared"
-    for name, spec in sorted(policy.tools.items()):
-        # 工具既可能覆盖目标文件，也可能替换通向该文件的链接。
-        if "write" in spec.capabilities and any(contained(p, root) for root in spec.roots for p in (path, supplied)):
-            record("POLICY_WRITABLE", name)
-        if "execute" in spec.capabilities:
-            for encoded in sorted(spec.allowed_arguments):
-                try:
-                    policy.validate_arguments(spec, strict_json(encoded))
-                except INPUT_ERRORS:
-                    record("EXEC_ARGUMENTS_INVALID", name)
-                    break
+    for code, name in deployment_issues(policy, path, supplied):
+        record(code, name)
     if catalog_path is not None:
         try:
             catalog = read_catalog(Path(catalog_path))
@@ -297,6 +307,8 @@ def check(policy_path, catalog_path=None, *, baseline_path=None):
 
 
 def main(argv=None):
+    if argv is None and isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--policy", required=True, type=Path, help="本地策略文件")
     parser.add_argument("--baseline", type=Path, help="已验收的旧策略，用于核对授权放宽和可能失去的检查")
