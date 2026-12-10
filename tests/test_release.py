@@ -1,16 +1,20 @@
 """在临时目录运行发行工作流中的实际检查脚本，不访问网络或真实 Git 仓库。"""
 
+from hashlib import sha256
 import os
 import re
 import shutil
 import subprocess
+import sys
 import textwrap
 import unittest
 from pathlib import Path
 
+from scripts.check_release_notes import release_notes
 from tests.support import temporary_directory
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/release.yml"
+NOTES = WORKFLOW.parents[2] / "scripts/check_release_notes.py"
 SHA = "a" * 40
 OTHER = "b" * 40
 CI = f"main push {SHA} completed success"
@@ -104,3 +108,62 @@ class ReleaseGateTests(unittest.TestCase):
         for status, code in (("404", "0"), ("200", "0"), ("503", "0"), ("000", "7"), ("404", "28")):
             with self.subTest(status=status, code=code):
                 self.check_step(script, (status, code) == ("404", "0"), HTTP_STATUS=status, CURL_EXIT=code)
+
+
+    @unittest.skipIf(sys.platform == "darwin" and not shutil.which("sha256sum"), "当前 macOS 没有 GNU sha256sum")
+    def test_downloaded_notes_must_match_gate_digest(self):
+        script = step_script("复核发行说明摘要")
+        with temporary_directory() as directory:
+            notes = Path(directory) / "release-notes.md"
+            notes.write_bytes("已核验的说明。".encode())
+            env = {"RUNNER_TEMP": Path(directory).as_posix(), "NOTES_SHA256": sha256(notes.read_bytes()).hexdigest()}
+            self.check_step(script, True, **env)
+            notes.write_bytes(b"changed")
+            self.check_step(script, False, **env)
+
+
+class ReleaseNotesTests(unittest.TestCase):
+    def test_only_requested_release_body_is_extracted(self):
+        changelog = ("## [Unreleased]\r\n待发布\r\n## [0.3.0rc1] - 2028-02-29\r\n\r\n"
+                     "### 新增\r\n\r\n- 第一项\r\n- 第二项\r\n## [0.2.0] - 待发布\r\n尚未发布")
+        self.assertEqual(release_notes(changelog, "0.3.0rc1"), "### 新增\n\n- 第一项\n- 第二项\n")
+        self.assertEqual(release_notes("## [0.3.0] - 2026-12-10\n正文\n[Unreleased]: url", "0.3.0"), "正文\n")
+
+    def test_missing_ambiguous_or_draft_sections_fail(self):
+        title = "## [0.3.0] - 2026-12-10\n"
+        for changelog in (
+            "## [0.3.01] - 2026-12-10\n正文", "### [0.3.0] - 2026-12-10\n正文",
+            "## [0.3.0] - 待发布\n正文", "## [0.3.0] - 2026-02-29\n正文",
+            "## [0.3.0] - 2026-12-10 草稿\n正文", title + "正文\n" + title + "另一份",
+            title + "正文\n## [0.3.0] - 待发布", title + "  ", title + "### 新增\n<!-- TODO -->",
+            title + "**尚未发布。**\n- 正文", title + "- 正文\n仍然**待发布**",
+            title + "- 正文\n尚未\n发布", title + "## [0.2.0] - 2026-01-01\n旧版内容",
+        ):
+            with self.subTest(changelog=changelog), self.assertRaises(ValueError):
+                release_notes(changelog, "0.3.0")
+
+    def test_cli_checks_before_creating_artifact(self):
+        with temporary_directory() as directory:
+            log = Path(directory) / "CHANGELOG.md"
+            notes = log.with_name("release-notes.md")
+            cmd = [sys.executable, "-X", "utf8", str(NOTES), "0.3.0", "--output", str(notes)]
+            log.write_text("## [0.3.0] - 2026-12-10\n仍待发布", encoding="utf-8")
+            failed = subprocess.run(cmd, cwd=directory, capture_output=True, check=False, timeout=10)
+            self.assertEqual(failed.returncode, 1)
+            self.assertFalse(notes.exists())
+            log.write_text("## [0.3.0] - 2026-12-10\n正文", encoding="utf-8")
+            passed = subprocess.run(cmd, cwd=directory, capture_output=True, check=True, timeout=10)
+            self.assertEqual(notes.read_bytes(), "正文\n".encode())
+            self.assertEqual(passed.stdout.decode().strip(), sha256(notes.read_bytes()).hexdigest())
+
+    def test_workflow_checks_once_before_any_publication(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        check = "scripts/check_release_notes.py"
+        self.assertEqual(workflow.count(check), 1)
+        self.assertIn(check, step_script("核对标签、包版本与变更记录一致"))
+        for action in ("actions/attest-build-provenance@", "actions/upload-artifact@",
+                       "pypa/gh-action-pypi-publish@", "gh release create"):
+            self.assertLess(workflow.index(check), workflow.index(action))
+        self.assertEqual(workflow.count("name: release-notes\n"), 2)
+        self.assertLess(workflow.index("复核发行说明摘要"), workflow.index("gh release create"))
+        self.assertIn('--notes-file "$RUNNER_TEMP/release-notes.md"', workflow)

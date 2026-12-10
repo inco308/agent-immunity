@@ -6,17 +6,32 @@
 
 ## 启动
 
-在仓库根目录执行：
+在仓库根目录使用 Python 3.10+。建议激活独立虚拟环境，再从当前工作树安装并检查示例策略。
 
-```text
-python -m agent_immunity.mcp_stdio --policy examples/policy.json -- python ../local_tools.py
+```sh
+python -m pip install .
+agent-immunity-check --policy examples/policy.json --json
+agent-immunity proxy --policy examples/policy.json -- python ../local_tools.py
 ```
 
-`--` 之后是受信上游的可执行程序及参数，不经 shell 解析。上游工作目录是策略中的 `workspace`；示例中为 `examples/workspace`，所以 `../local_tools.py` 指向示例脚本。上游继承宿主环境，部署者应在外层提供最小权限账户和合适的环境变量。代理不会创建 OS 沙箱。
+直接运行当前源码可用 `python -m agent_immunity.mcp_stdio --policy examples/policy.json -- python ../local_tools.py`。安装后的 CLI 允许省略 `proxy`。必须显式提供 `--policy` 和上游命令。示例策略和上游脚本随仓库提供，换用其他工作树、远端主线或发行包时须分别确认版本及选项。
 
-`--timeout` 默认 30 秒，范围为大于 0 且不超过 300。用于有在途请求时等待上游响应。进程空闲等待客户端输入时没有该请求超时。客户端必须持续读取代理 stdout：当前下游输出是同步写入，客户端停止读取造成的背压可能阻塞事件循环，超时保证不覆盖这种情况。真实客户端配置建议使用解释器、策略和上游脚本的绝对路径；具体客户端的配置格式需另外核实，本仓库不提供未经验证的客户端适配声明。
+代理选项全部放在 `--` 之前。后面是受信上游的程序及参数，代理不经 shell 解析。上游工作目录来自策略的 `workspace`，示例中为 `examples/workspace`，所以 `../local_tools.py` 指向示例脚本。部署到客户端时建议为代理、策略、上游解释器和脚本分别指定绝对路径。
 
-若已通过 `python -m pip install .` 安装，可使用等价入口 `agent-immunity --policy ... -- ...`。旧模块名 `python -m agent_immunity.cross_validate.mcp_proxy_demo` 转发到新入口，同样需要策略和上游参数；不再运行预制演示。
+### 环境与重连
+
+默认情况下，上游继承代理进程的环境，启动时没有预置凭证，也不写审计文件。需要保护已知值时，由受信启动器提供专用环境变量，在上例的 `--` 前添加 `--protect-env APP_TOKEN`。每个变量只保存一个值，命令行只写名称。可重复指定不同名称，Windows 上名称不区分大小写。缺失、重复或无效的配置会让代理在启动上游前退出。
+
+代理从第一次相关调用起检查预置值，只从上游环境副本移除指定名称。同值的别名和其他变量仍会传给上游。请限制宿主账户权限和传入环境，代理不提供操作系统隔离。重连时须重新提供已知值，旧会话从工具结果中学到的凭证不会自动恢复。详见[启动保护与轮换](architecture.md#启动时保护宿主已知的凭证)。
+
+### 请求与输出超时
+
+| 选项 | 默认值 | 计时范围 |
+| --- | --- | --- |
+| `--timeout` | 30 秒 | 从代理安排转发请求起等待上游响应，空闲等待客户端输入时不计时 |
+| `--output-timeout` | 5 秒 | 代理等待写线程完成单帧 stdout 写入和刷新，短写重试共用同一期限 |
+
+两项均须大于 0 且不超过 300 秒。客户端应持续读取 stdout。代理按顺序等待每一帧写完，等待期间其他事件的处理可能延后。输出超时或写入失败时，代理关闭会话、尝试回收直接上游并以状态码 1 退出，不再补发错误帧。写入完成不保证客户端已收到消息。这两个时限都不能用作整次调用的端到端时限。
 
 ## 官方客户端互操作入口
 
@@ -72,7 +87,7 @@ python -m agent_immunity.mcp_stdio --policy examples/policy.json -- python ../lo
 
 ## 工具调用结果未知
 
-`tools/call` 已进入上游发送队列、代理尚未取得有效工具结果时，如果会话因断线、超时、取消或协议错误终止，代理在原请求 ID 和原错误码旁添加以下字段。
+`tools/call` 已进入上游发送队列、代理尚未取得有效工具结果时，如果会话因断线、超时、取消或协议错误终止，代理会在输出通道仍可用时尝试在原请求 ID 和原错误码旁添加以下字段。
 
 ```json
 {"jsonrpc":"2.0","id":4,"error":{"code":-32003,"message":"上游通信结束。工具调用结果未知，请先核对实际状态，勿自动重试。","data":{"agent_immunity":{"outcome":"unknown","automatic_retry":false}}}}
@@ -103,7 +118,7 @@ python -m agent_immunity.mcp_stdio --policy examples/policy.json -- python ../lo
 }
 ```
 
-常用策略码包括 `UNKNOWN_TOOL`、`ARGUMENTS_DENIED`、`TRANSITION_DENIED`、`SENSITIVE_FLOW`、`SESSION_BUSY` 和 `SESSION_CLOSED`。载荷超出可完整验证的范围（解压输出被截断）时返回 `UNVERIFIED_PAYLOAD`：它与 `ARGUMENTS_DENIED` 的区别是"没检查完"而不是"参数不合法"，两者都拒绝该调用且都不转发；同一调用里另一段文本已确认含凭证时仍返回 `SENSITIVE_FLOW`，嵌套过深等其他没检查完的情形仍返回 `ARGUMENTS_DENIED`。结果无法跟踪时返回 `RESULT_REJECTED` 并关闭会话。仅看 `isError` 无法区分上游工具错误与代理拒绝，应结合代理保留元数据和调用上下文处理。上游结果的 `_meta` 必须是对象，其中 `agent_immunity` 命名空间会被移除，防止上游冒充代理决定；其他上游元数据仍按不可信数据处理。
+常见调用前拒绝码包括 `UNKNOWN_TOOL`、`ARGUMENTS_DENIED`、`TRANSITION_DENIED` 和 `SENSITIVE_FLOW`。客户端在已有请求在途时又发起工具调用，通常收到 JSON-RPC 错误 `-32000`。载荷超出可完整验证的范围（解压输出被截断）时返回 `UNVERIFIED_PAYLOAD`：它与 `ARGUMENTS_DENIED` 的区别是"没检查完"而不是"参数不合法"，两者都拒绝该调用且都不转发；同一调用里另一段文本已确认含凭证时仍返回 `SENSITIVE_FLOW`，嵌套过深等其他没检查完的情形仍返回 `ARGUMENTS_DENIED`。结果无法跟踪时返回 `RESULT_REJECTED` 并关闭会话。仅看 `isError` 无法区分上游工具错误与代理拒绝，应结合代理保留元数据和调用上下文处理。上游结果的 `_meta` 必须是对象，其中 `agent_immunity` 命名空间会被移除，防止上游冒充代理决定；其他上游元数据仍按不可信数据处理。
 
 无效参数、未支持方法、解析失败等使用 JSON-RPC 错误。上游响应超时、非 JSON 输出、错误响应 ID、结果形状不支持、通信结束或结果超限会关闭会话。正常工具错误可以继续会话，但不会更新成功状态。
 

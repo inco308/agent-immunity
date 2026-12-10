@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "scope": "CODEX_MCP_LIFECYCLE",
+  "status": "passed",
+  "policy_sha256": "f785a99e3616fcce233caa190724a39212df843f8399c62666fb34ecad805ed5",
+  "gateway_version": "0.3.0",
+  "mcp_sdk": "1.30.0",
+  "gateway_wheel_sha256": "a75a78537e91046d7c4354819f3ed6df5348982f22cdda25ae81f1e0fcddcf34",
+  "stages": [
+    {
+      "phase": "install",
+      "version": "2025.8.4",
+      "config_sha256": "794f22139d70d1b04174896ebbeecd1c671df3df305beb36f4e68e4802344658",
+      "elapsed_seconds": 2.516,
+      "visible_tools": [
+        "convert_time"
+      ],
+      "source": "UTC 09:00",
+      "target": "Asia/Tokyo 18:00",
+      "difference": "+9.0h",
+      "weekday_field": false,
+      "denial": "TRANSITION_DENIED"
+    },
+    {
+      "phase": "upgrade",
+      "version": "2025.9.25",
+      "config_sha256": "f1533671f1e97e375bbfd1dd219e84799cc48a56e0787a9035b84acccc3d50ca",
+      "elapsed_seconds": 2.422,
+      "visible_tools": [
+        "convert_time"
+      ],
+      "source": "UTC 09:00",
+      "target": "Asia/Tokyo 18:00",
+      "difference": "+9.0h",
+      "weekday_field": true,
+      "denial": "TRANSITION_DENIED"
+    },
+    {
+      "phase": "rollback",
+      "version": "2025.8.4",
+      "config_sha256": "794f22139d70d1b04174896ebbeecd1c671df3df305beb36f4e68e4802344658",
+      "elapsed_seconds": 2.516,
+      "visible_tools": [
+        "convert_time"
+      ],
+      "source": "UTC 09:00",
+      "target": "Asia/Tokyo 18:00",
+      "difference": "+9.0h",
+      "weekday_field": false,
+      "denial": "TRANSITION_DENIED"
+    }
+  ],
+  "upstreams": {
+    "previous": {
+      "installed_version": "2025.8.4",
+      "raw_tools": [
+        "convert_time",
+        "get_current_time"
+      ],
+      "policy_check": "pass",
+      "catalog_sha256": "9975ea814b803e2aed8d1f5bce368a7b07f03ed926f74d96c989d675b69413e2"
+    },
+    "candidate": {
+      "installed_version": "2025.9.25",
+      "raw_tools": [
+        "convert_time",
+        "get_current_time"
+      ],
+      "policy_check": "pass",
+      "catalog_sha256": "9975ea814b803e2aed8d1f5bce368a7b07f03ed926f74d96c989d675b69413e2"
+    }
+  },
+  "codex_version": "codex-cli 0.167.0-alpha.3.2",
+  "attempted_phase": "rollback"
+}

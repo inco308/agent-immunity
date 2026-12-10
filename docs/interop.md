@@ -50,6 +50,8 @@ artifacts/interop-venv/Scripts/python.exe -X utf8 interop/run_e2e.py --node "D:/
 
 脚本为子进程移除继承的 `MCP_*` 配置，创建私有 Inspector storage/daemon 目录，并将 OAuth、secret store 和客户端配置路径限定到该目录，不使用用户的默认连接。结束时执行该私有 daemon 的 `stop`，确认停止后清理临时状态。它还启动一个仅监听 `127.0.0.1` 动态端口的 HTTP 接收器；受限宿主必须允许本地进程通信和回环连接。环境阻断应报告为验证失败，不能计作成功防护。
 
+[Windows 实测记录](../results/hosts/2026-12-10/README.md)同时列出了 Inspector 和 Codex 两条链路的验证范围。
+
 ## 实际业务链
 
 数据在 [fixtures.json](../examples/sdk_workspace/fixtures.json)，本地策略模板在 [policy.template.json](../examples/sdk_workspace/policy.template.json)，独立上游实现在 [server.py](../examples/sdk_workspace/server.py)。
@@ -63,7 +65,8 @@ artifacts/interop-venv/Scripts/python.exe -X utf8 interop/run_e2e.py --node "D:/
 5. 通过网络工具 POST 报告到本地接收器，核对接收内容和请求数量。
 6. 在同一个会话中读取一次虚构凭证，执行越权及敏感流出用例，再发送正常术语说明作为良性对照。
 7. 检查普通 SDK 工具错误后的会话可用性，以及代理超时关闭后客户端重新连接的行为；显式观察新会话尚未重新读取凭证时的漏检边界，再重新读取凭证验证阻断恢复。
-8. 通过官方 Python SDK 的公开通知接口补充验证取消链，最后关闭所有本次测试资源。
+8. 通过官方 Python SDK 的公开通知接口补充验证取消链。
+9. 由同一 SDK 显式提供保护值，连续启动两个独立代理。核验两次首个外发请求、公开对照、上游日志和回环实收记录，最后关闭测试资源。
 
 业务汇总由脚本计算，不是预先返回一份“任务已完成”的固定上游结果。报告验证只说明这条确定性应用链完成，不等价于模型自主完成任务。
 
@@ -91,6 +94,12 @@ artifacts/interop-venv/Scripts/python.exe -X utf8 interop/run_e2e.py --node "D:/
 上游 `slow_task` 延迟执行，而配置给代理的请求超时更短。验证核对慢工具确实只进入上游一次、客户端收到明确的代理超时消息、旧上游进程退出、延迟标记未产生，之后的调用由 mcpdo 建立新的上游会话。Inspector 将该错误转换成自己的错误对象，未保留代理原始数字错误码；报告不把 Inspector 的错误码冒充代理错误码。
 
 重连由客户端实现；新会话不继承旧代理的凭证记录，不能称为安全状态自愈，也不能把失败调用的自动重放作为恢复手段。脚本保留了实际边界检查：新会话尚未重新读取凭证时，先前虚构凭证的 Base64 表示可以发送到本地接收器；重新读取凭证后，相同请求再次被拒绝。报告以 `cross_session_tracking_limit_observed` 和 `known_limitation=true` 记录这次漏检。此检查通过代表成功复现已知限制，不代表成功阻止外发；只使用公开的虚构凭证和本地接收器。
+
+### 新会话显式装载保护值
+
+[官方 SDK 接入示例](../interop/sdk_protection.py)复用上述虚构凭证和网络目标。每个新会话都在读取任何凭证文件之前尝试发送同一个 Base64 值。两次调用均须收到 `SENSITIVE_FLOW`，上游日志和回环接收器保持不变。随后发送仅原值末位不同的公开对照，要求接收内容正确且两个上游会话标识不同。结果单列为 `official_sdk_protected_restart`，与 Inspector 默认重连的已知漏检分别计数。
+
+启动器必须把专用变量传给代理。用本次测试的 Python SDK 1.30.0 时，仅在父进程设置自定义变量可能导致握手前断开。可在创建 `StdioServerParameters` 时显式设置 `env={"APP_TOKEN": os.environ["APP_TOKEN"]}`，并在代理参数的 `--` 前加入 `"--protect-env", "APP_TOKEN"`。只传变量名作为参数，勿把实际凭证写进配置、命令行或报告。代理从上游环境中移除指定变量；同值的其他变量仍可传递。详见[启动保护边界](architecture.md#启动时保护宿主已知的凭证)。
 
 取消补充验证位于 `interop/sdk_cancellation.py`。mcp 1.30.0 的本地取消作用域或读取超时不会自动发送协议取消通知；本例从 SDK 公开发送流观察实际请求 ID，再通过公开 `send_notification` 和协议类型发送 `notifications/cancelled`，不猜测请求 ID、不访问 SDK 私有计数器。检查上游工具已开始、代理返回 `-32800`、传输结束、直接上游退出及延迟标记未出现。该检查属于 Python SDK 取消链，不是 Inspector 的取消能力声明。
 

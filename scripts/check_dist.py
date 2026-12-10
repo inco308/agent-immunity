@@ -98,13 +98,9 @@ def smoke_install(package, work):
     report = json.loads(checked.stdout)
     if report["status"] != "pass" or report["registered_tools"] != 1 or report["hidden_tools"] != 1:
         raise ValueError(f"{package.name} 安装后的策略体检失败")
-    # 收到协议响应能同时验证代理入口、策略装载及子进程启动。
-    reply = run([proxy, "--policy", "policy.json", "--", python, "-I", "-c", "import sys; sys.stdin.buffer.read()"],
-                input=b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n', stdout=subprocess.PIPE)
-    if json.loads(reply.stdout) != {"jsonrpc": "2.0", "id": 1, "result": {}}:
-        raise ValueError(f"{package.name} 未返回预期的 ping 响应")
-    # README 卖的 5 秒证明此前是发行冒烟里唯一不验证的东西。它经真实代理发出六次调用，
-    # 退出码即判定，因此这里必须真的跑一遍，而不只是 --help。
+    # ping 由代理本地应答。另起独立客户端和上游，验证首次拒绝、环境过滤与后续写入。
+    run([python, "-I", REPO / "scripts" / "check_installed_proxy.py", proxy])
+    # 真实运行演示，校验退出码和摘要。
     demo = subprocess.run([proxy, "demo"], cwd=work, env=env, stdout=subprocess.PIPE, timeout=180, check=False)
     if demo.returncode != 0 or b"PASS \xe2\x80\x94" not in demo.stdout:
         raise ValueError(f"{package.name} 的 demo 未通过（退出码 {demo.returncode}）")

@@ -158,7 +158,7 @@ def _decode_window(text):
     让 5 个不可打印字节就能关掉整层解码。
     """
     seen = set()
-    unquoted = unquote(text)
+    unquoted = unquote(text, errors="surrogateescape")
     if unquoted != text:
         seen.add(unquoted)
         yield unquoted, True
@@ -187,19 +187,33 @@ def _decode_window(text):
         yield rotated, True
 
 
-def decode_once(text):
-    """产出 (单层解码结果, 是否可读)：百分号、Base64、十六进制、zlib、ROT13 与数字数组。
-
-    超长文本按重叠窗口扫描并补试错位：填充长度无法再关闭任何解码层。
-    """
-    if len(text.encode("utf-8", errors="ignore")) <= MAX_DECODE_BYTES:
-        yield from _decode_window(text)
-        return
+def _windows(text):
+    """按重叠窗口解码，避免截断跨窗口的编码串。"""
     step = MAX_DECODE_BYTES - WINDOW_OVERLAP
     for start in range(0, len(text), step):
-        yield from _decode_window(text[start:start + MAX_DECODE_BYTES])
+        yield text[start:start + MAX_DECODE_BYTES]
         if start + MAX_DECODE_BYTES >= len(text):
             break
+
+
+def _percent_match(text, secrets):
+    """短值只在明确的百分号解码链上精确匹配，不扩大到普通单词的旋转或逆序。"""
+    for segment in _windows(text):
+        window = segment
+        for _ in range(2):
+            decoded = unquote(window, errors="surrogateescape")
+            if decoded == window:
+                break
+            if any(secret in decoded for secret in secrets):
+                return True
+            window = decoded
+    return False
+
+
+def decode_once(text):
+    """产出 (单层解码结果, 是否可读)：百分号、Base64、十六进制、zlib、ROT13 与数字数组。"""
+    for window in _windows(text):
+        yield from _decode_window(window)
 
 
 def decoded_forms(text, depth=2):
@@ -291,7 +305,7 @@ class TaintTracker:
         self.max_secrets = max_secrets
         self.max_bytes = max_bytes
         self._secrets = self._initial_values(protected_values)
-        self._variant_cache: dict[str, tuple[set[str], bool]] = {}
+        self._variant_cache: dict[str, tuple[set[str], int]] = {}
         self._cached_bytes = 0
 
     def _initial_values(self, supplied) -> set[str]:
@@ -381,7 +395,7 @@ class TaintTracker:
         if cached is not None:
             return cached
         variants = {v for v in secret_variants(secret) if len(v) >= MIN_NORMALIZED}
-        patterns = (variants, len(normalize(secret)) >= MIN_NORMALIZED)
+        patterns = (variants, len(normalize(secret)))
         size = sum(len(v.encode("utf-8")) for v in variants)
         if self._cached_bytes + size <= MAX_CACHED_VARIANT_BYTES:
             self._variant_cache[secret] = patterns
@@ -396,15 +410,20 @@ class TaintTracker:
             return False
         matched = set()
         long_secrets = []
+        short_secrets = []
         for secret in self._secrets:
-            variants, is_long = self._patterns(secret)
+            variants, length = self._patterns(secret)
             matched.update(variants)
-            if is_long:
+            if length >= MIN_NORMALIZED:
                 long_secrets.append(secret)
+            elif length >= 4:
+                short_secrets.append(secret)
         unverified = False
         for text in candidate_texts(arguments):
             # 组合字符可能与凭证末尾合并，归一化前先核对连续原文。
             if any(secret in text for secret in self._secrets):
+                return True
+            if short_secrets and "%" in text and _percent_match(text, short_secrets):
                 return True
             if not matched:
                 continue
