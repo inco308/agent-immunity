@@ -128,6 +128,22 @@ class UpgradeCliTests(unittest.TestCase):
         self.assertEqual(self.steps, [])
         self.assertEqual(old.read_bytes(), b"previous")
 
+    def test_policy_errors_identify_the_correct_option_before_launch(self):
+        missing = self.root / "missing.json"
+        for key, path, reason in (("--policy", missing, "不存在"), ("--candidate-policy", self.root, "目录"),
+                                  ("--candidate-policy", self.calls, "无效")):
+            args = ["upgrade", "--policy", str(path if key == "--policy" else POLICY),
+                    "--calls", str(self.calls), "--output-dir", str(self.output)]
+            if key == "--candidate-policy":
+                args.extend([key, str(path)])
+            with self.subTest(option=key, reason=reason), redirect_stderr(StringIO()) as errors, patch.object(
+                    capture, "main") as run:
+                self.assertEqual(cli.main([*args, "--old", "old", "--new", "new"]), 1)
+                run.assert_not_called()
+                self.assertIn(key, errors.getvalue())
+                self.assertIn(reason, errors.getvalue())
+                self.assertNotIn(str(self.root), errors.getvalue())
+
     def test_invalid_calls_stop_before_launch(self):
         self.calls = self.root / "empty.json"
         self.calls.write_text('{"version": 1, "calls": []}', encoding="utf-8")

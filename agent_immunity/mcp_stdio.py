@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from . import DynamicImmunityEngine, Policy, PolicyError, ToolCall, ToolResult, __version__
+from ._cli_encoding import configure_cli_output
 from .audit import AuditError, AuditLog, audit_target
 from .client_output import ClientOutput, OutputUnavailable
 from .core.policy import UNSUPPORTED_VERSION_HINT, UnsupportedPolicyVersion, canonical, strict_json
@@ -381,7 +382,8 @@ class StdioProxy:
                         stream.close()
         return self.exit_code
 
-def main():
+def main(argv=None):
+    configure_cli_output(argv, protocol=True)
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--policy", required=True, help="受信本地 JSON 策略")
     parser.add_argument("--expected-policy-sha256", help="核对生效策略摘要，不符时不启动上游")
@@ -394,7 +396,7 @@ def main():
     parser.add_argument("--audit-max-bytes", type=int, default=None, help="审计文件大小上限，默认 8 MiB")
     parser.add_argument("--audit-max-records", type=int, default=None, help="审计记录条数上限，默认 100000")
     parser.add_argument("upstream", nargs=argparse.REMAINDER, help="-- 之后指定受信上游命令")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     command = args.upstream[1:] if args.upstream[:1] == ["--"] else args.upstream
     if not command or not 0 < args.timeout <= 300 or not 0 < args.output_timeout <= 300:
         parser.error("需要上游命令，timeout 与 output-timeout 必须介于 0 和 300 秒")

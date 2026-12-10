@@ -1,10 +1,9 @@
 """在启动代理前，离线检查本地策略以及可选的上游 tools/list 快照。"""
 import argparse
-import io
 import json
-import sys
 from pathlib import Path
 
+from ._cli_encoding import configure_cli_output
 from .core.policy import (UNSUPPORTED_VERSION_HINT, Policy, PolicyError, PolicyFieldError,
                           UnsupportedPolicyVersion, contained, resolved, strict_json)
 from .core.taint_tracker import DEFAULT_FIELDS
@@ -372,8 +371,7 @@ def _check(policy_path, catalog_path, *, baseline_path=None, tool=None, catalog=
 
 
 def main(argv=None):
-    if argv is None and isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(encoding="utf-8")
+    configure_cli_output(argv)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--policy", required=True, type=Path, help="本地策略文件")
     parser.add_argument("--baseline", type=Path, help="已验收的旧策略，用于核对授权放宽和可能失去的检查")

@@ -22,6 +22,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from . import __version__
+from ._cli_encoding import configure_cli_output
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM_SCRIPT = Path(__file__).resolve().with_name("_demo_upstream.py")
@@ -620,6 +621,7 @@ def render(report, out=None):
 
 
 def main(argv=None):
+    configure_cli_output(argv)
     parser = argparse.ArgumentParser(prog="agent-immunity demo", description=__doc__)
     parser.add_argument("--keep", action="store_true", help="保留沙箱目录并打印其路径")
     parser.add_argument("--json", action="store_true", help="只在 stdout 输出一个机器可读 JSON 对象")

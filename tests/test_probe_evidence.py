@@ -56,6 +56,7 @@ class ProbeEvidenceTests(unittest.TestCase):
             redirect_stderr(StringIO()) as errors,
         ):
             result = probe.main(argv)
+        self.diagnostics = errors.getvalue()
         self.assertNotIn("private-description", errors.getvalue())
         self.assertNotIn(str(self.root), errors.getvalue())
         return result
@@ -86,6 +87,23 @@ class ProbeEvidenceTests(unittest.TestCase):
         # 模拟代理异常地公开了额外工具，探针不得二次过滤，后续演练才能发现不一致。
         visible = {key: {"type": "object"} for key in ("convert_time", "another_tool")}
         self.assertEqual(data["evidence"]["catalog_sha256"], catalog_digest(visible))
+
+    def test_timeout_reaches_the_proxy_with_its_supported_cap(self):
+        policy = FIXTURES / "upgrade" / "policy.json"
+        for seconds, expected in ((0.5, 0.5), (120, 120), (600, 300)):
+            with self.subTest(seconds=seconds):
+                self.assertEqual(self.collect("--policy", str(policy), "--timeout", str(seconds)), 0)
+                command = json.loads(self.output.read_bytes())["upstream"]["command"]
+                self.assertEqual(float(command[command.index("--timeout") + 1]), expected)
+
+    def test_nested_timeout_has_a_safe_diagnostic(self):
+        # Python 3.10 没有内置 ExceptionGroup，使用相同的 exceptions 接口。
+        group = RuntimeError("private-description")
+        group.exceptions = (TimeoutError("private-description"),)
+        with patch.object(probe, "_run", side_effect=group):
+            self.assertEqual(self.collect("--record-evidence"), 1)
+        self.assertIn("采集超时", self.diagnostics)
+        self.assertFalse(self.output.exists())
 
     def test_duplicate_across_pages_prevents_calls_and_preserves_existing_output(self):
         self.output.write_bytes(b"previous")

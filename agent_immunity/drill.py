@@ -34,6 +34,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 import sys
 
 from . import doctor
+from ._cli_encoding import configure_cli_output
 from .core.policy import strict_json
 from .evidence import check_evidence
 
@@ -647,6 +648,7 @@ def _write_report(args, payload):
 
 
 def main(argv=None):
+    configure_cli_output(argv)
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--policy", required=True, type=Path, help="升级前已验收的本地策略")

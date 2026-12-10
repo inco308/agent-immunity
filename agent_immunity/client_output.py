@@ -1,4 +1,5 @@
 """在 CLI 会话内顺序写出响应，按整帧限制事件循环的等待时间。"""
+from contextlib import suppress
 import os
 import queue
 import sys
@@ -78,7 +79,6 @@ class ClientOutput:
     def close(self):
         # 操作系统可能仍在写上一帧。主线程不关闭正在写入的 fd，也不等待它解阻。
         self.stopping.set()
-        try:
+        # 满队列中的帧会唤醒线程，由 stopping 阻止后续写入。
+        with suppress(queue.Full):
             self.frames.put_nowait(None)
-        except queue.Full:
-            pass  # 队列中的帧会唤醒线程，由 stopping 阻止后续写入。

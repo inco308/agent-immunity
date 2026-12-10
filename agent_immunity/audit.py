@@ -6,8 +6,8 @@
 刻意不写入的内容：工具参数、工具返回值、用户目标、策略里的路径与 origin。
 写入失败或超过容量上限时按失败关闭处理——由引擎抛给调用方，拒绝后续调用。
 """
+from contextlib import suppress
 import json
-import os
 from pathlib import Path
 import stat
 import time
@@ -142,8 +142,6 @@ class AuditLog:
             return
         self._closed = True
         if self._stream is not None:
-            try:
+            with suppress(OSError):
                 self._stream.close()
-            except OSError:
-                pass
             self._stream = None

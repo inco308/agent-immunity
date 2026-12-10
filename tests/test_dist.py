@@ -1,4 +1,4 @@
-"""用最小归档核对发行文件的版本与许可证，不访问包索引。"""
+"""用最小归档核对发行文件的版本、依赖与许可证，不访问包索引。"""
 import io
 from pathlib import Path
 import tarfile
@@ -11,7 +11,9 @@ from scripts.check_dist import REPO, verify_members
 
 STEM = f"agent_immunity-{__version__}"
 HEADERS = (f"Name: agent-immunity\nVersion: {__version__}\n"
-           "License-Expression: Apache-2.0\nLicense-File: LICENSE\n")
+           "License-Expression: Apache-2.0\nLicense-File: LICENSE\n"
+           "Requires-Python: >=3.10\nProvides-Extra: interop\n"
+           'Requires-Dist: mcp==1.30.0; extra == "interop"\n')
 
 
 class DistributionTests(unittest.TestCase):
@@ -59,6 +61,21 @@ class DistributionTests(unittest.TestCase):
             for headers, license_text, field in cases:
                 with self.subTest(package=build.__name__, field=field), self.assertRaisesRegex(ValueError, field):
                     verify_members(build(headers, license_text), set())
+
+    def test_reject_dependency_drift_in_both_archives(self):
+        for build in (self.wheel, self.sdist):
+            for field, replacement in (
+                ("Requires-Python", ">=3.11"),
+                ("Provides-Extra", "other"),
+                ("Requires-Dist", "mcp==1.30.0"),
+                ("Requires-Dist", 'mcp==2.3.0; extra == "interop"'),
+            ):
+                original = next(line for line in HEADERS.splitlines(keepends=True) if line.startswith(field + ":"))
+                for variant in ("", original * 2, f"{field}: {replacement}\n", original + f"{field}: {replacement}\n"):
+                    with self.subTest(package=build.__name__, field=field, variant=variant):
+                        package = build(HEADERS.replace(original, variant), self.license)
+                        with self.assertRaisesRegex(ValueError, field):
+                            verify_members(package, set())
 
     def test_reject_wrong_filename_version(self):
         for build in (self.wheel, self.sdist):

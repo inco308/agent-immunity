@@ -6,6 +6,8 @@
 import io
 import sys
 
+from ._cli_encoding import configure_cli_output
+
 USAGE = """\
 usage: agent-immunity <command> [options]
 
@@ -32,10 +34,8 @@ examples:
 
 def main(argv=None):
     arguments = list(sys.argv[1:] if argv is None else argv)
-    # 仅对非协议命令固定输出编码，避免西文管道在文件写完后报错。
-    if (argv is None and arguments and arguments[0] in ("init", "config", "explain", "upgrade", "-h", "--help")
-            and isinstance(sys.stdout, io.TextIOWrapper)):
-        sys.stdout.reconfigure(encoding="utf-8")
+    text_commands = {"demo", "init", "config", "explain", "upgrade", "-h", "--help"}
+    configure_cli_output(argv, protocol=bool(arguments) and arguments[0] not in text_commands)
     if not arguments:
         sys.stderr.write(USAGE)
         return 2
@@ -45,7 +45,7 @@ def main(argv=None):
     command = arguments[0]
     if command == "demo":
         from .demo import main as demo_main
-        return _with_argv(arguments[1:], demo_main)
+        return demo_main(arguments[1:])
     if command == "upgrade":
         from .upgrade import main as upgrade_main
         return upgrade_main(arguments[1:])
@@ -67,24 +67,9 @@ def main(argv=None):
         if not arguments:
             sys.stderr.write(USAGE)
             return 2
-        return _with_argv(arguments, _proxy_main)
-    # 兼容旧用法：没有子命令时整体交给代理解析。
-    return _with_argv(arguments, _proxy_main)
-
-
-def _proxy_main():
+    # 兼容旧用法。显式传参，无需替换整个进程的 sys.argv。
     from .mcp_stdio import main as proxy_main
-    return proxy_main()
-
-
-def _with_argv(arguments, entry):
-    """子命令模块都直接读 sys.argv；这里临时替换并在返回后还原。"""
-    original = sys.argv
-    sys.argv = [original[0] if original else "agent-immunity", *arguments]
-    try:
-        return entry()
-    finally:
-        sys.argv = original
+    return proxy_main(arguments)
 
 
 if __name__ == "__main__":

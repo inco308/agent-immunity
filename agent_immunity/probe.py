@@ -38,7 +38,8 @@ import sys
 import time
 
 from . import Policy, __version__
-from .capture import collect_pages, write_atomic
+from ._cli_encoding import configure_cli_output
+from .capture import _safe_reason, collect_pages, write_atomic
 from .core.policy import canonical, strict_json
 from .evidence import catalog_digest, policy_digest
 
@@ -321,6 +322,7 @@ def _check_output(target, calls, policy):
 
 
 def main(argv=None):
+    configure_cli_output(argv)
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--calls", required=True, type=Path, help="固定调用清单")
@@ -359,7 +361,8 @@ def main(argv=None):
     if args.policy is not None:
         try:
             policy_path = args.policy.resolve(strict=True)
-            proxy_args = ["--policy", str(policy_path)]
+            # 独立探针允许更长的 SDK 等待时间，代理的单请求上限为 300 秒。
+            proxy_args = ["--policy", str(policy_path), "--timeout", str(min(args.timeout, 300))]
             if evidence is not None:
                 digest = policy_digest(Policy.load(policy_path))
                 evidence["policy_sha256"] = digest
@@ -390,7 +393,7 @@ def main(argv=None):
         else:
             observations = _run(command, args.cwd, entries, args.timeout, evidence=evidence)
     except Exception as error:  # pragma: no cover - 依赖上游具体失败
-        reason = "采集超时" if isinstance(error, TimeoutError) else "调用失败，请检查上游协议、启动环境和调用清单"
+        reason = _safe_reason(error) or "调用失败，请检查上游协议、启动环境和调用清单"
         print(reason, file=sys.stderr)
         return 1
     finally:

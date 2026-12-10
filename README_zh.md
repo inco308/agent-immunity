@@ -51,6 +51,8 @@ agent-immunity demo
 2. 按[策略生成指南](docs/init.md)选择一种方式。手工授权时，先运行 `agent-immunity init --catalog examples/catalog.json --tool read_file --output examples/draft.json`，补齐权限后才能使用。交互授权时，运行 `agent-immunity init --interactive --catalog examples/catalog.json --tool read_file --output examples/interactive-read.json`。两种方式都从快照新建文件，不会修改已有草稿。
 3. 用[体检工具](docs/doctor.md)检查新策略，用 `agent-immunity config` [离线生成客户端配置](docs/mcp_integration.md#从已授权的策略生成客户端配置)。只有体检通过才会输出 JSON，所有上游参数都会写入配置，请勿传入凭证。移除能绕过代理的直连入口，将策略和启动文件放在写入范围之外。
 
+安装 `.[interop]` 后，运行 `agent-immunity upgrade --help` 查看[一条命令验收两个版本](docs/upgrade-checklist.md#一条命令验收两个版本)的用法。该命令对每版受信上游启动两次进程，每版执行一次清单中的实际调用。请使用独立测试数据，妥善保管包含原始观测的输出目录。
+
 替换已部署的策略前，可用 `agent-immunity-drill --candidate-policy` [对照原策略与候选策略](docs/upgrade-checklist.md#用候选策略复查升级)，分别查看上游变化和客户端可见的输入变化。
 
 ## 如何解读拒绝

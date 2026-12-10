@@ -11,7 +11,7 @@ import math
 from pathlib import Path
 import sys
 
-from . import Policy, capture, drill, probe
+from . import Policy, PolicyError, capture, doctor, drill, probe
 from .evidence import policy_digest
 
 
@@ -56,6 +56,15 @@ def _parse(argv):
     return args, commands
 
 
+def _load_policy(path, option):
+    try:
+        return Policy.load(path)
+    except PolicyError as exc:
+        if isinstance(exc.__cause__, OSError):
+            raise UpgradeError(doctor.input_file_hint(option, path, exc.__cause__)) from None
+        raise UpgradeError(f"{option} 无效：{exc}") from None
+
+
 def _run(args, commands):
     calls = probe.load_calls(args.calls)
     spec = drill.load_expectations(args.expect) if args.expect else None
@@ -77,7 +86,9 @@ def _run(args, commands):
         watch.append("--watch-content")
 
     paths = [args.policy.absolute(), (args.candidate_policy or args.policy).absolute()]
-    policies = [Policy.load(path) for path in paths]
+    options = ["--policy", "--candidate-policy" if args.candidate_policy else "--policy"]
+    original = _load_policy(paths[0], options[0])
+    policies = [original, _load_policy(paths[1], options[1]) if args.candidate_policy else original]
     try:
         out.mkdir(mode=0o700, parents=True, exist_ok=False)
     except FileExistsError:
@@ -96,7 +107,7 @@ def _run(args, commands):
         print("目录体检未通过，未执行业务调用", file=sys.stderr)
         return report
     for i, side in enumerate(("旧版", "新版")):
-        if (policy_digest(Policy.load(paths[i])) != policy_digest(policies[i])
+        if (policy_digest(_load_policy(paths[i], options[i])) != policy_digest(policies[i])
                 or not drill._json_equal(probe.load_calls(args.calls), calls)):
             raise UpgradeError(f"{side}执行前策略或调用清单发生变化，已停止")
         if probe.main(["--calls", str(args.calls.absolute()), "--policy", str(paths[i]), "--record-evidence",

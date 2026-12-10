@@ -22,7 +22,10 @@ def verify_metadata(raw, license_text, version):
     """同时核对声明与随包附带的许可证，拒绝重复字段。"""
     headers = BytesHeaderParser().parsebytes(raw)
     expected = {"Name": "agent-immunity", "Version": version,
-                "License-Expression": "Apache-2.0", "License-File": "LICENSE"}
+                "License-Expression": "Apache-2.0", "License-File": "LICENSE",
+                # 安装冒烟使用 --no-deps，需另查核心零依赖和唯一的 SDK 可选依赖。
+                "Requires-Python": ">=3.10", "Provides-Extra": "interop",
+                "Requires-Dist": 'mcp==1.30.0; extra == "interop"'}
     for field, value in expected.items():
         if headers.get_all(field) != [value]:
             raise ValueError(f"发行元数据 {field} 应为唯一的 {value}")
@@ -163,10 +166,16 @@ def smoke_install(package, work):
     demo = subprocess.run([proxy, "demo"], cwd=work, env=env, stdout=subprocess.PIPE, timeout=180, check=False)
     if demo.returncode != 0 or b"PASS \xe2\x80\x94" not in demo.stdout:
         raise ValueError(f"{package.name} 的 demo 未通过（退出码 {demo.returncode}）")
-    # 采集/探测/演练入口本身不依赖 SDK，--help 必须可用；真正的采集由 interop 作业覆盖。
-    run([proxy, "upgrade", "--help"])
-    for script in ("agent-immunity-demo", "agent-immunity-capture", "agent-immunity-probe", "agent-immunity-drill"):
-        run([scripts / (script + ".exe" if windows else script), "--help"])
+    # 模拟 Windows 西文管道。不能靠父进程预先启用 UTF-8 才能打印帮助。
+    western = dict(env, PYTHONUTF8="0", PYTHONIOENCODING="cp1252")
+    commands = [[proxy], [proxy, "proxy"], [proxy, "upgrade"], [checker], [drill]]
+    for script in ("agent-immunity-demo", "agent-immunity-capture", "agent-immunity-probe"):
+        commands.append([scripts / (script + ".exe" if windows else script)])
+    for command in commands:
+        help_text = subprocess.run([*command, "--help"], cwd=work, env=western, check=True,
+                                   stdout=subprocess.PIPE, timeout=30).stdout.decode("utf-8")
+        if "--help" not in help_text or help_text.isascii():
+            raise ValueError(f"{package.name} 的 {command[0].name} 缺少 UTF-8 帮助")
 
 
 def main():

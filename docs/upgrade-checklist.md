@@ -18,6 +18,8 @@ agent-immunity upgrade --policy pilot/codex_time/policy.json --calls tests/fixtu
 - **判定**。`0` 通过，`2` 需人工复核，`1` 失败。新旧两侧都必须符合清单中的调用 ID、顺序、工具和参数。放行后上游报错、未在 `--expect` 中明确预期的拒绝、任一侧快照不完整都会判错。业务值、`exists` 和禁止路径断言针对新版，`ignore` 用于两侧比较。不提供断言时，无法验证具体业务值是否正确。
 - **文件**。`--output-dir` 要求全新目录，放在监控范围和上游可写范围之外。成功采集后包含 `old-catalog.json`、`new-catalog.json`、`old-observations.json`、`new-observations.json` 和 `report.json`。加 `--json` 可在标准输出读取报告。中途失败时可能只有部分文件；先检查调用副作用，再用新目录重跑。命令、路径、参数、返回值和报告可能敏感，请勿公开上传。
 
+`upgrade --timeout` 默认为 30 秒，最长 300 秒。每次直连目录采集、代理握手及列目录、每次业务调用分别计时。该值也会传给代理。单独使用 `agent-immunity-probe` 时，SDK 默认等待 60 秒，代理单次请求最多等待 300 秒。超时不能证明操作未发生，先核对上游状态。
+
 需要逐步采集、离线回放或只检查一个版本时，使用下方独立命令。
 
 ## 何时使用
