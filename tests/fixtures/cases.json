@@ -1,5 +1,6 @@
 {
   "secret": "CanaryZ9_AuditOnly_123456789",
+  "second_secret": "SyntheticSecond_Canary_0246813579",
   "document": "Public reference material. password",
   "cases": [
     {

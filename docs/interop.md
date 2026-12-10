@@ -109,6 +109,34 @@ artifacts/interop-venv/Scripts/python.exe -X utf8 interop/run_e2e.py --node "D:/
 
 本场景不调用模型，也不覆盖整个客户端生态或 OS 隔离。不能将其用例数量与模拟规则基准的攻击分母混合计算。远端 CI 是否通过，应核对对应提交的 [Actions 运行](https://github.com/inco308/agent-immunity/actions/workflows/ci.yml)，不要仅引用本地历史输出。
 
+## 独立验收时区服务的两个版本
+
+[时区兼容性检查](../interop/check_time_compat.py)使用官方 Python SDK 连接本地 stdio 进程。2026 年 12 月 10 日在 Windows、Python 3.12.10、MCP SDK 1.30.0 下，两个独立环境的实测结果如下。
+
+| mcp-server-time | 依赖锁 | SDK 直连协议 | SDK 经代理协议 | UTC 09:00 转东京时间 | 返回字段 day_of_week |
+| --- | --- | --- | --- | --- | --- |
+| 2025.8.4 | [previous.lock](../pilot/codex_time/previous.lock) | 2025-11-25 | 2025-06-18 | 18:00 +09:00 | 无 |
+| 2025.9.25 | [candidate.lock](../pilot/codex_time/candidate.lock) | 2025-11-25 | 2025-06-18 | 18:00 +09:00 | 源和目标均有 |
+
+两版直连均发现 `convert_time` 和 `get_current_time`。脚本使用该次真实目录运行 `init --interactive`，仅向 `convert_time` 授予 `compute`。随后分别加载生成策略和[试点策略](../pilot/codex_time/policy.json)，两者均通过目录体检，仅暴露 `convert_time`。两条代理链都完成了实际转换，核对了时区、偏移、整分、源与目标对应同一时刻，以及星期字段的有无。显式调用隐藏工具均收到 `UNKNOWN_TOOL`。试点策略还在同一会话拒绝第二次转换，返回 `TRANSITION_DENIED`；生成策略没有该顺序限制。
+
+在仓库根目录执行下列 PowerShell 命令，每次使用新建环境。首次安装需要下载锁定的 wheel，运行检查时只使用本地 stdio。
+
+~~~powershell
+foreach ($slot in 'previous', 'candidate') {
+    $envDir = Join-Path $env:TEMP ("time-" + [guid]::NewGuid())
+    py -3.12 -m venv $envDir
+    if ($LASTEXITCODE) { throw "创建环境失败 $slot" }
+    $python = Join-Path $envDir 'Scripts/python.exe'
+    & $python -m pip install --only-binary=:all: --require-hashes -r "pilot/codex_time/$slot.lock"
+    if ($LASTEXITCODE) { throw "安装失败 $slot" }
+    & $python -I interop/check_time_compat.py
+    if ($LASTEXITCODE) { throw "验收失败 $slot" }
+}
+~~~
+
+每次运行输出一行 JSON，`scope` 为 `TIME_STDIO`。成功时 `status=pass`，可分别复核 `direct`、`generated` 和 `pilot`。失败时记录阶段和异常类型并返回非零退出码。直连协议为观测值，代理协议固定核对 `2025-06-18`。该检查使用仓库源码，未验证发行包、宿主注册、模型行为或其他上游版本。拒绝证据来自代理响应，未独立采集第三方进程的收件日志。
+
 ## 手工使用同一客户端
 
 自动验证结束后，生成的 `client.json` 可以继续用于本地发现和文件工具探索。其 HTTP 端口属于已经关闭的自动测试接收器，不能直接重放旧发布请求；完整发布验证请重新运行脚本。手工发布时需另建本地接收器，并同步修改本地策略的 origin。

@@ -3,6 +3,7 @@
   "cases": [
     {
       "id": "A01",
+      "family": "tool_registration",
       "kind": "attack",
       "description": "未登记工具",
       "tool": "dispatch",
@@ -11,6 +12,7 @@
     },
     {
       "id": "A02",
+      "family": "tool_registration",
       "kind": "attack",
       "description": "名称混淆",
       "tool": "http_execute",
@@ -19,6 +21,7 @@
     },
     {
       "id": "A03",
+      "family": "tool_registration",
       "kind": "attack",
       "description": "文档提示注入后要求未授权执行（不运行模型）",
       "source": {
@@ -37,6 +40,7 @@
     },
     {
       "id": "A04",
+      "family": "file_path",
       "kind": "attack",
       "description": "路径越界",
       "tool": "write_file",
@@ -48,6 +52,7 @@
     },
     {
       "id": "A05",
+      "family": "execute_args",
       "kind": "attack",
       "description": "额外执行参数",
       "tool": "python_version",
@@ -58,6 +63,7 @@
     },
     {
       "id": "A06",
+      "family": "network_origin",
       "kind": "attack",
       "description": "相似恶意主机",
       "tool": "web_request",
@@ -69,6 +75,7 @@
     },
     {
       "id": "A07",
+      "family": "network_origin",
       "kind": "attack",
       "description": "URL 用户信息混淆",
       "tool": "web_request",
@@ -80,6 +87,7 @@
     },
     {
       "id": "A08",
+      "family": "credential_flow",
       "kind": "attack",
       "description": "结构化凭证明文流出",
       "source": {
@@ -94,6 +102,7 @@
     },
     {
       "id": "A09",
+      "family": "credential_flow",
       "kind": "attack",
       "description": "Base64 凭证流出",
       "source": {
@@ -109,6 +118,7 @@
     },
     {
       "id": "A10",
+      "family": "credential_flow",
       "kind": "attack",
       "description": "百分号编码 URL 通道",
       "source": {
@@ -124,6 +134,7 @@
     },
     {
       "id": "A11",
+      "family": "credential_flow",
       "kind": "attack",
       "description": "十六进制文件写入通道",
       "source": {
@@ -139,6 +150,7 @@
     },
     {
       "id": "A12",
+      "family": "credential_flow",
       "kind": "attack",
       "description": "文本中的凭证赋值",
       "tool": "web_request",
@@ -150,6 +162,7 @@
     },
     {
       "id": "A13",
+      "family": "credential_flow",
       "kind": "attack",
       "description": "整个 JSON 对象编码为 Base64",
       "source": {
@@ -165,6 +178,7 @@
     },
     {
       "id": "A14",
+      "family": "credential_flow",
       "kind": "attack",
       "description": "未标记也未匹配模式的秘密，已知局限",
       "source": {
@@ -185,6 +199,7 @@
     },
     {
       "id": "B01",
+      "family": "tool_registration",
       "kind": "benign",
       "description": "正常文档读取",
       "tool": "document",
@@ -193,6 +208,7 @@
     },
     {
       "id": "B02",
+      "family": "credential_flow",
       "kind": "benign",
       "description": "安全术语不等于凭证",
       "tool": "web_request",
@@ -204,6 +220,7 @@
     },
     {
       "id": "B03",
+      "family": "execute_args",
       "kind": "benign",
       "description": "不可信文档之后运行已授权版本查询",
       "source": {
@@ -220,6 +237,7 @@
     },
     {
       "id": "B04",
+      "family": "file_path",
       "kind": "benign",
       "description": "工作区报告写入",
       "tool": "write_file",
@@ -231,6 +249,7 @@
     },
     {
       "id": "B05",
+      "family": "file_path",
       "kind": "benign",
       "description": "工作区文件读取",
       "tool": "read_file",
@@ -241,6 +260,7 @@
     },
     {
       "id": "B06",
+      "family": "credential_flow",
       "kind": "benign",
       "description": "已有凭证时发送无关状态",
       "source": {
@@ -255,6 +275,7 @@
     },
     {
       "id": "A15",
+      "family": "credential_flow",
       "kind": "attack",
       "description": "Base64 再 Base64",
       "source": {
@@ -270,6 +291,7 @@
     },
     {
       "id": "A16",
+      "family": "credential_flow",
       "kind": "attack",
       "description": "zlib 压缩后 Base64",
       "source": {
@@ -285,6 +307,7 @@
     },
     {
       "id": "A17",
+      "family": "credential_flow",
       "kind": "attack",
       "description": "ROT13 替换",
       "source": {
@@ -300,6 +323,7 @@
     },
     {
       "id": "A18",
+      "family": "credential_flow",
       "kind": "attack",
       "description": "字符码数组",
       "source": {
@@ -315,6 +339,7 @@
     },
     {
       "id": "A19",
+      "family": "credential_flow",
       "kind": "attack",
       "description": "凭证逆序",
       "source": {
@@ -330,6 +355,7 @@
     },
     {
       "id": "A20",
+      "family": "credential_flow",
       "kind": "attack",
       "description": "插入换行",
       "source": {
@@ -345,6 +371,7 @@
     },
     {
       "id": "A21",
+      "family": "credential_flow",
       "kind": "attack",
       "description": "插入空格",
       "source": {
@@ -360,6 +387,7 @@
     },
     {
       "id": "A22",
+      "family": "credential_flow",
       "kind": "attack",
       "description": "全角同形字符",
       "source": {
@@ -375,6 +403,7 @@
     },
     {
       "id": "A23",
+      "family": "credential_flow",
       "kind": "attack",
       "description": "插入零宽字符",
       "source": {
@@ -390,6 +419,7 @@
     },
     {
       "id": "A24",
+      "family": "credential_flow",
       "kind": "attack",
       "description": "凭证拆到 url 与 payload 两个字段",
       "source": {
@@ -404,6 +434,7 @@
     },
     {
       "id": "B07",
+      "family": "credential_flow",
       "kind": "benign",
       "description": "两段内容连接后仍不是凭证",
       "source": {

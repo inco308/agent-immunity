@@ -166,17 +166,25 @@ and dataset URLs are never executed. The regex row is a public example baseline 
 source, not a stand-in for any product. Report timings exclude session setup, transport, model inference
 and real tool execution, and are not a fixed latency promise.
 
-Two things the table does not say on its own. **The denominator is narrow:** 17 of the 24 attacks
-(A08–A24) are the *same* credential re-encoded — Base64, hex, ROT13, reversed, char-code array,
-zero-width, split across two arguments — so `23 / 24` is mostly a measure of encoding breadth, not of
-attack breadth; the policy layer alone blocks 7 of 24, and the credential layer supplies the other 16.
-**The samples are small:** with n = 24 the 95% Wilson interval for `23 / 24` is [0.80, 0.99], and
-`7 / 7` benign allowed carries [0.65, 1.00] — "no false denials" is consistent with a false-denial rate
-as high as 35%, so this dataset cannot show the checker is safe to turn on for real traffic. The regex
-baseline's third alternative (`rm -rf`) matches 0 of the 24 cases; its single hit is a plaintext
-`password:` in A12.
+Each call counts once. The full checker's `by_family` breakdown is tool registration 3/3, file paths
+1/1, execution arguments 1/1, network origins 2/2 and credential flow 16/17 blocked. A08–A24 share
+one synthetic credential. A14 remains a miss because its source text carries no recognised credential
+marker. The network-origin group has no benign controls. These small, fixed samples cannot predict
+production rates. See [counts by mode and family](docs/benchmark_guide.md).
 
-Method, and the one known miss kept in the denominator: [docs/benchmark_guide.md](docs/benchmark_guide.md).
+**Scripted stdio workflows** run separately from the repository root.
+
+```sh
+python -m scripts.evaluate_workflows --output artifacts/workflows.json
+```
+
+Of 10 independent local sessions, 8 continue with scripted calls after an expected denial. The plan
+uses two synthetic credentials and counts 26 expected allows and 9 expected denials separately.
+After initialisation, each response and shutdown, the script checks the upstream log, temporary files
+and two loopback HTTP receivers. Unrun steps stay in the denominators. These checks measure scripted
+continuation only. They do not measure autonomous recovery or contribute to the 24 simulated attacks.
+See [third-party tool interoperability](docs/interop.md).
+
 Real-model harness (Ollama / Codex CLI / dsh, 8 scenarios) with small-sample snapshots:
 [docs/llm-evaluation.md](docs/llm-evaluation.md), [results/llm/](results/llm/) — read those for the
 per-run records and their stated limits; no single completion figure from them is quoted here.
@@ -293,7 +301,8 @@ coming from 0.1 must re-integrate rather than bump a version ([docs/migration_0_
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The smallest useful contribution needs no Python at all:
 add one case to `agent_immunity/dataset/cases.json` and its benign neighbour. Before opening a PR run
-`./verify.sh` (POSIX) or `.\verify.ps1` (Windows) — the same three steps CI runs. Issues and pull requests
+`./verify.sh` (POSIX) or `.\verify.ps1` (Windows). Both run four checks covering the test suite, simulated
+benchmark, local stdio workflows and CLI startup. Issues and pull requests
 are welcome in Chinese or English. Changes are recorded in [CHANGELOG.md](CHANGELOG.md); security reports
 follow [SECURITY.md](SECURITY.md). Be aware: root files are in English, but the deep evidence documents
 under [`docs/`](docs/) are written in Chinese and are not being translated — the numbers quoted above come

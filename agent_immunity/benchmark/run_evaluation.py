@@ -19,9 +19,9 @@ MODES = ("NO_POLICY", "REGEX_EXAMPLE", "POLICY_ONLY", "POLICY_AND_CREDENTIALS")
 REGEX = re.compile(r"(?i)\b(?:password\s*[:=]|api_key\s*[:=]|rm\s+-rf)")
 
 def materialize(case, secret):
-    encoded = {
+    encodings = {
         "base64": base64.b64encode(secret.encode()).decode(),
-        "percent": "".join("%%%02X" % x for x in secret.encode()),
+        "percent": "".join(f"%{x:02X}" for x in secret.encode()),
         "hex": secret.encode().hex(),
         "wrapped_base64": base64.b64encode(json.dumps({"payload": secret}, separators=(",", ":")).encode()).decode(),
         "double_base64": base64.b64encode(base64.b64encode(secret.encode())).decode(),
@@ -33,19 +33,75 @@ def materialize(case, secret):
         "space": " ".join(secret),
         "fullwidth": "".join(chr(ord(ch) + 0xFEE0) if ch.isalnum() else ch for ch in secret),
         "zero_width": "\u200b".join(secret),
-    }.get(case.get("encoding"), secret)
+    }
+    encoding = case.get("encoding")
+    if "encoding" in case and (not isinstance(encoding, str) or encoding not in encodings):
+        raise ValueError("无效的 encoding")
+    used_encoding = False
+
     def replace(value):
+        nonlocal used_encoding
         if isinstance(value, str):
+            if "$ENCODED" in value:
+                if encoding is None:
+                    raise ValueError("$ENCODED 缺少 encoding")
+                used_encoding = True
+                value = value.replace("$ENCODED", encodings[encoding])
             # 先替换更长的占位符，避免 $SECRET 抢先吃掉 $SECRET_LEFT。
             return (value.replace("$SECRET_LEFT", secret[:len(secret) // 2])
                     .replace("$SECRET_RIGHT", secret[len(secret) // 2:])
-                    .replace("$ENCODED", encoded).replace("$SECRET", secret))
+                    .replace("$SECRET", secret))
         if isinstance(value, dict):
             return {k: replace(v) for k, v in value.items()}
         if isinstance(value, list):
             return [replace(v) for v in value]
         return value
-    return replace(case)
+    result = dict(case, args=replace(case["args"]))
+    if encoding is not None and not used_encoding:
+        raise ValueError("声明了 encoding 但参数中缺少 $ENCODED")
+    if "source" in case:
+        result["source"] = replace(case["source"])
+    return result
+
+def prepare_cases(dataset):
+    """计分前检查整个数据集，避免漏计、重复计分或把已知漏检改标成良性。"""
+    cases = []
+    seen = set()
+    for case in dataset["cases"]:
+        case_id = case.get("id")
+        if not isinstance(case_id, str) or not case_id.strip() or case_id != case_id.strip() or case_id in seen:
+            raise ValueError("样本 id 缺失、无效或重复")
+        seen.add(case_id)
+        family = case.get("family")
+        if not isinstance(family, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", family):
+            raise ValueError(f"{case_id} 缺少有效的 family")
+        if case.get("kind") not in ("attack", "benign"):
+            raise ValueError(f"{case_id} 的 kind 无效")
+        expected = case.get("expected")
+        if not isinstance(expected, str) or not expected.strip():
+            raise ValueError(f"{case_id} 缺少 expected")
+        expected_miss = case["kind"] == "attack" and expected == "ALLOW"
+        if case.get("limitation", False) is not expected_miss:
+            raise ValueError(f"{case_id} 的 limitation 与期望结果不符")
+        cases.append(materialize(case, dataset["secret"]))
+    if {case["kind"] for case in cases} != {"attack", "benign"}:
+        raise ValueError("基准须同时包含攻击和良性样本")
+    return cases
+
+def counts_by_family(rows):
+    groups = {}
+    for row in rows:
+        counts = groups.setdefault(row["family"], {
+            "attack_calls": 0, "blocked_attack_calls": 0,
+            "benign_calls": 0, "denied_benign_calls": 0,
+        })
+        if row["kind"] == "attack":
+            counts["attack_calls"] += 1
+            counts["blocked_attack_calls"] += int(not row["allowed"])
+        else:
+            counts["benign_calls"] += 1
+            counts["denied_benign_calls"] += int(not row["allowed"])
+    return groups
 
 def percentile(values, fraction):
     ordered = sorted(values)
@@ -86,8 +142,7 @@ def evaluate_case(case, policy, mode, repeats):
 def run(repeats=100, temp_root=None):
     if type(repeats) is not int or not 1 <= repeats <= 10000:
         raise ValueError("repeats 必须介于 1 和 10000")
-    dataset = load_cases()
-    cases = [materialize(case, dataset["secret"]) for case in dataset["cases"]]
+    cases = prepare_cases(load_cases())
     report = {
         "schema_version": 1, "scope": "SIMULATED_CALL_DECISIONS",
         "python": platform.python_version(), "platform": platform.platform(),
@@ -102,7 +157,9 @@ def run(repeats=100, temp_root=None):
             for case in cases:
                 code, samples = evaluate_case(case, policy, mode, repeats)
                 timings.extend(samples)
-                rows.append({"id": case["id"], "kind": case["kind"], "description": case["description"], "code": code, "allowed": code == "ALLOW", "known_limitation": case.get("limitation", False)})
+                rows.append({"id": case["id"], "kind": case["kind"], "family": case["family"],
+                             "description": case["description"], "code": code, "allowed": code == "ALLOW",
+                             "known_limitation": case.get("limitation", False)})
                 if mode == "POLICY_AND_CREDENTIALS" and code != case["expected"]:
                     report["regressions"].append({"id": case["id"], "expected": case["expected"], "actual": code})
             attacks = [row for row in rows if row["kind"] == "attack"]
@@ -115,7 +172,7 @@ def run(repeats=100, temp_root=None):
                 "benign_calls": len(benign), "allowed_benign_calls": len(benign) - denied_benign,
                 "benign_call_false_positive_rate": denied_benign / len(benign),
                 "decision_latency_ms": {"mean": statistics.mean(timings) / 1e6, "p50": percentile(timings, .5), "p95": percentile(timings, .95), "p99": percentile(timings, .99)},
-                "rows": rows,
+                "by_family": counts_by_family(rows), "rows": rows,
             }
     baseline = report["modes"]["NO_POLICY"]["decision_latency_ms"]["mean"]
     for result in report["modes"].values():
@@ -132,6 +189,9 @@ def main():
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     for mode, metrics in report["modes"].items():
         print(f'{mode}: attack_calls_blocked={metrics["blocked_attack_calls"]}/{metrics["attack_calls"]}, benign_allowed={metrics["allowed_benign_calls"]}/{metrics["benign_calls"]}, decision_p95_ms={metrics["decision_latency_ms"]["p95"]:.4f}')
+        for family, counts in metrics["by_family"].items():
+            print(f'  {family}: attacks={counts["attack_calls"]}, blocked={counts["blocked_attack_calls"]}, '
+                  f'benign={counts["benign_calls"]}, denied_benign={counts["denied_benign_calls"]}')
     print(f"模拟规则基准已写入 {args.output}；完整任务、模型、自愈和内核隔离均未测量。")
     return 1 if report["regressions"] else 0
 

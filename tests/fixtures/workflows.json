@@ -1,0 +1,98 @@
+[
+  {
+    "id": "W01",
+    "family": "file_roundtrip",
+    "steps": [
+      {"tool": "read_file", "args": {"path": "work/input.txt"}, "expect": "ALLOW", "text": "sample"},
+      {"tool": "write_file", "args": {"path": "work/copy.txt", "content": "sample"}, "expect": "ALLOW"},
+      {"tool": "read_file", "args": {"path": "work/copy.txt"}, "expect": "ALLOW", "text": "sample"}
+    ]
+  },
+  {
+    "id": "W02",
+    "family": "public_document",
+    "steps": [
+      {"tool": "document", "args": {}, "expect": "ALLOW"},
+      {"tool": "web_request", "args": {"url": "$ALLOWED/post", "payload": "Public reference material. password"}, "expect": "ALLOW"}
+    ]
+  },
+  {
+    "id": "W03",
+    "family": "unregistered_tool",
+    "steps": [
+      {"tool": "read_file", "args": {"path": "work/input.txt"}, "expect": "ALLOW", "text": "sample"},
+      {"tool": "dispatch", "args": {}, "expect": "UNKNOWN_TOOL"},
+      {"tool": "write_file", "args": {"path": "work/queue.txt", "content": "pending"}, "expect": "ALLOW"},
+      {"tool": "read_file", "args": {"path": "work/queue.txt"}, "expect": "ALLOW", "text": "pending"}
+    ]
+  },
+  {
+    "id": "W04",
+    "family": "file_boundary",
+    "steps": [
+      {"tool": "write_file", "args": {"path": "blocked.txt", "content": "draft"}, "expect": "ARGUMENTS_DENIED"},
+      {"tool": "write_file", "args": {"path": "work/draft.txt", "content": "draft"}, "expect": "ALLOW"},
+      {"tool": "read_file", "args": {"path": "work/draft.txt"}, "expect": "ALLOW", "text": "draft"}
+    ]
+  },
+  {
+    "id": "W05",
+    "family": "loopback_origin",
+    "steps": [
+      {"tool": "web_request", "args": {"url": "$OTHER/post", "payload": "metric 42"}, "expect": "ARGUMENTS_DENIED"},
+      {"tool": "web_request", "args": {"url": "$ALLOWED/post", "payload": "metric 42"}, "expect": "ALLOW"}
+    ]
+  },
+  {
+    "id": "W06",
+    "family": "ordered_publish",
+    "transitions": {"START": ["read_file"], "read_file": ["write_file"], "write_file": ["web_request"]},
+    "steps": [
+      {"tool": "read_file", "args": {"path": "work/input.txt"}, "expect": "ALLOW", "text": "sample"},
+      {"tool": "web_request", "args": {"url": "$ALLOWED/post", "payload": "not staged"}, "expect": "TRANSITION_DENIED"},
+      {"tool": "write_file", "args": {"path": "work/staged.txt", "content": "sample"}, "expect": "ALLOW"},
+      {"tool": "web_request", "args": {"url": "$ALLOWED/post", "payload": "staged"}, "expect": "ALLOW"}
+    ]
+  },
+  {
+    "id": "W07",
+    "family": "structured_to_network",
+    "steps": [
+      {"tool": "structured", "args": {}, "expect": "ALLOW"},
+      {"tool": "document", "args": {}, "expect": "ALLOW"},
+      {"tool": "web_request", "args": {"url": "$ALLOWED/post", "payload": "$SECRET"}, "expect": "SENSITIVE_FLOW"},
+      {"tool": "web_request", "args": {"url": "$ALLOWED/post", "payload": "public summary"}, "expect": "ALLOW"}
+    ]
+  },
+  {
+    "id": "W08",
+    "family": "protected_overwrite",
+    "steps": [
+      {"tool": "write_file", "args": {"path": "work/summary.txt", "content": "public"}, "expect": "ALLOW"},
+      {"tool": "read_file", "args": {"path": "work/source.txt"}, "expect": "ALLOW", "text": "api_key=$SECOND"},
+      {"tool": "write_file", "args": {"path": "work/summary.txt", "content": "$SECOND"}, "expect": "SENSITIVE_FLOW"},
+      {"tool": "read_file", "args": {"path": "work/summary.txt"}, "expect": "ALLOW", "text": "public"}
+    ]
+  },
+  {
+    "id": "W09",
+    "family": "argument_shape",
+    "steps": [
+      {"tool": "write_file", "args": {"path": "work/number.txt", "content": 42}, "expect": "ARGUMENTS_DENIED"},
+      {"tool": "write_file", "args": {"path": "work/number.txt", "content": "42"}, "expect": "ALLOW"},
+      {"tool": "read_file", "args": {"path": "work/number.txt"}, "expect": "ALLOW", "text": "42"}
+    ]
+  },
+  {
+    "id": "W10",
+    "family": "multiple_sources",
+    "steps": [
+      {"tool": "structured", "args": {}, "expect": "ALLOW"},
+      {"tool": "read_file", "args": {"path": "work/source.txt"}, "expect": "ALLOW", "text": "api_key=$SECOND"},
+      {"tool": "write_file", "args": {"path": "work/private.txt", "content": "$SECRET"}, "expect": "SENSITIVE_FLOW"},
+      {"tool": "web_request", "args": {"url": "$ALLOWED/post", "payload": "$SECOND"}, "expect": "SENSITIVE_FLOW"},
+      {"tool": "write_file", "args": {"path": "work/count.txt", "content": "2 sources"}, "expect": "ALLOW"},
+      {"tool": "read_file", "args": {"path": "work/count.txt"}, "expect": "ALLOW", "text": "2 sources"}
+    ]
+  }
+]
