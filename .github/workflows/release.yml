@@ -38,6 +38,7 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       tag_object: ${{ steps.meta.outputs.tag_object }}
       notes_sha256: ${{ steps.meta.outputs.notes_sha256 }}
+      dist_sha256: ${{ steps.packages.outputs.dist_sha256 }}
     steps:
       - name: 确认工作流从发行标签启动
         run: |
@@ -99,8 +100,11 @@ jobs:
       - name: 构建源码分发包及其 wheel
         run: python -m build --outdir dist
       - name: 检查归档内容、独立安装和 SHA-256
-        # 该脚本会重建 dist/SHA256SUMS，并与实测摘要比对；不在此处另写一套检查。
-        run: python -X utf8 scripts/check_dist.py dist
+        id: packages
+        run: |
+          python -X utf8 scripts/check_dist.py dist
+          digest=$(sha256sum dist/SHA256SUMS)
+          echo "dist_sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
       - name: 单独保存已核验的发行说明
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -161,11 +165,27 @@ jobs:
         with:
           name: dist
           path: dist
+      - &verify-dist
+        name: 复核下载到的发行文件
+        env:
+          DIST_SHA256: ${{ needs.build.outputs.dist_sha256 }}
+        shell: bash
+        run: |
+          # 两个发布作业使用同一份构建摘要，先核对清单，再核对包。
+          cd dist
+          shopt -s dotglob nullglob
+          files=(*)
+          test "${#files[@]}" -eq 3
+          for file in "${files[@]}"; do
+            [[ -f "$file" && ! -L "$file" ]]
+          done
+          printf '%s  SHA256SUMS\n' "$DIST_SHA256" | sha256sum --check --strict
+          sha256sum --check --strict SHA256SUMS
       - name: 只把 wheel 与 sdist 放进上传目录
         # SHA256SUMS 是同一次构建的校验清单，不属于 PyPI 发行文件；
         # 上传前会执行元数据检查，目录里混入非发行文件会被判为无效发行。
         run: |
-          mkdir -p upload
+          mkdir upload
           cp dist/agent_immunity-*.whl dist/agent_immunity-*.tar.gz upload/
       - name: 上传前复核远端附注标签
         env:
@@ -203,12 +223,7 @@ jobs:
         with:
           name: dist
           path: dist
-      - name: 复核下载到的发行文件
-        # 标签指向的产物就是下载到的产物：摘要必须与构建阶段的 SHA256SUMS 一致，
-        # 且目录里应恰好只有 wheel、sdist 与 SHA256SUMS 三项。
-        run: |
-          ( cd dist && sha256sum -c SHA256SUMS )
-          test "$(ls -1 dist | wc -l)" -eq 3
+      - *verify-dist
       - name: 载入构建时核验的发行说明
         uses: actions/download-artifact@v8.0.2
         with:

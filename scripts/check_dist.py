@@ -1,6 +1,7 @@
 """验收 wheel 和 sdist，在仓库外分别安装，运行入口后生成 SHA256SUMS。"""
 
 import argparse
+from email.parser import BytesHeaderParser
 import hashlib
 import json
 import os
@@ -17,24 +18,39 @@ REPO = Path(__file__).resolve().parents[1]
 DATA = {"agent_immunity/dataset/cases.json", "agent_immunity/dataset/policy.json"}
 
 
+def verify_metadata(raw, license_text, version):
+    """同时核对声明与随包附带的许可证，拒绝重复字段。"""
+    headers = BytesHeaderParser().parsebytes(raw)
+    expected = {"Name": "agent-immunity", "Version": version,
+                "License-Expression": "Apache-2.0", "License-File": "LICENSE"}
+    for field, value in expected.items():
+        if headers.get_all(field) != [value]:
+            raise ValueError(f"发行元数据 {field} 应为唯一的 {value}")
+    if license_text.replace(b"\r\n", b"\n") != (REPO / "LICENSE").read_bytes().replace(b"\r\n", b"\n"):
+        raise ValueError("发行包 LICENSE 与仓库内容不符")
+
+
 def verify_members(package, runtime):
     """检查实际归档清单，只允许运行模块、基准数据及各格式需要的打包元数据。"""
-    if package.suffix == ".whl":
-        name, version, *_tags = package.name.split("-")
-        prefix = f"{name}-{version}.dist-info/"
+    from agent_immunity import __version__ as version
+
+    if package.name == f"agent_immunity-{version}-py3-none-any.whl":
+        prefix = f"agent_immunity-{version}.dist-info/"
         with zipfile.ZipFile(package) as archive:
             files = set()
             for item in archive.infolist():
                 if stat.S_ISLNK(item.external_attr >> 16):
                     raise ValueError(f"wheel 包含符号链接：{item.filename}")
                 if not item.is_dir():
+                    if item.filename in files:
+                        raise ValueError(f"wheel 成员重复：{item.filename}")
                     files.add(item.filename)
-        required = runtime | {prefix + tail for tail in ("METADATA", "WHEEL", "RECORD", "entry_points.txt")}
-        licenses = {prefix + "licenses/LICENSE", prefix + "LICENSE"}
-        if not files & licenses:
-            raise ValueError("wheel 缺少 LICENSE")
-        allowed = required | licenses | {prefix + "top_level.txt"}
-    else:
+            if not {prefix + "METADATA", prefix + "licenses/LICENSE"} <= files:
+                raise ValueError("wheel 缺少 METADATA 或 LICENSE")
+            verify_metadata(archive.read(prefix + "METADATA"), archive.read(prefix + "licenses/LICENSE"), version)
+        required = runtime | {prefix + tail for tail in ("WHEEL", "RECORD", "entry_points.txt")}
+        allowed = required | {prefix + tail for tail in ("METADATA", "licenses/LICENSE", "top_level.txt")}
+    elif package.name == f"agent_immunity-{version}.tar.gz":
         prefix = package.name.removesuffix(".tar.gz") + "/"
         with tarfile.open(package, "r:gz") as archive:
             files = set()
@@ -43,12 +59,21 @@ def verify_members(package, runtime):
                     continue
                 if not item.isfile() or not item.name.startswith(prefix):
                     raise ValueError(f"sdist 成员类型或根路径异常：{item.name}")
-                files.add(item.name[len(prefix):])
+                name = item.name[len(prefix):]
+                if name in files:
+                    raise ValueError(f"sdist 成员重复：{name}")
+                files.add(name)
+            if not {"PKG-INFO", "LICENSE"} <= files:
+                raise ValueError("sdist 缺少 PKG-INFO 或 LICENSE")
+            with archive.extractfile(prefix + "PKG-INFO") as info, archive.extractfile(prefix + "LICENSE") as license_file:
+                verify_metadata(info.read(), license_file.read(), version)
         required = runtime | {"README.md", "LICENSE", "pyproject.toml", "PKG-INFO"}
         # requires.txt 只在声明了可选依赖（extras）时出现，属于正常元数据。
         metadata = {"PKG-INFO", "SOURCES.txt", "dependency_links.txt", "entry_points.txt",
                     "top_level.txt", "requires.txt"}
         allowed = required | {"MANIFEST.in", "setup.cfg"} | {"agent_immunity.egg-info/" + part for part in metadata}
+    else:
+        raise ValueError(f"发行文件名不符：{package.name}")
     missing, extra = required - files, files - allowed
     if missing or extra:
         raise ValueError(f"{package.name} 归档内容不符：缺少 {sorted(missing)}，多出 {sorted(extra)}")
@@ -56,6 +81,8 @@ def verify_members(package, runtime):
 
 def smoke_install(package, work):
     """两个发行文件使用不同的全新 venv；工作目录不含源码或其他可导入副本。"""
+    from agent_immunity import __version__
+
     work.mkdir()
     subprocess.run([sys.executable, "-I", "-m", "venv", "env"], cwd=work, check=True)
     windows = os.name == "nt"
@@ -69,7 +96,8 @@ def smoke_install(package, work):
 
     run([python, "-m", "pip", "install", "--disable-pip-version-check", "--no-cache-dir", "--no-deps", package])
     run([python, "-I", "-c", ("import sys, agent_immunity; from pathlib import Path; "
-          "assert Path(agent_immunity.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())")])
+          "assert agent_immunity.__version__ == sys.argv[1]; "
+          "assert Path(agent_immunity.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())"), __version__])
     checker = scripts / ("agent-immunity-check.exe" if windows else "agent-immunity-check")
     proxy = scripts / ("agent-immunity.exe" if windows else "agent-immunity")
     run([checker, "--help"])
@@ -125,9 +153,6 @@ def main():
     if len(wheels) != 1 or len(sources) != 1:
         parser.error("目录应包含一个 agent-immunity wheel 和一个 sdist")
     packages = [wheels[0], sources[0]]
-    stem = sources[0].name.removesuffix(".tar.gz")
-    if not wheels[0].name.startswith(stem + "-"):
-        parser.error("两个包的版本不一致")
     sums = directory / "SHA256SUMS"
     if set(directory.iterdir()) - {*packages, sums}:
         parser.error("目录含额外文件，请指定仅含本次发行包的目录")
@@ -148,4 +173,5 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(REPO))
     main()

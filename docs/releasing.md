@@ -54,8 +54,9 @@ gh workflow run release.yml --ref v0.3.0 -f tag=v0.3.0
 
 ### 1. 在 PyPI 登记受信任发布者
 
-`agent-immunity` 这个名字还没有在 PyPI 上出现过，因此要登记的是**待发布（pending）**发布者：登录 PyPI →
-`Publishing` → `Add a new pending publisher`，字段必须与仓库完全对应：
+先在 PyPI 核对 `agent-immunity` 的项目归属和目标版本。若项目已有记录，请在项目管理页核对受信任发布者。
+若项目尚未创建，可在 `Publishing` 下选择 `Add a new pending publisher`。归属不明或版本已占用时停止发布。
+登记字段必须与仓库完全对应。
 
 ```text
 PyPI Project Name   agent-immunity
@@ -128,14 +129,14 @@ Environment name    pypi
 | 作业 | 运行环境 | 权限 | 做什么 |
 | --- | --- | --- | --- |
 | `build` | ubuntu，Python 3.12 | `contents: read`、`actions: read`、`id-token: write`、`attestations: write` | 检出标签（`fetch-depth: 0`，不持久化凭据）→ 核对主线历史和 CI → 核对标签/版本/变更记录 → `python -m build --outdir dist` → `scripts/check_dist.py dist` → 生成来源证明 → 上传 `dist` 和独立的 `release-notes` 产物 |
-| `publish-pypi` | ubuntu | `contents: read`、`id-token: write` | 查索引确认版本尚未存在 → 下载 `dist` → 只把 wheel 与 sdist 放进上传目录 → 复核远端标签 → 受信任发布到 PyPI |
+| `publish-pypi` | ubuntu | `contents: read`、`id-token: write` | 查索引确认版本尚未存在 → 下载 `dist` → 核对清单和包摘要 → 只把 wheel 与 sdist 放进上传目录 → 复核远端标签 → 受信任发布到 PyPI |
 | `github-release` | ubuntu | `contents: write` | 检出标签 → 下载 `dist` 和 `release-notes` 并分别核验摘要 → `gh release create` 附带三个文件 |
 
 几点可以直接对上代码：
 
-- **`scripts/check_dist.py` 是唯一的归档验收**：它检查 wheel 与 sdist 的成员清单、在仓库外的两组全新 venv
+- **`scripts/check_dist.py` 是唯一的归档验收**：它检查 wheel 与 sdist 的文件名、成员清单、SPDX 许可证声明和正文、包版本，在仓库外的两组全新 venv
   里分别安装并运行入口、生成 `dist/SHA256SUMS`，目录里多一个文件也会拒绝。工作流不重复实现这些检查。
-- **`SHA256SUMS` 由同一次构建产生**：附件里的校验清单描述的就是传到 PyPI 的那两个文件，不存在"另算一遍"。
+- 构建作业将 `SHA256SUMS` 自身的 SHA-256 作为独立输出。两个发布作业都先核对目录和清单摘要，再核对两个包的内容摘要。
 - **只上传 wheel 与 sdist 到 PyPI**：`SHA256SUMS` 是给下载者的校验清单，不属于 PyPI 发行文件；上传前会做
   元数据检查，目录里混入非发行文件会被判成无效发行。
 - **发行串行化**：`concurrency: group: release` 且 `cancel-in-progress: false`，两次发行不会交叉，已开始的

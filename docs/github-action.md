@@ -34,7 +34,7 @@ jobs:
           fail-on: review
 ```
 
-这里的 ref 写成 `@main` 只是因为**还没有发行标签**：`v*` 标签要等 `release.yml` 跑通才产生，而本项目尚未发行。首个版本发布后请把 ref 改成发行标签；本项目不移动标签，所以升级时手动改 ref，也没有浮动的 `v1`。在标签产生之前，`@main` 会随主干变化，用它做门禁等于接受"上游核对规则可能在你不知情时变化"。
+示例使用会随主线变化的 `@main`。正式工作流建议将 `uses:` 固定到已审查的完整提交 SHA，并在升级时重新核对规则变化。
 
 只给 `policy` 是本地体检；给 `catalog` 是与一份上游快照比对；同时给 `previous-catalog` 与 `catalog` 时改为比较**两个版本**的目录。注意策略里的 `workspace` 目录在检出后必须真实存在，否则体检会以 `POLICY_INVALID` 结束。
 
@@ -62,7 +62,7 @@ python -m agent_immunity.drill --policy policy.json \
 | `fail-on` | `error` | 让 job 失败的最低状态：`error`、`review`、`never`。给了 `baseline` 时不使用，见下一行。 |
 | `baseline-fail-on` | `review` | 基线比较模式下的最低失败状态。比较诊断全部是 `review` 严重度，沿用 `fail-on: error` 会让放宽的授权永远不阻断，因此默认取 `review`。 |
 | `python-version` | `3.12` | 运行体检的 Python 版本（包要求 ≥ 3.10）。 |
-| `install-from` | `action` | `action` 从本 action 的检出目录安装，版本锁在 `uses:` 的 ref 上，包本身不从 PyPI 取；构建后端（setuptools）在检出环境里已存在时用 `--no-build-isolation`，不在时才回落到隔离构建。`pypi` 安装 `agent-immunity==<pypi-version>`——**本项目尚未发布到 PyPI，这个取值现在会失败**，发行后才可用。 |
+| `install-from` | `action` | `action` 从 `uses:` 指定的检出目录安装。环境中有 `setuptools>=77.0.3` 且 `packaging` 支持 SPDX 时，使用 `--no-build-isolation` 复用本地构建后端。否则 pip 在隔离环境中构建，可能需要访问包索引。`pypi` 安装 `agent-immunity==<pypi-version>`，请先确认所用索引提供该版本。 |
 | `pypi-version` | `0.3.0` | `install-from: pypi` 时安装的版本。 |
 | `extra-args` | 空 | 按空白拆分后附加到 CLI 命令末尾，例如 `--output artifacts/upgrade-drill.json`。 |
 | `working-directory` | `.` | 体检的工作目录，策略与快照路径相对它解析。 |

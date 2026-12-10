@@ -66,8 +66,8 @@ inputs:
       action installs the package from this action's own checkout
       (github.action_path), so the version is pinned to the ref in `uses:` and
       the package itself is not fetched from an index. The build backend
-      (setuptools>=61) is used from the existing environment when available and
-      only falls back to an isolated build (index access) when it is missing.
+      (setuptools>=77.0.3 with SPDX support) is reused when available.
+      Otherwise pip builds in isolation and may need index access.
       pypi installs agent-immunity==<pypi-version>.
     required: false
     default: action
@@ -120,15 +120,13 @@ runs:
         # 均使用隔离模式，避免从当前目录、PYTHONPATH 或用户站点导入。
         case "$AI_INSTALL_FROM" in
           action)
-            # The core package has no runtime dependencies, so --no-deps is
-            # enough; installing from the action checkout pins the ref. Prefer
-            # the setuptools already present so a blocked index cannot fail the
-            # job; fall back to an isolated (index) build only when it is absent.
-            if python -I -c "import setuptools" >/dev/null 2>&1; then
+            # 优先复用本地构建环境。导入 setuptools 后可用其随附的 packaging，
+            # 也可能加载到环境中的旧版，需确认能解析 SPDX 许可证声明。
+            if python -I -c "import setuptools; from packaging.version import Version; from packaging.licenses import canonicalize_license_expression; raise SystemExit(Version(setuptools.__version__) < Version('77.0.3'))" >/dev/null 2>&1; then
               python -I -m pip install --disable-pip-version-check --no-deps \
                 --no-build-isolation "$AI_ACTION_PATH"
             else
-              echo "setuptools not present; falling back to an isolated build (needs an index)"
+              echo "Compatible setuptools with SPDX support unavailable. Using an isolated build."
               python -I -m pip install --disable-pip-version-check --no-deps "$AI_ACTION_PATH"
             fi
             ;;

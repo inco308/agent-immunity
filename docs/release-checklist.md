@@ -20,5 +20,6 @@
 
 ## 发布前仍需确认
 
+- 单独核对 [Codex 试点](../.github/workflows/codex-time-pilot.yml)和[容器验收](../.github/workflows/container-deployment.yml)的运行记录。这两项独立于 `verify` 矩阵。
 - 核对目标主线提交、CI 结果、版本号、最终说明及远端版本占用情况。不要再次使用已发布的版本号。
 - 按[维护者流程](releasing.md)核对授权和标签。推送标签会触发外部发布，本地验收不包含此操作。

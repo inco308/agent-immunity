@@ -48,7 +48,7 @@ curl() {
 
 def step_script(name):
     text = WORKFLOW.read_text(encoding="utf-8")
-    step = text.split(f"      - name: {name}\n", 1)[1]
+    step = re.split(rf"(?m)^      (?:- |  )name: {re.escape(name)}\n", text, maxsplit=1)[1]
     step = re.split(r"(?m)^ {0,6}\S", step, maxsplit=1)[0]
     return textwrap.dedent(step.split("        run: |\n", 1)[1])
 
@@ -109,6 +109,22 @@ class ReleaseGateTests(unittest.TestCase):
             with self.subTest(status=status, code=code):
                 self.check_step(script, (status, code) == ("404", "0"), HTTP_STATUS=status, CURL_EXIT=code)
 
+    @unittest.skipIf(sys.platform == "darwin" and not shutil.which("sha256sum"), "当前 macOS 没有 GNU sha256sum")
+    def test_downloaded_packages_and_manifest_must_match_build(self):
+        script = step_script("复核下载到的发行文件")
+        setup = """
+mkdir dist
+printf wheel > dist/package.whl
+printf source > dist/package.tar.gz
+(cd dist && sha256sum package.whl package.tar.gz > SHA256SUMS)
+digest=$(sha256sum dist/SHA256SUMS)
+DIST_SHA256=${digest%% *}
+"""
+        self.check_step(setup + script, True)
+        for change in ("printf modified > dist/package.whl", "rm dist/package.tar.gz", "touch dist/.extra",
+                       "printf modified > dist/package.whl\n(cd dist && sha256sum package.* > SHA256SUMS)"):
+            with self.subTest(change=change):
+                self.check_step(setup + change + "\n" + script, False)
 
     @unittest.skipIf(sys.platform == "darwin" and not shutil.which("sha256sum"), "当前 macOS 没有 GNU sha256sum")
     def test_downloaded_notes_must_match_gate_digest(self):
@@ -155,6 +171,13 @@ class ReleaseNotesTests(unittest.TestCase):
             passed = subprocess.run(cmd, cwd=directory, capture_output=True, check=True, timeout=10)
             self.assertEqual(notes.read_bytes(), "正文\n".encode())
             self.assertEqual(passed.stdout.decode().strip(), sha256(notes.read_bytes()).hexdigest())
+
+    def test_both_publishers_check_dist_before_upload(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        pypi, github = workflow.split("  github-release:", 1)
+        self.assertLess(pypi.index("  publish-pypi:"), pypi.index("- &verify-dist"))
+        self.assertLess(pypi.index("- &verify-dist"), pypi.index("mkdir upload"))
+        self.assertLess(github.index("- *verify-dist"), github.index("gh release create"))
 
     def test_workflow_checks_once_before_any_publication(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
