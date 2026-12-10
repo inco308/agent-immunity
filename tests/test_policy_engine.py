@@ -1,8 +1,6 @@
 """对应上一轮审查的安全属性回归与正常业务对照。"""
 import base64
-import copy
 import json
-import tempfile
 import unittest
 from unittest.mock import patch
 from pathlib import Path
@@ -33,7 +31,7 @@ class PolicyEngineTests(unittest.TestCase):
                 if encoding == "base64":
                     secret = base64.b64encode(secret.encode()).decode()
                 elif encoding == "percent":
-                    secret = "".join("%%%02X" % x for x in secret.encode())
+                    secret = "".join(f"%{x:02X}" for x in secret.encode())
                 elif encoding == "hex":
                     secret = secret.encode().hex()
                 arguments = json.loads(json.dumps(case["args"]).replace("$SECRET", secret))
@@ -67,7 +65,8 @@ class PolicyEngineTests(unittest.TestCase):
         for text in ["Public reference material.", DATA["document"]]:
             with self.subTest(text=text):
                 engine = DynamicImmunityEngine(policy(self.root))
-                engine.execute(ToolCall("read", "document", {}), lambda *_: ToolResult({"content": [{"type": "text", "text": text}]}))
+                engine.execute(ToolCall("read", "document", {}),
+                               lambda *_, text=text: ToolResult({"content": [{"type": "text", "text": text}]}))
                 self.assertTrue(engine.check_call(ToolCall("run", "python_version", {})).allowed)
 
     def test_denied_and_failed_actions_do_not_commit_R08(self):

@@ -52,7 +52,7 @@ class CatalogTests(unittest.TestCase):
         return subprocess.run(
             [sys.executable, "-X", "utf8", "-m", "interop.capture_catalog",
              "--output", str(self.output), "--timeout", str(timeout), "--", *command],
-            cwd=REPO, capture_output=True, encoding="utf-8", timeout=timeout + 20,
+            cwd=REPO, capture_output=True, encoding="utf-8", timeout=timeout + 20, check=False,
         )
 
     def test_capture_independent_sdk_without_business_calls(self):
@@ -157,9 +157,11 @@ class CatalogTests(unittest.TestCase):
 
     def test_atomic_replace_failure_leaves_no_partial_snapshot(self):
         self.output.write_bytes(b"previous")
-        with patch.object(catalog.os, "replace", side_effect=PermissionError):
-            with self.assertRaises(PermissionError):
-                catalog.write_atomic(self.output, b"new")
+        with (
+            patch.object(catalog.os, "replace", side_effect=PermissionError),
+            self.assertRaises(PermissionError),
+        ):
+            catalog.write_atomic(self.output, b"new")
         self.assertEqual(self.output.read_bytes(), b"previous")
         self.assertEqual(list(self.root.glob(".catalog-*")), [])
 

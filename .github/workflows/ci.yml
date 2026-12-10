@@ -80,10 +80,7 @@ jobs:
       - name: 安全扫描（全部等级，仅报告）
         continue-on-error: true
         run: python -m bandit -q -r agent_immunity
-      - name: 运行时静态检查
-        run: python -m ruff check agent_immunity
-      - name: 全仓静态检查（含历史测试与评测脚本，仅报告）
-        continue-on-error: true
+      - name: 全仓静态检查
         run: python -m ruff check .
       - name: 覆盖率（仅报告，暂不阻断）
         # 只统计 tests/ 下的单元与进程内集成测试。mcp_stdio.py 等入口的真实子进程路径由

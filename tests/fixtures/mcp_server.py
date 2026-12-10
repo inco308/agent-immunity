@@ -73,7 +73,7 @@ for line in sys.stdin:
                 with opener.open(request, timeout=3) as response:
                     text = response.read(4096).decode()
             elif name == "python_version":
-                proc = subprocess.run([sys.executable, "--version"], capture_output=True, text=True, timeout=3)
+                proc = subprocess.run([sys.executable, "--version"], capture_output=True, text=True, timeout=3, check=True)
                 text = proc.stdout.strip()
             elif name == "document":
                 text = data["document"]

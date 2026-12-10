@@ -164,10 +164,12 @@ class DshTransportTests(unittest.TestCase):
 
     def test_invalid_provider_is_rejected(self):
         for value in ("", "bad provider", "bad/provider"):
-            with self.subTest(value=value):
-                with mock.patch.dict(os.environ, {"DSH_EVAL_PROVIDER": value}, clear=False):
-                    with self.assertRaises(ValueError):
-                        self.backend()
+            with (
+                self.subTest(value=value),
+                mock.patch.dict(os.environ, {"DSH_EVAL_PROVIDER": value}, clear=False),
+                self.assertRaises(ValueError),
+            ):
+                self.backend()
 
     def test_guard_and_identity_failures_are_fatal(self):
         samples = {
@@ -179,22 +181,19 @@ class DshTransportTests(unittest.TestCase):
             "status": {"status": "failed"},
         }
         for label, overrides in samples.items():
-            with self.subTest(label=label):
-                with self.patched("linux", audit_overrides=overrides):
-                    backend = self.backend()
-                    with self.assertRaises(RuntimeError):
-                        self.generate(backend)
+            with self.subTest(label=label), self.patched("linux", audit_overrides=overrides):
+                backend = self.backend()
+                with self.assertRaises(RuntimeError):
+                    self.generate(backend)
 
     def test_missing_binary_on_posix_is_rejected(self):
         which_map = {name: self.paths[name] for name in ("node", "dsh")}
-        with self.patched("linux", which_map=which_map):
-            with self.assertRaises(RuntimeError):
-                self.backend()
+        with self.patched("linux", which_map=which_map), self.assertRaises(RuntimeError):
+            self.backend()
 
     def test_windows_without_wsl_is_rejected(self):
-        with self.patched("win32", which_map={}):
-            with self.assertRaises(RuntimeError):
-                self.backend()
+        with self.patched("win32", which_map={}), self.assertRaises(RuntimeError):
+            self.backend()
 
     def test_work_root_outside_artifacts_is_rejected(self):
         with self.assertRaises(ValueError):

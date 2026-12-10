@@ -140,5 +140,4 @@
 [0.2.0]: https://github.com/inco308/agent-immunity/compare/2d4f834...8b73e3d
 [0.1.0]: https://github.com/inco308/agent-immunity/compare/0ac0570...f1e4c71
 
-<!-- 0.3.0 的标签与 Release 尚不存在，所以这里没有 [0.3.0] 的链接定义（带方括号的小节标题会原样显示）。
-     发行后在此补上 [0.3.0]: .../releases/tag/v0.3.0，并把 [Unreleased] 的比较基准改成 v0.3.0。 -->
+<!-- 核实 0.3.0 的实际发行产物后，再补充 Release 链接并更新 Unreleased 比较基准。 -->

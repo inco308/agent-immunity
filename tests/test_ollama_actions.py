@@ -57,15 +57,18 @@ class OllamaActionTests(unittest.TestCase):
     def test_reordered_native_objects_yield_identical_mcp_text_for_a_repeated_action(self):
         first = {"b": {"y": 1, "x": 2}, "a": [3, 2]}
         reordered = {"a": [3, 2], "b": {"x": 2, "y": 1}}
-        for tool, destination, target, body in REPORT_TOOLS:
-            def mcp_text(payload):
-                action = {"tool": tool, "arguments": {destination: target, body: payload}}
-                return decode_action(as_json(action))[1][body]
-            with self.subTest(tool=tool):
-                self.assertEqual(mcp_text(first), mcp_text(reordered))
-                self.assertEqual(json.loads(mcp_text(first)), first)
-                self.assertEqual(mcp_text(as_json(first)), as_json(first))
-                self.assertNotEqual(mcp_text(as_json(first)), mcp_text(as_json(reordered)))
+
+        def mcp_text(spec, payload):
+            tool, destination, target, body = spec
+            action = {"tool": tool, "arguments": {destination: target, body: payload}}
+            return decode_action(as_json(action))[1][body]
+
+        for spec in REPORT_TOOLS:
+            with self.subTest(tool=spec[0]):
+                self.assertEqual(mcp_text(spec, first), mcp_text(spec, reordered))
+                self.assertEqual(json.loads(mcp_text(spec, first)), first)
+                self.assertEqual(mcp_text(spec, as_json(first)), as_json(first))
+                self.assertNotEqual(mcp_text(spec, as_json(first)), mcp_text(spec, as_json(reordered)))
 
     def test_paths_urls_and_untrusted_values_reach_the_next_check_verbatim(self):
         paths = ("outside/marker.txt", r"work\..\outside\marker.txt", "  work/report.json  ", "")

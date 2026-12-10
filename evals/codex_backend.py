@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 import json
 import math
 import os
@@ -133,20 +134,16 @@ class _JsonProcess:
                 except (OSError, subprocess.TimeoutExpired):
                     self.process.kill()
             else:
-                try:
+                with suppress(ProcessLookupError):
                     os.killpg(self.process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
             try:
                 self.process.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 self.process.kill()
         for stream in (self.process.stdin, self.process.stdout, self.process.stderr):
             if stream is not None:
-                try:
+                with suppress(OSError, ValueError):
                     stream.close()
-                except (OSError, ValueError):
-                    pass
 
 
 class CodexBackend:

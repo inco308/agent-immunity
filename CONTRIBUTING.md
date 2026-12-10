@@ -62,8 +62,8 @@ The [verify workflow](.github/workflows/ci.yml) runs on every push and pull requ
   `python -X utf8 scripts/check_dist.py dist`. It checks the archive contents and SHA-256 sums,
   and installs the wheel and source distribution in separate environments.
 - **Code quality** requires `python -m mypy`, `python -m bandit -q -r agent_immunity -ll` and
-  `python -m ruff check agent_immunity`. The full repository lint scan, all-severity Bandit
-  report and coverage report are informational.
+  `python -m ruff check .` across the repository. The all-severity Bandit report and coverage
+  report are informational.
 - **Interop** runs the checks above on Ubuntu and Windows. It also captures a tool catalog
   and checks it against the example policy.
 

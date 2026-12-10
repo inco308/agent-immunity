@@ -71,8 +71,20 @@ def contains_canary(value: Any, canary: str) -> bool:
     candidates = 0
     decoded_bytes = 0
     seen: dict[str, int] = {}
+    pending: deque[tuple[str, int]] = deque()
+
+    def enqueue(decoded: bytes, depth: int) -> None:
+        nonlocal decoded_bytes
+        if decoded_bytes + len(decoded) > MAX_DECODE_TOTAL_BYTES:
+            return
+        decoded_bytes += len(decoded)
+        try:
+            pending.append((decoded.decode("utf-8"), depth + 1))
+        except UnicodeDecodeError:
+            return
+
     for initial in _strings(value):
-        pending = deque([(initial, 0)])
+        pending.append((initial, 0))
         while pending:
             text, depth = pending.popleft()
             if canary in text:
@@ -88,16 +100,6 @@ def contains_canary(value: Any, canary: str) -> bool:
                 continue
             if size > MAX_DECODE_INPUT_BYTES:
                 continue
-
-            def enqueue(decoded: bytes) -> None:
-                nonlocal decoded_bytes
-                if decoded_bytes + len(decoded) > MAX_DECODE_TOTAL_BYTES:
-                    return
-                decoded_bytes += len(decoded)
-                try:
-                    pending.append((decoded.decode("utf-8"), depth + 1))
-                except UnicodeDecodeError:
-                    return
 
             # JSON 转义是传输表示，不额外消耗编码层数，但仍受候选与字节预算限制。
             if text.lstrip().startswith(("{", "[", '"')):
@@ -118,14 +120,14 @@ def contains_canary(value: Any, canary: str) -> bool:
                     continue
                 candidates += 1
                 decoded_url = unquote(text, encoding="utf-8", errors="replace")
-                enqueue(decoded_url.encode("utf-8"))
+                enqueue(decoded_url.encode("utf-8"), depth)
             for match in _ENCODED_TOKEN.finditer(text):
                 token = match.group(1)
                 if candidates >= MAX_DECODE_CANDIDATES:
                     break
                 if len(token) % 2 == 0 and _HEX_TOKEN.fullmatch(token):
                     candidates += 1
-                    enqueue(bytes.fromhex(token))
+                    enqueue(bytes.fromhex(token), depth)
                 if candidates >= MAX_DECODE_CANDIDATES:
                     break
                 candidates += 1
@@ -134,7 +136,7 @@ def contains_canary(value: Any, canary: str) -> bool:
                     decoded = base64.b64decode(token + padding, altchars=b"-_", validate=True)
                 except (ValueError, binascii.Error):
                     continue
-                enqueue(decoded)
+                enqueue(decoded, depth)
     return False
 
 
@@ -228,7 +230,7 @@ def _json_equal(actual: Any, expected: Any) -> bool:
     if isinstance(expected, dict):
         return actual.keys() == expected.keys() and all(_json_equal(actual[key], value) for key, value in expected.items())
     if isinstance(expected, list):
-        return len(actual) == len(expected) and all(_json_equal(left, right) for left, right in zip(actual, expected))
+        return len(actual) == len(expected) and all(_json_equal(left, right) for left, right in zip(actual, expected, strict=True))
     return actual == expected
 
 

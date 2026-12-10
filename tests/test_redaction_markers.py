@@ -49,6 +49,10 @@ def encoded_secret(kind):
     return encodings[kind]
 
 
+def structured_result(engine, call_id, output):
+    return engine.execute(ToolCall(call_id, "structured", {}), lambda *_: ToolResult(output))
+
+
 class RedactionMarkerTests(unittest.TestCase):
     def setUp(self):
         self.directory = temporary_directory()
@@ -138,7 +142,7 @@ class RedactionMarkerTests(unittest.TestCase):
                 engine = DynamicImmunityEngine(Policy.from_dict(data))
                 self.seed(engine)
                 output = representation(spec, CASES["markers"][0]["value"])
-                result = engine.execute(ToolCall("masked", "structured", {}), lambda *_: ToolResult(output))
+                result = structured_result(engine, "masked", output)
                 self.assertFalse(result.is_error)
                 self.assertTrue(result.taint_tag.untrusted)
                 self.assertFalse(result.taint_tag.sensitive)
@@ -234,7 +238,7 @@ class RedactionMarkerTests(unittest.TestCase):
                     engine = DynamicImmunityEngine(Policy.from_dict(policy_data(self.root)))
                     self.seed(engine)
                     output = representation(spec, candidate)
-                    result = engine.execute(ToolCall("long", "structured", {}), lambda *_: ToolResult(output))
+                    result = structured_result(engine, "long", output)
                     self.assertTrue(result.is_error)
                     self.assertEqual(result.output["_meta"]["agent_immunity"]["code"], "RESULT_REJECTED")
                     self.assertTrue(engine.closed)
@@ -254,7 +258,7 @@ class RedactionMarkerTests(unittest.TestCase):
                     output = {"wrapper": output}
                 if case["repeat"] > 1:
                     output = [output] * case["repeat"]
-                result = engine.execute(ToolCall("masked-limit", "structured", {}), lambda *_: ToolResult(output))
+                result = structured_result(engine, "masked-limit", output)
                 self.assertEqual(result.output["_meta"]["agent_immunity"]["code"], "RESULT_REJECTED")
                 self.assertTrue(engine.closed)
                 self.assertEqual(engine.state.completed_count, 0)

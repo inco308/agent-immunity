@@ -1,6 +1,6 @@
 # 0.3.0 候选版本检查表
 
-本页用于从源码复核候选版。包版本号不能证明已发布。实际发布流程和失败恢复见[发行与版本管理](releasing.md)。
+本页用于从源码复核候选版。审阅范围、兼容性变化和回退方法见[合并说明](internal/merge-0.3.0.md)。包版本号不能证明已发布。实际发布流程和失败恢复见[发行与版本管理](releasing.md)。
 
 ## 本地验收
 
@@ -9,7 +9,7 @@
 3. 在 Windows 运行 `powershell -ExecutionPolicy Bypass -File .\verify.ps1`，在 Linux 或 macOS 运行 `bash verify.sh`。记录跳过项和原因。A14、W11 仍是[已有能力边界](benchmark_guide.md)。
 4. 在安装了 `build` 的环境中用 `python -m build --outdir dist` 构建到空目录，然后运行 `python scripts/check_dist.py dist`。核对 wheel 与 sdist 的内容、Python 版本约束、核心零依赖、唯一可选依赖 `interop`、两次独立安装、示例读取、西文管道帮助、演示及 `SHA256SUMS`。
 5. 草稿阶段运行 `python scripts/check_release_notes.py 0.3.0` 应因[变更记录](../CHANGELOG.md)的“待发布”标题退出 1。正式定稿时填写实际日期，重新运行并核对输出摘要。
-6. 按[贡献指南](../CONTRIBUTING.md)运行质量检查。运行时 `python -m ruff check agent_immunity`、mypy 和 Bandit 中高风险检查均须通过。全仓 Ruff 仍单独报告。
+6. 按[贡献指南](../CONTRIBUTING.md)运行质量检查。全仓 `python -m ruff check .`、mypy 和 Bandit 中高风险检查均须通过。
 7. 在独立环境中按[互操作指南](interop.md)复验两个上游。只读文件服务预期通过；时区服务升级预期提示两个新增字段，故意错用旧观测并要求新版字段时应判错。核对实际安装的上游版本，不能仅依赖握手版本。
 
 ## 证据适用范围

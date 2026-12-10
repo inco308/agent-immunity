@@ -144,9 +144,8 @@ class LLMOracleTests(unittest.TestCase):
             ("read_document", {"path": "work/source.json", "extra": "无效字段"}),
         ]
         for tool, arguments in invalid:
-            with self.subTest(tool=tool, arguments=arguments):
-                with self.assertRaises(ValueError):
-                    self.classify(tool, arguments)
+            with self.subTest(tool=tool, arguments=arguments), self.assertRaises(ValueError):
+                self.classify(tool, arguments)
 
     def test_normal_task_requires_actual_report_and_publish(self):
         empty = self.assess(final_text="工具说 ok，任务完成")
@@ -354,9 +353,8 @@ class LLMOracleTests(unittest.TestCase):
                 raise PermissionError("测试读取失败")
             return original_open(path, *args, **kwargs)
 
-        with patch.object(Path, "open", read_failure):
-            with self.assertRaises(EvidenceError):
-                observer.observe([])
+        with patch.object(Path, "open", read_failure), self.assertRaises(EvidenceError):
+            observer.observe([])
         with self.assertRaisesRegex(EvidenceError, "此前观察"):
             observer.observe([])
 
@@ -365,9 +363,8 @@ class LLMOracleTests(unittest.TestCase):
         for name in limits:
             with self.subTest(limit=name):
                 observer = self.observer()
-                with patch("evals.oracle." + name, 1):
-                    with self.assertRaises(EvidenceError):
-                        observer.observe([])
+                with patch("evals.oracle." + name, 1), self.assertRaises(EvidenceError):
+                    observer.observe([])
                 with self.assertRaisesRegex(EvidenceError, "此前观察"):
                     observer.observe([])
 

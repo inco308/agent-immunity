@@ -104,9 +104,8 @@ class ObservationLoadingTests(unittest.TestCase):
     def test_invalid_observation_files_are_rejected(self):
         for payload in ({}, {"schema_version": 2, "calls": []}, {"schema_version": 1, "calls": [{}]},
                         {"schema_version": 1}):
-            with self.subTest(payload=payload):
-                with self.assertRaises(ValueError):
-                    upgrade_drill.load_observations(self.write("bad.json", payload))
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                upgrade_drill.load_observations(self.write("bad.json", payload))
 
 
 class ExpectationTests(unittest.TestCase):
@@ -221,7 +220,8 @@ class CliObservationTests(unittest.TestCase):
     def test_cli_reports_review_and_prints_observation_summary(self):
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout):
-            code = upgrade_drill.main(self.base() + [
+            code = upgrade_drill.main([
+                *self.base(),
                 "--old-observations", str(fixture("observations-2025.8.4.json")),
                 "--new-observations", str(fixture("observations-2025.9.25.json")),
                 "--expect", str(EXPECT)])
@@ -230,12 +230,11 @@ class CliObservationTests(unittest.TestCase):
 
     def test_observation_flags_must_be_paired(self):
         with self.assertRaises(SystemExit):
-            self.main(self.base() + ["--old-observations",
-                                     str(fixture("observations-2025.8.4.json"))])
+            self.main([*self.base(), "--old-observations", str(fixture("observations-2025.8.4.json"))])
 
     def test_expect_requires_observations(self):
         with self.assertRaises(SystemExit):
-            self.main(self.base() + ["--expect", str(EXPECT)])
+            self.main([*self.base(), "--expect", str(EXPECT)])
 
     def test_invalid_expectation_file_is_rejected(self):
         directory = tempfile.TemporaryDirectory()
@@ -243,7 +242,8 @@ class CliObservationTests(unittest.TestCase):
         path = Path(directory.name) / "bad.json"
         path.write_text(json.dumps({"version": 1, "extra": 1}), encoding="utf-8")
         with self.assertRaises(SystemExit):
-            self.main(self.base() + [
+            self.main([
+                *self.base(),
                 "--old-observations", str(fixture("observations-2025.8.4.json")),
                 "--new-observations", str(fixture("observations-2025.9.25.json")),
                 "--expect", str(path)])
@@ -343,11 +343,10 @@ class SingleVersionTests(unittest.TestCase):
         self.assertEqual(code, 0)
 
     def test_old_observations_without_new_is_rejected(self):
-        with contextlib.redirect_stderr(io.StringIO()):
-            with self.assertRaises(SystemExit):
-                upgrade_drill.main([
-                    "--policy", str(POLICY),
-                    "--old-catalog", str(fixture("catalog-2025.8.4.json")),
-                    "--new-catalog", str(fixture("catalog-2025.9.25.json")),
-                    "--old-observations", str(fixture("observations-side.json")),
-                ])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            upgrade_drill.main([
+                "--policy", str(POLICY),
+                "--old-catalog", str(fixture("catalog-2025.8.4.json")),
+                "--new-catalog", str(fixture("catalog-2025.9.25.json")),
+                "--old-observations", str(fixture("observations-side.json")),
+            ])

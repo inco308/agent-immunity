@@ -37,6 +37,7 @@ agent_immunity/__init__.py     __version__ = "0.3.0"
 导入包之前，工作流会核对触发引用、附注标签和检出提交，拒绝同名分支、轻量标签和不匹配的提交。
 目标提交必须已进入 `origin/main` 的历史。工作流按完整提交 SHA 查询 `ci.yml` 在 `main` 上的最新
 `push` 运行。只有该运行已完成且成功才继续。PR 或标签触发的通过记录不能替代主线结果。
+该步骤只查询 `ci.yml`。维护者还需分别检查同一主线提交的 `codex-time-pilot.yml` 和 `container-deployment.yml`，记录各自的结果和跳过项。
 查询失败、记录缺失、正在运行或最近重跑失败时，请先检查主线 CI。上传到 PyPI 和创建 GitHub Release 前均会核对远端附注标签对象与构建时一致。即使新建标签仍指向同一提交，标签对象变化也会中止当前步骤。检查与发布并非原子操作，仍需保护发行标签。
 
 手动重跑时，工作流来源和输入必须指定同一标签。使用 GitHub CLI 可明确指定两者。
@@ -88,10 +89,9 @@ Environment name    pypi
 以把 0.3.0 发出去为例。标签永远指向**已经合并、已经通过 `verify`** 的提交；发行工作流本身不跑测试套件。
 
 1. 确认 `main` 上 `verify` 全绿，本轮要发的变更都已经合并。
-2. 同时改两处版本号（见上节），不要带 `a1`、`rc1` 之类的预发布后缀：PyPI 的默认解析会跳过预发布版本，
+2. 核对两处版本号，若需更新则同时修改（见上节），不要带 `a1`、`rc1` 之类的预发布后缀：PyPI 的默认解析会跳过预发布版本，
    `pip install agent-immunity` 拿不到它。确实需要预发布时，标签与 `CHANGELOG.md` 小节必须带同样的后缀。
-3. 在 `CHANGELOG.md` 中补齐唯一的 `## [0.3.0] - YYYY-MM-DD` 小节，把对应条目从 `[Unreleased]` 移下来，并把文末
-   `[Unreleased]` 的比较基准改成新标签（`compare/v0.3.0...HEAD`）。
+3. 在 `CHANGELOG.md` 中补齐唯一的 `## [0.3.0] - YYYY-MM-DD` 小节，将已经交付的对应条目从 `[Unreleased]` 移入本节。尚未实现的计划留在原处。
    填写日期并清除正文中的草稿声明后，运行 `python -X utf8 scripts/check_release_notes.py 0.3.0`。成功时输出正文摘要。
 4. 提 PR，等 `verify` 通过后合并。本地可先按"本地预演"一节跑一遍构建与验收。
 5. 等合并后的主线推送通过 `verify`，从该次运行复制完整的提交 SHA，替换下面的占位符后再打附注标签并推送。
@@ -121,6 +121,7 @@ Environment name    pypi
    sha256sum -c SHA256SUMS
    gh attestation verify agent_immunity-0.3.0-py3-none-any.whl --repo inco308/agent-immunity
    ```
+9. 确认 PyPI 文件、GitHub Release 和来源证明后，再提交发布后的文档更新。在 `CHANGELOG.md` 文末补充 `[0.3.0]` 的 Release 链接，将 `[Unreleased]` 的比较基准改为 `compare/v0.3.0...HEAD`，同步双语首页的安装状态。若只完成部分发布，请先按下方恢复步骤处理。
 
 ## 工作流做了什么
 
