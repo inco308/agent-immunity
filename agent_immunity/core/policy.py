@@ -50,6 +50,12 @@ def key_phrase(keys, limit=3):
     shown = "、".join(names[:limit])
     return shown + (f" 等 {len(names)} 项" if len(names) > limit else "")
 
+def _windows_reserved(part):
+    """在所有宿主上按 Windows 规则检查设备名，兼容 Python 3.13 以前的版本。"""
+    if hasattr(ntpath, "isreserved"):
+        return ntpath.isreserved(part)
+    return PureWindowsPath(part).is_reserved()
+
 def resolved(path, strict=False):
     try:
         if strict:
@@ -336,9 +342,9 @@ class Policy:
             if not value or any(ord(c) < 32 for c in value) or ":" in tail or value.startswith(("\\\\", "//")) or (drive and not tail.startswith(("/", "\\"))) or (os.name != "nt" and (drive or "\\" in value)):
                 raise PolicyError("不支持的路径格式")
             components = value.replace("\\", "/").split("/")
-            if any(PureWindowsPath(part).is_reserved() or (part not in ("", ".") and part.endswith((" ", "."))) for part in components):
+            if any(_windows_reserved(part) or (part not in ("", ".") and part.endswith((" ", "."))) for part in components):
                 raise PolicyError("不支持设备名称或带尾部空白、句点的路径")
-            if ".." in value.replace("\\", "/").split("/"):
+            if ".." in components:
                 raise PolicyError("禁止路径穿越")
             path = resolved(self.workspace / value)
             if not any(contained(path, root) for root in spec.roots):
