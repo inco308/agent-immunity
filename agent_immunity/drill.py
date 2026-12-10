@@ -29,6 +29,7 @@
 import argparse
 from functools import lru_cache
 import json
+import math
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import sys
 
@@ -42,6 +43,7 @@ REVIEW_KINDS = frozenset({
     "TOOL_ADDED", "TOOL_REMOVED", "REQUIRED_LOOSENED",
     "PROPERTY_ADDED", "PROPERTY_REMOVED", "TYPE_CHANGED",
     "PROPERTY_SCHEMA_CHANGED", "ADDITIONAL_PROPERTIES_CHANGED",
+    "ENUM_ADDED", "ENUM_REMOVED", "ENUM_NARROWED", "ENUM_WIDENED", "ENUM_REPLACED",
     "CALL_MISSING", "ERROR_CHANGED", "FIELD_ADDED", "FIELD_REMOVED",
     "OBSERVATION_TYPE_CHANGED", "VALUE_CHANGED", "DECISION_CHANGED",
     "STRUCTURED_ADDED", "STRUCTURED_REMOVED",
@@ -68,25 +70,82 @@ MESSAGES = {
     "PROPERTY_SCHEMA_CHANGED": "参数的布尔约束发生变化，请核对是否仍接受该字段及其取值。",
     "ADDITIONAL_PROPERTIES_CHANGED": "额外参数约束发生变化，请核对未显式声明的参数是否仍可使用。",
     "TYPE_CHANGED": "参数类型发生变化，需要核对该字段的取值。",
+    "ENUM_ADDED": "参数新增枚举约束，请核对原有调用使用的值是否都在枚举中。",
+    "ENUM_REMOVED": "参数移除了枚举约束，请核对允许的取值范围。",
+    "ENUM_NARROWED": "参数的枚举选项减少，请核对旧调用是否仍可使用。",
+    "ENUM_WIDENED": "参数的枚举选项增加，请核对新增选项是否符合策略。",
+    "ENUM_REPLACED": "参数的枚举选项有增有减，请核对调用方与策略。",
 }
+
+
+def _enum_key(value):
+    """按 JSON 语义构造可散列的键，避免两份枚举逐对比较。"""
+    if isinstance(value, dict):
+        if not all(isinstance(k, str) for k in value):
+            raise ValueError("目录 enum 的对象键必须是字符串")
+        return frozenset((k, _enum_key(v)) for k, v in value.items())
+    if isinstance(value, list):
+        return tuple(_enum_key(v) for v in value)
+    if value is None or isinstance(value, (bool, str)):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("目录 enum 的数值必须有限")
+        if value.is_integer():
+            value = int(value)
+    if isinstance(value, (int, float)):
+        # JSON 没有 bytes 类型，能与布尔值、字符串区分，1 和 1.0 则使用同一个键。
+        return str(value).encode("ascii")
+    raise ValueError("目录 enum 必须只包含 JSON 值")
+
+
+def _catalog_enums(catalog):
+    """校验整个目录并索引顶层枚举，包括未登记和单侧出现的工具。"""
+    enums = {}
+    for name, schema in catalog.items():
+        props = schema.get("properties", {})
+        required = schema.get("required", [])
+        if not isinstance(props, dict) or any(
+                not isinstance(key, str) or not isinstance(value, (dict, bool)) for key, value in props.items()):
+            raise ValueError("目录 properties 必须是对象，字段声明必须是对象或布尔值")
+        if (not isinstance(required, list) or any(not isinstance(key, str) for key in required)
+                or len(set(required)) != len(required)):
+            raise ValueError("目录 required 必须是无重复项的字符串数组")
+        if not isinstance(schema.get("additionalProperties", True), (dict, bool)):
+            raise ValueError("目录 additionalProperties 必须是对象或布尔值")
+        for field, prop in props.items():
+            if not isinstance(prop, dict) or "enum" not in prop:
+                continue
+            values = prop["enum"]
+            if not isinstance(values, list) or not values:
+                raise ValueError("目录 enum 必须是非空数组")
+            try:
+                keys = {_enum_key(value) for value in values}
+            except RecursionError:
+                raise ValueError("目录 enum 嵌套过深") from None
+            if len(keys) != len(values):
+                raise ValueError("目录 enum 不能有重复项")
+            enums[name, field] = keys
+    return enums
+
+
+def _enum_kind(before, after):
+    if before == after:
+        return None
+    if before is None:
+        return "ENUM_ADDED"
+    if after is None:
+        return "ENUM_REMOVED"
+    if after < before:
+        return "ENUM_NARROWED"
+    if after > before:
+        return "ENUM_WIDENED"
+    return "ENUM_REPLACED"
 
 
 def catalog_drift(old, new):
     """列出两个目录之间与升级相关的差异；输入是 {工具名: inputSchema}。"""
-    # 包括未登记和单侧出现的工具。不能用空容器替代格式错误的声明。
-    for catalog in (old, new):
-        for schema in catalog.values():
-            props = schema.get("properties", {})
-            required = schema.get("required", [])
-            if not isinstance(props, dict) or any(
-                    not isinstance(key, str) or not isinstance(value, (dict, bool)) for key, value in props.items()):
-                raise ValueError("目录 properties 必须是对象，字段声明必须是对象或布尔值")
-            if (not isinstance(required, list) or any(not isinstance(key, str) for key in required)
-                    or len(set(required)) != len(required)):
-                raise ValueError("目录 required 必须是无重复项的字符串数组")
-            if not isinstance(schema.get("additionalProperties", True), (dict, bool)):
-                raise ValueError("目录 additionalProperties 必须是对象或布尔值")
-
+    old_enums, new_enums = _catalog_enums(old), _catalog_enums(new)
     changes = []
     for name in sorted(set(old) - set(new)):
         changes.append({"kind": "TOOL_REMOVED", "tool": name})
@@ -119,6 +178,13 @@ def catalog_drift(old, new):
             if type_before != type_after:
                 changes.append({"kind": "TYPE_CHANGED", "tool": name, "field": field,
                                 "from": type_before, "to": type_after})
+            enum_before = old_enums.get((name, field))
+            enum_after = new_enums.get((name, field))
+            kind = _enum_kind(enum_before, enum_after)
+            if kind:
+                changes.append({"kind": kind, "tool": name, "field": field,
+                                "before_count": len(enum_before) if enum_before is not None else None,
+                                "after_count": len(enum_after) if enum_after is not None else None})
     for change in changes:
         change["message"] = MESSAGES[change["kind"]]
     return changes
@@ -289,14 +355,15 @@ def check_forbidden_effects(effects, forbidden):
     prefixes = [_relative_effect_path(item) for item in forbidden]
     for entry in effects:
         if (not isinstance(entry.get("root"), str) or not entry["root"]
+                or entry.get("mode", "metadata") not in ("metadata", "sha256")
                 or type(entry.get("truncated", False)) is not bool
                 or any(not isinstance(entry.get(k), list)
                        or any(not isinstance(p, str) or not p for p in entry[k])
                        for k in ("created", "modified", "removed"))):
-            failures.append({"reason": "文件快照缺少有效的监控目录或变更列表"})
+            failures.append({"reason": "文件快照缺少有效的监控目录、比较方式或变更列表"})
             continue
-        if entry.get("truncated"):
-            failures.append({"reason": "文件快照被截断，无法据此证明没有副作用",
+        if entry.get("truncated") or "incomplete" in entry:
+            failures.append({"reason": "文件快照被截断或不完整，请检查监控范围和读取权限",
                              "root": entry.get("root")})
             continue
         for kind in ("created", "modified", "removed"):

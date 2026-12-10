@@ -24,8 +24,11 @@
 观测文件可能包含上游返回的真实数据，请按敏感材料保存。
 """
 import argparse
+import hashlib
 import json
 import logging
+import os
+import stat
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 import sys
@@ -35,6 +38,8 @@ from .capture import write_atomic
 MAX_CALLS = 64
 MAX_TEXT = 262144
 MAX_WATCH_FILES = 2000
+MAX_FILE_BYTES = 8 * 1024 * 1024
+MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
 PROXY_MODULE = "agent_immunity.mcp_stdio"
 
 
@@ -72,33 +77,113 @@ def load_calls(path):
     return calls
 
 
-def snapshot(root, max_files=MAX_WATCH_FILES):
-    """记录一个目录下每个文件的 (大小, mtime)；只存元数据，不读内容。"""
+def _is_link(info):
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def _identity(info):
+    # Windows 上同一文件的 lstat 与 fstat 可能采用不同的 ctime 语义。
+    change_time = None if os.name == "nt" else info.st_ctime_ns
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, change_time
+
+
+def _open_file(path, flags):
+    # 平台支持时，避免路径在检查后变成链接或会阻塞读取的管道。
+    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+
+
+def _digest(path, info):
+    digest = hashlib.sha256()
+    remaining = info.st_size
+    with open(path, "rb", buffering=0, opener=_open_file) as stream:
+        opened = os.fstat(stream.fileno())
+        if not stat.S_ISREG(opened.st_mode) or _identity(info) != _identity(opened):
+            return None
+        while remaining:
+            block = stream.read(min(65536, remaining))
+            if not block:
+                return None
+            remaining -= len(block)
+            digest.update(block)
+        if _identity(info) != _identity(os.fstat(stream.fileno())):
+            return None
+    current = path.lstat()
+    if _is_link(current) or _identity(info) != _identity(current):
+        return None
+    return digest.digest()
+
+
+def snapshot(root, max_files=MAX_WATCH_FILES, *, content=False):
+    """限制每个根目录的遍历与读取量。摘要仅供内存中的两次快照比较。"""
     base = Path(root)
-    if not base.is_dir():
-        raise ProbeError(f"监控目录不存在: {base.name}")
+    try:
+        root_info = base.lstat()
+    except OSError as exc:
+        raise ProbeError(f"监控目录不存在或无法访问: {base.name}") from exc
+    if _is_link(root_info) or not stat.S_ISDIR(root_info.st_mode):
+        raise ProbeError(f"监控根必须是非链接目录: {base.name}")
     files = {}
-    truncated = False
-    for count, path in enumerate(sorted(base.rglob("*"))):
-        if count >= max_files:
-            truncated = True
-            break
-        try:
-            if path.is_symlink():
-                files[str(path.relative_to(base))] = ["symlink"]
-            elif path.is_file():
-                stat = path.stat()
-                files[str(path.relative_to(base))] = [stat.st_size, stat.st_mtime_ns]
-        except OSError:
-            # 快照期间文件被删除：忽略，最终差异里会体现。
-            continue
-    return {"files": files, "truncated": truncated}
+    mode = "sha256" if content else "metadata"
+
+    def incomplete(reason):
+        return {"files": files, "mode": mode, "truncated": True, "reason": reason}
+
+    remaining = MAX_SNAPSHOT_BYTES
+    pending = [(base, root_info)]
+    count = 0
+    try:
+        while pending:
+            directory, expected = pending.pop()
+            current = directory.lstat()
+            if _is_link(current) or _identity(current) != _identity(expected):
+                return incomplete("changed_during_scan")
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    count += 1
+                    if count > max_files:
+                        return incomplete("entry_limit")
+                    path = Path(entry.path)
+                    info = path.lstat()
+                    if _is_link(info):
+                        return incomplete("link")
+                    if stat.S_ISDIR(info.st_mode):
+                        pending.append((path, info))
+                        continue
+                    if not stat.S_ISREG(info.st_mode):
+                        return incomplete("special_file")
+                    record = [info.st_size, info.st_mtime_ns]
+                    if content:
+                        if info.st_size > min(MAX_FILE_BYTES, remaining):
+                            return incomplete("byte_limit")
+                        digest = _digest(path, info)
+                        if digest is None:
+                            return incomplete("changed_during_scan")
+                        remaining -= info.st_size
+                        record.append(digest)
+                    files[str(path.relative_to(base))] = record
+            if _identity(directory.lstat()) != _identity(expected):
+                return incomplete("changed_during_scan")
+    except OSError:
+        return incomplete("io_error")
+    return {"files": files, "mode": mode, "truncated": False}
 
 
 def effects(before, after):
     """比较两次快照，给出新增、修改与删除的相对路径。"""
     old, new = before["files"], after["files"]
+    mode = before.get("mode", "metadata")
+    if mode != after.get("mode", "metadata"):
+        raise ProbeError("同一目录的两次快照必须使用相同的比较方式")
+    if before["truncated"] or after["truncated"]:
+        # 不把未扫描到的路径误报为新增或删除。
+        old, new = {}, {}
+    reasons = {key: item["reason"] for key, item in (("before", before), ("after", after))
+               if "reason" in item}
     return {
+        "mode": mode,
+        **({"incomplete": reasons} if reasons else {}),
         "created": sorted(set(new) - set(old)),
         "removed": sorted(set(old) - set(new)),
         "modified": sorted(path for path in set(old) & set(new) if old[path] != new[path]),
@@ -167,20 +252,19 @@ def _run(command, cwd, entries, timeout):
     async def run_all():
         params = StdioServerParameters(command=command[0], args=command[1:], cwd=cwd)
         observations = []
-        async with stdio_client(params) as (read, write):
-            async with ClientSession(read, write) as session:
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+            with anyio.fail_after(timeout):
+                await session.initialize()
+            for entry in entries:
                 with anyio.fail_after(timeout):
-                    await session.initialize()
-                for entry in entries:
-                    with anyio.fail_after(timeout):
-                        result = await session.call_tool(entry["tool"], dict(entry.get("arguments", {})))
-                    texts = [getattr(block, "text", "") for block in result.content]
-                    structured = getattr(result, "structuredContent", None)
-                    observed = summarize(bool(result.isError), texts, structured)
-                    observations.append({"id": entry["id"], "tool": entry["tool"],
-                                         "arguments": entry.get("arguments", {}),
-                                         "decision": decision_of(getattr(result, "meta", None)),
-                                         **observed})
+                    result = await session.call_tool(entry["tool"], dict(entry.get("arguments", {})))
+                texts = [getattr(block, "text", "") for block in result.content]
+                structured = getattr(result, "structuredContent", None)
+                observed = summarize(bool(result.isError), texts, structured)
+                observations.append({"id": entry["id"], "tool": entry["tool"],
+                                     "arguments": entry.get("arguments", {}),
+                                     "decision": decision_of(getattr(result, "meta", None)),
+                                     **observed})
         return observations
 
     return anyio.run(run_all)
@@ -195,17 +279,21 @@ def main(argv=None):
     parser.add_argument("--policy", type=Path, help="调用经过本地策略代理时使用的策略文件")
     parser.add_argument("--watch", type=Path, action="append", default=[],
                         help="会话前后各拍一次文件快照的目录，可重复")
+    parser.add_argument("--watch-content", action="store_true",
+                        help="同时比较所有 --watch 目录中的普通文件内容（每文件 8 MiB，每根每次 64 MiB）")
     parser.add_argument("--timeout", type=float, default=60, help="每次握手或调用的时限，单位秒")
     argv = list(sys.argv[1:] if argv is None else argv)
     separator = argv.index("--") if "--" in argv else len(argv)
     args = parser.parse_args(argv[:separator])
     command = argv[separator + 1:]
+    if args.watch_content and not args.watch:
+        parser.error("--watch-content 必须与 --watch 一起使用")
     if not command or not command[0]:
         parser.error("请在 -- 后指定受信上游命令")
 
     try:
         entries = load_calls(args.calls)
-        before_snapshots = [snapshot(item) for item in args.watch]
+        before_snapshots = [snapshot(item, content=args.watch_content) for item in args.watch]
     except ProbeError as error:
         print(str(error), file=sys.stderr)
         return 2
@@ -242,9 +330,9 @@ def main(argv=None):
         logging.disable(previous)
 
     watched = []
-    for item, before in zip(args.watch, before_snapshots):
+    for item, before in zip(args.watch, before_snapshots, strict=True):
         try:
-            after = snapshot(item)
+            after = snapshot(item, content=args.watch_content)
         except ProbeError as error:
             print(str(error), file=sys.stderr)
             return 1
