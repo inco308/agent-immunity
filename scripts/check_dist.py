@@ -98,6 +98,13 @@ def smoke_install(package, work):
     report = json.loads(checked.stdout)
     if report["status"] != "pass" or report["registered_tools"] != 1 or report["hidden_tools"] != 1:
         raise ValueError(f"{package.name} 安装后的策略体检失败")
+    # 从仓库外的工作目录运行首页示例，核对安装后的解释器与绝对路径。
+    example = REPO / "examples" / "quickstart.py"
+    fragment = json.loads(run([python, "-I", example, "--config"], stdout=subprocess.PIPE).stdout)
+    if (Path(fragment["command"]) != python.absolute()
+            or Path(fragment["args"][-1]) != example.with_name("local_tools.py")):
+        raise ValueError("只读接入示例未使用当前环境或仓库的绝对路径")
+    run([python, "-I", example])
     # ping 由代理本地应答。另起独立客户端和上游，验证首次拒绝、环境过滤与后续写入。
     run([python, "-I", REPO / "scripts" / "check_installed_proxy.py", proxy])
     # 真实运行演示，校验退出码和摘要。

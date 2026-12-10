@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "workspace": "readonly",
+  "tools": {
+    "read_file": {
+      "capabilities": ["read"],
+      "parameters": {"path": "string"},
+      "path_fields": ["path"],
+      "roots": ["."]
+    }
+  }
+}

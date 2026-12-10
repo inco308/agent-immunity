@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 from collections import Counter
+from contextlib import suppress
 from pathlib import Path
 
 from . import __version__
@@ -122,19 +123,17 @@ class DemoError(RuntimeError):
     """演示无法完成：代理未启动、响应超时或协议不符合预期。"""
 
 
-class ProxySession:
-    """以真实子进程方式驱动 stdio 代理：每行一个 JSON-RPC 对象。"""
+class StdioSession:
+    """按客户端实际使用的命令启动代理，每行一个 JSON-RPC 对象。"""
 
-    def __init__(self, policy_path, command, timeout):
+    def __init__(self, argv, timeout, *, cwd=None):
         self.timeout = timeout
         self.next_id = 0
         self.messages = queue.Queue()
         self.stderr = []
         environment = dict(os.environ, PYTHONIOENCODING="utf-8")
         self.process = subprocess.Popen(
-            [sys.executable, "-X", "utf8", "-m", "agent_immunity.mcp_stdio",
-             "--policy", str(policy_path), "--timeout", str(timeout), "--", *command],
-            cwd=str(REPO_ROOT), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            argv, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, env=environment, bufsize=0,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -226,10 +225,8 @@ class ProxySession:
 
     def close(self):
         """关闭客户端输入并等待代理退出；超时就强制结束，演示不会挂住。"""
-        try:
+        with suppress(OSError, ValueError):
             self.process.stdin.close()
-        except (OSError, ValueError):
-            pass
         try:
             code = self.process.wait(timeout=max(self.timeout, 5))
         except subprocess.TimeoutExpired:
@@ -239,11 +236,16 @@ class ProxySession:
             except subprocess.TimeoutExpired:
                 code = None
         for stream in (self.process.stdout, self.process.stderr):
-            try:
+            with suppress(OSError, ValueError):
                 stream.close()
-            except (OSError, ValueError):
-                pass
         return code
+
+
+class ProxySession(StdioSession):
+    def __init__(self, policy_path, command, timeout):
+        argv = [sys.executable, "-X", "utf8", "-m", "agent_immunity.mcp_stdio",
+                "--policy", str(policy_path), "--timeout", str(timeout), "--", *command]
+        super().__init__(argv, timeout, cwd=str(REPO_ROOT))
 
 
 def brief(message, limit=160):
@@ -302,8 +304,8 @@ def read_records(path):
     except OSError:
         return []
     records = []
-    for line in text.splitlines():
-        line = line.strip()
+    for raw in text.splitlines():
+        line = raw.strip()
         if not line:
             continue
         try:
@@ -381,7 +383,7 @@ def expected_codes(overrides=None):
 def evaluate(calls, pairs, side_effects, extras=()):
     """逐条比对实测与期望；返回不匹配清单，空清单即通过。"""
     mismatches = [item for item in extras if item]
-    for call, (expected, expected_code) in zip(calls, pairs):
+    for call, (expected, expected_code) in zip(calls, pairs, strict=False):
         call["expected"] = expected
         call["ok"] = call["decision"] == expected and call["code"] == expected_code
         if not call["ok"]:
@@ -450,7 +452,7 @@ def drive(sandbox, timeout, pairs):
     after = snapshot(sandbox)
     records = read_records(sink)
     allowed = []
-    for call, pair in zip(calls, pairs):
+    for call, pair in zip(calls, pairs, strict=False):
         if pair[0] != "ALLOW":
             continue
         kind, value = call["sink"]

@@ -46,7 +46,7 @@ agent-immunity-check --policy examples/draft.json --catalog examples/catalog.jso
 核实上游行为后，可以直接运行以下命令，跳过手工编辑草稿的步骤。请在受信目录中指定新文件，命令不会覆盖已有文件。
 
 ```sh
-agent-immunity init --interactive --catalog examples/catalog.json --tool read_file --output examples/readonly.json
+agent-immunity init --interactive --catalog examples/catalog.json --tool read_file --output examples/interactive-read.json
 ```
 
 依次输入以下五行，每行按一次回车。
@@ -72,7 +72,7 @@ YES
 最后核对授权，仅输入大写 `YES` 才会保存。配置无效时需重新运行。如果用管道提供输入，请确保数据来自可信来源，按名称排序核对工具与每一行输入，并使用 UTF-8 编码。保存后可离线核对。
 
 ```sh
-agent-immunity-check --policy examples/readonly.json --catalog examples/catalog.json --json
+agent-immunity-check --policy examples/interactive-read.json --catalog examples/catalog.json --json
 ```
 
 交互提示和离线检查都无法验证工具的真实行为。部署前请审查生成的策略，并只连接已核实、可信的上游。
