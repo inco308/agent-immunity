@@ -49,6 +49,8 @@ agent-immunity demo
 2. 按[策略生成指南](docs/init.md)选择工具。例如 `agent-immunity init --catalog examples/catalog.json --tool read_file --output examples/draft.json`。默认草稿缺少权限，不能直接运行。可手工授权或用 `--interactive` 逐项确认。
 3. 用[体检工具](docs/doctor.md)检查新策略，用 `agent-immunity config` [离线生成客户端配置](docs/mcp_integration.md#从已授权的策略生成客户端配置)。只有体检通过才会输出 JSON，所有上游参数都会写入配置，请勿传入凭证。移除能绕过代理的直连入口，将策略和启动文件放在写入范围之外。
 
+替换已部署的策略前，可用 `agent-immunity-drill --candidate-policy` [对照原策略与候选策略](docs/upgrade-checklist.md#用候选策略复查升级)，分别查看上游变化和客户端可见的输入变化。
+
 ## 如何解读拒绝
 
 用 `agent-immunity explain ARGUMENTS_DENIED` 查询拒绝原因。找不到工具时，可在前面的体检命令中加上 `--tool read_file`，区分策略隐藏与快照缺失。详见[运行时排障](docs/troubleshooting.md)。

@@ -49,6 +49,8 @@ Expect `pass`, one registered tool and two hidden tools. The demo forwards two c
 2. [Select tools for a draft policy](docs/init.md). Try `agent-immunity init --catalog examples/catalog.json --tool read_file --output examples/draft.json`. The draft requires explicit grants before use. Edit it or use `--interactive` to review grants.
 3. [Check the new policy](docs/doctor.md) and use `agent-immunity config` to [generate a client entry offline](docs/mcp_integration.md#从已授权的策略生成客户端配置). Only a passing check produces JSON. All server arguments appear in the output, so keep credentials out of them. Remove direct connections that bypass the proxy. Keep policy and startup files outside writable roots.
 
+Before changing a deployed policy, use `agent-immunity-drill --candidate-policy` to [compare both policies against an upgrade](docs/upgrade-checklist.md#用候选策略复查升级). The report separates upstream changes from changes your clients will see.
+
 ## Interpreting a denial
 
 Run `agent-immunity explain ARGUMENTS_DENIED` for local guidance. If a tool is missing, add `--tool read_file` to the catalog check above to see whether the policy hides it or the snapshot lacks it. See [troubleshooting](docs/troubleshooting.md).

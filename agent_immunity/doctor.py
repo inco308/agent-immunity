@@ -244,6 +244,13 @@ def deployment_issues(policy, path, supplied):
 
 
 def check(policy_path, catalog_path=None, *, baseline_path=None, tool=None):
+    report, _, _ = _check(policy_path, catalog_path, baseline_path=baseline_path, tool=tool)
+    return report
+
+
+def _check(policy_path, catalog_path, *, baseline_path=None, tool=None, catalog=None,
+           policy_option="--policy", baseline_option="--baseline", loader=None):
+    """演练可传入已解析的完整快照，避免同一份报告再次读取变化中的文件。"""
     report = {
         "schema_version": 1, "scope": "policy" if catalog_path is None else "policy_and_catalog",
         "status": "pass", "registered_tools": 0, "hidden_tools": None, "findings": [],
@@ -279,14 +286,15 @@ def check(policy_path, catalog_path=None, *, baseline_path=None, tool=None):
 
     policy_role = "candidate" if comparing else None
     policy = baseline = None
+    load = loader or Policy.load
     try:
         supplied = Path(policy_path).absolute()
         path = resolved(supplied, strict=True)
-        policy = Policy.load(path)
+        policy = load(path)
         report["registered_tools"] = len(policy.tools)
         if comparing:
             policy_role = "baseline"
-            baseline = Policy.load(baseline_path)
+            baseline = load(resolved(Path(baseline_path), strict=True))
     except UnsupportedPolicyVersion:
         # 版本问题必须先于 PolicyError 判定：它是 PolicyError 的子类。
         record("POLICY_VERSION_UNSUPPORTED", field="version", policy_role=policy_role)
@@ -296,7 +304,7 @@ def check(policy_path, catalog_path=None, *, baseline_path=None, tool=None):
         # Policy.load 会把文件读取失败包装成 PolicyError。保留策略字段本身的诊断。
         cause = error if isinstance(error, OSError) else error.__cause__
         if isinstance(cause, OSError):
-            option, source = ("--baseline", baseline_path) if policy_role == "baseline" else ("--policy", policy_path)
+            option, source = (baseline_option, baseline_path) if policy_role == "baseline" else (policy_option, policy_path)
             detail = input_file_hint(option, source, cause)
         else:
             detail = str(error)
@@ -304,7 +312,7 @@ def check(policy_path, catalog_path=None, *, baseline_path=None, tool=None):
     except INPUT_ERRORS:
         record("POLICY_INVALID", policy_role=policy_role)
     if policy is None:
-        return report
+        return report, policy, baseline
     if baseline is not None:
         for name, spec in sorted(policy.tools.items()):
             old = baseline.tools.get(name)
@@ -330,13 +338,14 @@ def check(policy_path, catalog_path=None, *, baseline_path=None, tool=None):
         record(code, name)
     if catalog_path is not None:
         try:
-            catalog = read_catalog(Path(catalog_path))
+            if catalog is None:
+                catalog = read_catalog(Path(catalog_path))
         except OSError as error:
             record("CATALOG_INVALID", detail=input_file_hint("--catalog", catalog_path, error))
-            return report
+            return report, policy, baseline
         except INPUT_ERRORS:
             record("CATALOG_INVALID")
-            return report
+            return report, policy, baseline
         report["hidden_tools"] = len(catalog.keys() - policy.tools.keys())
         if tool is not None:
             # 只比较名称是否在两边出现。继续核对全部工具，保留独立的契约和基线诊断。
@@ -356,7 +365,7 @@ def check(policy_path, catalog_path=None, *, baseline_path=None, tool=None):
                 continue
             for issue, field in contract_issues(spec, catalog[name]):
                 record(issue, name, field)
-    return report
+    return report, policy, baseline
 
 
 def main(argv=None):

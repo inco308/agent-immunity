@@ -70,6 +70,31 @@ agent-immunity-drill \
 | `REQUIRED_LOOSENED` | 上游不再要求某字段 | **doctor 不报错**，但服务端可能开始使用默认值，必须走第 6 步 |
 | `PROPERTY_ADDED` / `PROPERTY_REMOVED` | 参数增删 | 确认策略公开的字段与上游一致 |
 | `TYPE_CHANGED` | 参数类型变了 | 核对实际取值，必要时改策略类型 |
+| `PROPERTY_SCHEMA_CHANGED` | 字段约束涉及布尔声明的变化 | 核对字段是否仍允许传入，尤其是 `false` |
+| `ADDITIONAL_PROPERTIES_CHANGED` | 额外字段的接收规则改变 | 核对策略中上游未显式声明的字段 |
+
+### 用候选策略复查升级
+
+先保留旧策略，再在同一受信目录中新建候选文件。若文件位置改变，重新核对相对 `workspace` 的解析。只修改已确认的字段，不要直接把上游新工具加入授权列表。
+
+下面是可离线运行的**模拟升级**。新版 `convert_time` 要求额外提供 `locale`，候选策略将它加入参数表。本例省略 `required`，按项目规则所有声明参数均必填。安装项目后，在仓库根目录运行以下命令。
+
+```sh
+agent-immunity-drill --policy tests/fixtures/upgrade/policy.json --candidate-policy tests/fixtures/upgrade/policy-synthetic-locale.json --old-catalog tests/fixtures/upgrade/catalog-2025.9.25.json --new-catalog tests/fixtures/upgrade/catalog-synthetic-strictened.json --json
+```
+
+| 报告项 | 本例预期 | 含义 |
+| --- | --- | --- |
+| `baseline` | `pass` | 原策略与旧快照相符 |
+| `upgraded` | `error` | 原策略缺少新版必填字段，触发 `REQUIRED_MISMATCH` |
+| `candidate` | `review` | 候选策略解决了必填冲突，但对客户端新增了参数，需复核 `POLICY_PARAMETER_ADDED` |
+| `status` | `review`，退出 2 | 核对旧调用是否都能提供 `locale`，再继续业务验收 |
+
+`changes` 保留上游及观测变化。使用 `--candidate-policy` 时，`policy_changes` 另列代理向客户端公开的工具名、参数、类型与必填项变化。空数组表示该范围内无变化，`null` 表示无法比较。权限变化见 `candidate.findings`，检查范围与[策略基线体检](doctor.md)相同。
+
+候选模式下，旧基线错误、候选错误或业务断言失败仍会阻止通过。原策略对新快照不兼容但候选已修复时，至少要求复核。即使快照不变，客户端输入声明改变也需复核。工具不会改写或部署策略。`--output` 可以更新已有报告，但不得指向本次输入文件。没有提供候选时沿用原有两次体检。
+
+确认授权、业务结果和副作用后再切换配置，保留原策略和旧上游用于回滚。演练只比较提供的文件，无法证明观测采自指定策略，也无法证明所有旧调用仍然可用。
 
 ### 6. 业务验收（不能省略）
 

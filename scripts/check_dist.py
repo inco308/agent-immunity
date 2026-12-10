@@ -128,6 +128,19 @@ def smoke_install(package, work):
     if (report["status"] != "pass" or report["registered_tools"] != 1 or report["hidden_tools"] != 1
             or report["tool_visibility"] != "visible"):
         raise ValueError(f"{package.name} 安装后的策略体检失败")
+    # 已有可选字段改为必填。候选收紧要求后通过体检，总体仍需检查现有调用。
+    catalog["tools"][0]["inputSchema"]["required"].append("seconds")
+    tool["required"].append("seconds")
+    (work / "after.json").write_text(json.dumps(catalog), encoding="utf-8")
+    (work / "candidate.json").write_text(json.dumps(draft), encoding="utf-8")
+    drill = scripts / ("agent-immunity-drill.exe" if windows else "agent-immunity-drill")
+    result = subprocess.run([drill, "--policy", "policy.json", "--candidate-policy", "candidate.json",
+                             "--old-catalog", "catalog.json", "--new-catalog", "after.json", "--json"],
+                            cwd=work, env=env, timeout=30, stdout=subprocess.PIPE, check=False)
+    comparison = json.loads(result.stdout)
+    if (result.returncode != 2 or comparison["status"] != "review"
+            or comparison["upgraded"]["status"] != "error" or comparison["candidate"]["status"] != "pass"):
+        raise ValueError(f"{package.name} 安装后的候选策略演练结果异常")
     explained = run([proxy, "explain", "-32001"], stdout=subprocess.PIPE)
     if "勿自动重试" not in explained.stdout.decode("utf-8"):
         raise ValueError(f"{package.name} 安装后的超时诊断缺失")

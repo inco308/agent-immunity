@@ -27,6 +27,7 @@
 工具只负责把它们列出来提醒。
 """
 import argparse
+from functools import lru_cache
 import json
 from pathlib import Path
 import sys
@@ -39,6 +40,7 @@ EXIT_CODES = {"pass": 0, "review": 2, "error": 1}
 REVIEW_KINDS = frozenset({
     "TOOL_ADDED", "TOOL_REMOVED", "REQUIRED_LOOSENED",
     "PROPERTY_ADDED", "PROPERTY_REMOVED", "TYPE_CHANGED",
+    "PROPERTY_SCHEMA_CHANGED", "ADDITIONAL_PROPERTIES_CHANGED",
     "CALL_MISSING", "ERROR_CHANGED", "FIELD_ADDED", "FIELD_REMOVED",
     "OBSERVATION_TYPE_CHANGED", "VALUE_CHANGED", "DECISION_CHANGED",
     "STRUCTURED_ADDED", "STRUCTURED_REMOVED",
@@ -56,18 +58,34 @@ OBSERVATION_MESSAGES = {
 }
 _MISSING = object()
 MESSAGES = {
-    "TOOL_ADDED": "上游新增工具，本地策略未登记，代理不会向宿主暴露它。",
-    "TOOL_REMOVED": "本地策略登记的工具在上游已不存在，调用会直接失败。",
-    "REQUIRED_STRICTENED": "上游新增必填字段，现有策略描述的调用可能被上游拒绝。",
-    "REQUIRED_LOOSENED": "上游不再要求该字段；doctor 不会报错，但服务端可能开始使用默认值。",
-    "PROPERTY_ADDED": "上游新增可选参数；本地策略未公开它，调用仍可通过。",
-    "PROPERTY_REMOVED": "上游移除了该参数；本地策略仍公开它，调用可能被上游拒绝。",
+    "TOOL_ADDED": "上游新增工具，请核对是否需要在策略中登记。",
+    "TOOL_REMOVED": "上游目录不再列出该工具，请检查策略和调用方是否仍依赖它。",
+    "REQUIRED_STRICTENED": "上游新增必填字段，请核对本地输入声明和实际调用。",
+    "REQUIRED_LOOSENED": "上游不再要求该字段，请核对省略字段时的默认行为。",
+    "PROPERTY_ADDED": "上游新增参数声明，请核对是否必填及本地策略是否匹配。",
+    "PROPERTY_REMOVED": "上游移除了参数声明，请核对调用方是否仍传入该参数。",
+    "PROPERTY_SCHEMA_CHANGED": "参数的布尔约束发生变化，请核对是否仍接受该字段及其取值。",
+    "ADDITIONAL_PROPERTIES_CHANGED": "额外参数约束发生变化，请核对未显式声明的参数是否仍可使用。",
     "TYPE_CHANGED": "参数类型发生变化，需要核对该字段的取值。",
 }
 
 
 def catalog_drift(old, new):
     """列出两个目录之间与升级相关的差异；输入是 {工具名: inputSchema}。"""
+    # 包括未登记和单侧出现的工具。不能用空容器替代格式错误的声明。
+    for catalog in (old, new):
+        for schema in catalog.values():
+            props = schema.get("properties", {})
+            required = schema.get("required", [])
+            if not isinstance(props, dict) or any(
+                    not isinstance(key, str) or not isinstance(value, (dict, bool)) for key, value in props.items()):
+                raise ValueError("目录 properties 必须是对象，字段声明必须是对象或布尔值")
+            if (not isinstance(required, list) or any(not isinstance(key, str) for key in required)
+                    or len(set(required)) != len(required)):
+                raise ValueError("目录 required 必须是无重复项的字符串数组")
+            if not isinstance(schema.get("additionalProperties", True), (dict, bool)):
+                raise ValueError("目录 additionalProperties 必须是对象或布尔值")
+
     changes = []
     for name in sorted(set(old) - set(new)):
         changes.append({"kind": "TOOL_REMOVED", "tool": name})
@@ -75,21 +93,28 @@ def catalog_drift(old, new):
         changes.append({"kind": "TOOL_ADDED", "tool": name})
     for name in sorted(set(old) & set(new)):
         before, after = old[name], new[name]
-        required_before = set(before.get("required") or [])
-        required_after = set(after.get("required") or [])
+        if before.get("additionalProperties", True) != after.get("additionalProperties", True):
+            changes.append({"kind": "ADDITIONAL_PROPERTIES_CHANGED", "tool": name})
+        required_before = set(before.get("required", []))
+        required_after = set(after.get("required", []))
         for field in sorted(required_after - required_before):
             changes.append({"kind": "REQUIRED_STRICTENED", "tool": name, "field": field})
         for field in sorted(required_before - required_after):
             changes.append({"kind": "REQUIRED_LOOSENED", "tool": name, "field": field})
-        props_before = before.get("properties") or {}
-        props_after = after.get("properties") or {}
+        props_before = before.get("properties", {})
+        props_after = after.get("properties", {})
         for field in sorted(set(props_after) - set(props_before)):
             changes.append({"kind": "PROPERTY_ADDED", "tool": name, "field": field})
         for field in sorted(set(props_before) - set(props_after)):
             changes.append({"kind": "PROPERTY_REMOVED", "tool": name, "field": field})
         for field in sorted(set(props_before) & set(props_after)):
-            type_before = props_before[field].get("type")
-            type_after = props_after[field].get("type")
+            left, right = props_before[field], props_after[field]
+            if isinstance(left, bool) or isinstance(right, bool):
+                if left != right:
+                    changes.append({"kind": "PROPERTY_SCHEMA_CHANGED", "tool": name, "field": field})
+                continue
+            type_before = left.get("type")
+            type_after = right.get("type")
             if type_before != type_after:
                 changes.append({"kind": "TYPE_CHANGED", "tool": name, "field": field,
                                 "from": type_before, "to": type_after})
@@ -299,18 +324,38 @@ def verdict(baseline, upgraded, changes):
     return "pass"
 
 
-def run(policy_path, old_catalog_path, new_catalog_path,
-        old_observations=None, new_observations=None, expectations=None):
-    # 读不到快照文件属于输入错误，转成 ValueError 让调用方给出一行提示，
-    # 而不是把 OSError 直接抛成 traceback（体检那侧同样是干净的诊断）。
+def _load_catalog(path, option):
     try:
-        old_catalog = doctor.read_catalog(Path(old_catalog_path))
-        new_catalog = doctor.read_catalog(Path(new_catalog_path))
+        return doctor.read_catalog(Path(path))
     except OSError as error:
-        raise ValueError(f"无法读取目录快照：{error}") from error
-    baseline = doctor.check(Path(policy_path), Path(old_catalog_path))
-    upgraded = doctor.check(Path(policy_path), Path(new_catalog_path))
+        raise ValueError("无法读取目录快照。" + doctor.input_file_hint(option, path, error)) from None
+    except doctor.INPUT_ERRORS:
+        raise ValueError(f"{option} 必须是完整的 UTF-8 tools/list 目录快照") from None
+
+
+def run(policy_path, old_catalog_path, new_catalog_path,
+        old_observations=None, new_observations=None, expectations=None, *, candidate_policy=None):
+    old_catalog = _load_catalog(old_catalog_path, "--old-catalog")
+    new_catalog = _load_catalog(new_catalog_path, "--new-catalog")
     changes = catalog_drift(old_catalog, new_catalog)
+    # 缓存只活到本次演练结束，后续演练仍会读取用户最新的策略。
+    load = lru_cache(maxsize=3)(doctor.Policy.load)
+    baseline, _, _ = doctor._check(policy_path, old_catalog_path, catalog=old_catalog, loader=load)
+    upgraded, _, _ = doctor._check(policy_path, new_catalog_path, catalog=new_catalog, loader=load)
+    candidate = None
+    policy_changes = None
+    if candidate_policy is not None:
+        candidate, proposed, original = doctor._check(
+            candidate_policy, new_catalog_path, baseline_path=policy_path, catalog=new_catalog,
+            policy_option="--candidate-policy", baseline_option="--policy", loader=load,
+        )
+        if proposed is not None and original is not None:
+            # 权限收紧也可能破坏旧客户端。只比较代理公开的输入，不带出本地授权值。
+            before = {key: spec.input_schema() for key, spec in original.tools.items()}
+            after = {key: spec.input_schema() for key, spec in proposed.tools.items()}
+            policy_changes = catalog_drift(before, after)
+            for change in policy_changes:
+                del change["message"]  # 上游变化的提示不适用于本地策略。
 
     observation_report = None
     failures = []
@@ -341,7 +386,10 @@ def run(policy_path, old_catalog_path, new_catalog_path,
                and change["before"] != "PASS" for change in observation_changes_list):
             failures.append({"reason": "同一次调用从被拒变为放行，属于安全回退"})
 
-    status = "error" if failures else verdict(baseline, upgraded, changes)
+    status = "error" if failures else verdict(baseline, candidate or upgraded, changes)
+    # 旧策略不兼容而候选已修复时，仍需人工确认迁移，不能静默放行。
+    if candidate is not None and (upgraded["status"] != "pass" or policy_changes) and status == "pass":
+        status = "review"
     not_measured = ["语义变化", "真实业务结果"]
     if old_observations is None:
         not_measured.insert(0, "输出结构变化")
@@ -356,15 +404,37 @@ def run(policy_path, old_catalog_path, new_catalog_path,
         "changes": changes,
         "not_measured": not_measured,
     }
+    if candidate is not None:
+        report["candidate"] = candidate
+        report["policy_changes"] = policy_changes
+        not_measured.append("旧客户端的所有调用是否仍可用")
     if observation_report is not None:
         report["observations"] = observation_report
     return report
 
 
+def _write_report(args, payload):
+    # 允许更新已有报告，但不能把报告覆盖到本次输入，包括符号链接与硬链接别名。
+    inputs = (args.policy, args.candidate_policy, args.old_catalog, args.new_catalog,
+              args.old_observations, args.new_observations, args.expect)
+    target = args.output
+    try:
+        destination = target.resolve()
+        for source in inputs:
+            if source is not None and (destination == source.resolve() or
+                                       (target.exists() and source.exists() and target.samefile(source))):
+                raise ValueError("--output 不能覆盖策略、目录快照、观测或断言文件")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(payload + "\n", encoding="utf-8")
+    except (OSError, RuntimeError):
+        raise ValueError("无法写入 --output，请检查报告路径和写入权限") from None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--policy", required=True, type=Path, help="升级前后共用的本地策略")
+    parser.add_argument("--policy", required=True, type=Path, help="升级前已验收的本地策略")
+    parser.add_argument("--candidate-policy", type=Path, help="可选，核对候选策略与新快照，并与原策略比较授权")
     parser.add_argument("--old-catalog", required=True, type=Path, help="升级前的 tools/list 快照")
     parser.add_argument("--new-catalog", required=True, type=Path, help="升级后的 tools/list 快照")
     parser.add_argument("--old-observations", type=Path, help="升级前的调用观测（agent-immunity-probe）")
@@ -384,26 +454,42 @@ def main(argv=None):
         parser.error(str(error))
     try:
         report = run(args.policy, args.old_catalog, args.new_catalog,
-                     args.old_observations, args.new_observations, expectations)
+                     args.old_observations, args.new_observations, expectations, candidate_policy=args.candidate_policy)
     except ValueError as error:
         parser.error(str(error))
     payload = json.dumps(report, ensure_ascii=True, sort_keys=True)
     if args.output:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(payload + "\n", encoding="utf-8")
+        try:
+            _write_report(args, payload)
+        except ValueError as error:
+            parser.error(str(error))
     if args.json:
         print(payload)
     else:
-        print(f"{report['status'].upper()}  升级漂移演练；变化条目 {len(report['changes'])}")
-        for name, label in (("baseline", "升级前"), ("upgraded", "升级后")):
+        total = len(report["changes"]) + len(report.get("policy_changes") or [])
+        print(f"{report['status'].upper()}  升级漂移演练；变化条目 {total}")
+        checks = [("baseline", "升级前"), ("upgraded", "升级后")]
+        if "candidate" in report:
+            checks = [("baseline", "原策略与旧快照"), ("upgraded", "原策略与新快照"), ("candidate", "候选策略与新快照")]
+        for name, label in checks:
             findings = report[name]["findings"]
             codes = sorted({finding["code"] for finding in findings}) or ["无"]
             print(f"  {label} doctor：{report[name]['status']}，"
                   f"隐藏工具 {report[name]['hidden_tools']}，发现 {', '.join(codes)}")
-        for change in report["changes"]:
-            location = change.get("field") or change.get("path") or ""
-            subject = change.get("tool") or change.get("call") or ""
-            print(f"  - {change['kind']} {subject} {location}".rstrip())
+            if "candidate" in report:
+                for issue in findings:
+                    fields = [json.dumps(issue[key], ensure_ascii=True) for key in ("tool", "field") if key in issue]
+                    print("    " + " ".join([issue["code"], *fields, issue["message"]]))
+        if "candidate" in report and report["upgraded"]["status"] == "error" and report["candidate"]["status"] != "error":
+            print("  候选策略未再报告体检错误，请复核授权、旧调用和实际业务结果。")
+        if "candidate" in report and report["policy_changes"] is None:
+            print("  未能比较两份策略的客户端输入声明。")
+        for key, title in (("changes", "上游或观测"), ("policy_changes", "本地策略公开输入")):
+            for change in report.get(key) or []:
+                location = change.get("field") or change.get("path") or ""
+                subject = change.get("tool") or change.get("call") or ""
+                labels = [json.dumps(value, ensure_ascii=True) for value in (subject, location) if value]
+                print(f"  - {title} " + " ".join([change["kind"], *labels]))
         observations = report.get("observations")
         if observations is not None:
             print(f"  观测调用 {len(observations['calls'])} 个，"
