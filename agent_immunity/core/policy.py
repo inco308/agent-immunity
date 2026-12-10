@@ -24,7 +24,7 @@ class UnsupportedPolicyVersion(PolicyError):
 
 TOP_LEVEL_FIELDS = {"version", "workspace", "tools", "transitions", "max_bytes", "max_secrets", "max_events"}
 TOOL_FIELDS = {"capabilities", "parameters", "required", "path_fields", "roots", "url_fields", "origins",
-               "allowed_arguments", "output_untrusted", "sensitive_fields", "sensitive_text", "state"}
+               "allowed_arguments", "output_untrusted", "sensitive_fields", "sensitive_text", "sensitive_text_roots", "state"}
 PARAMETER_TYPES = {"string", "integer", "number", "boolean", "object", "array"}
 CAPABILITIES = {"read", "write", "network", "execute", "compute"}
 
@@ -129,6 +129,35 @@ def contained(path, root):
     except ValueError:
         return False
 
+def file_roots_expanded(candidate_roots, baseline_roots):
+    # 两边均已由策略加载器解析。匹配目录自身和完整祖先，避免逐对比较两份根列表。
+    baseline = {str(root) for root in baseline_roots}
+    for root in candidate_roots:
+        if str(root) not in baseline and not any(str(parent) in baseline for parent in root.parents):
+            return True
+    return False
+
+def _sensitive_text_roots(name, spec, workspace, caps, roots):
+    field = "sensitive_text_roots"
+    if field not in spec:
+        return ()
+    entries = _tool_strings(name, spec, field)
+    if not entries or "read" not in caps or spec.get("sensitive_text"):
+        raise PolicyFieldError(name, field, "请为具有 read 能力的工具指定非空目录列表，不能同时开启 sensitive_text")
+    # Windows 可能把纯空格或末尾的句点静默解析到另一个目录。
+    for item in entries:
+        path = Path(item)
+        if (path.anchor and not path.is_absolute()) or not item.strip() or any(
+                part.endswith((" ", ".")) for part in path.parts):
+            raise PolicyFieldError(name, field, "请使用明确的绝对或相对路径，避免空白、上级目录及尾部空格或句点")
+    try:
+        directories = tuple(resolved(workspace / item, strict=True) for item in entries)
+    except (OSError, RuntimeError, ValueError):
+        raise PolicyFieldError(name, field, "含不存在或无法解析的目录") from None
+    if any(not directory.is_dir() for directory in directories) or file_roots_expanded(directories, roots):
+        raise PolicyFieldError(name, field, "必须是本工具 roots 范围内的现有目录")
+    return directories
+
 @dataclass(frozen=True)
 class ToolPolicy:
     capabilities: frozenset[str]
@@ -143,6 +172,16 @@ class ToolPolicy:
     sensitive_fields: tuple[str, ...]
     state: str
     sensitive_text: bool = False
+    sensitive_text_roots: tuple[Path, ...] = ()
+
+    def tracks_text(self, arguments):
+        """只使用调用开始时保存的规范路径，避免在结果返回时重新解析链接。"""
+        if self.sensitive_text or not self.sensitive_text_roots:
+            return self.sensitive_text
+        return any(
+            Path(arguments[key]).is_relative_to(root)
+            for key in self.path_fields for root in self.sensitive_text_roots
+        )
 
     def input_schema(self):
         return {"type": "object", "properties": {key: {"type": value} for key, value in self.parameters.items()}, "required": list(self.required), "additionalProperties": False}
@@ -301,6 +340,7 @@ class Policy:
                 frozenset(origins), frozenset(entries), untrusted,
                 string_list(spec.get("sensitive_fields", []), "sensitive_fields"), state,
                 sensitive_text=sensitive_text,
+                sensitive_text_roots=_sensitive_text_roots(name, spec, workspace, caps, roots),
             )
         transitions = data.get("transitions", {})
         states = {"START"} | {spec.state for spec in tools.values()}

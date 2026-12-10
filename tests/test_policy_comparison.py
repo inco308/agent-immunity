@@ -350,6 +350,71 @@ class PolicyComparisonTests(unittest.TestCase):
                 self.assertEqual(code, 2 if expected else 0)
                 self.assertEqual([(f["code"], f.get("field")) for f in report["findings"]], expected)
 
+    def test_sensitive_text_roots_compare_coverage_without_exposing_paths(self):
+        child, sibling = PRIVATE_DIR + "/child", PRIVATE_DIR + "-archive"
+        for name in (child, sibling):
+            (self.workspace / name).mkdir(parents=True)
+        enabled = {"sensitive_text": True}
+        partial = {"sensitive_text_roots": [PRIVATE_DIR]}
+        full = {"sensitive_text_roots": ["."]}
+        narrow = {"sensitive_text_roots": [child]}
+        reduced = [("POLICY_SENSITIVE_TEXT_ROOTS_REDUCED", "sensitive_text_roots")]
+        disabled = [("POLICY_SENSITIVE_TEXT_DISABLED", "sensitive_text")]
+        for old, new, expected in (
+            (enabled, partial, disabled),
+            (enabled, full, []),
+            (partial, enabled, []),
+            (partial, full, []),
+            (partial, partial, []),
+            (partial, {}, reduced),
+            (partial, narrow, reduced),
+            (partial, {"sensitive_text_roots": [sibling]}, reduced),
+            (narrow, partial, []),
+            ({"sensitive_text_roots": [child, sibling]}, partial, reduced),
+            ({"sensitive_text_roots": [child, sibling]}, {"sensitive_text_roots": [sibling, PRIVATE_DIR]}, []),
+        ):
+            with self.subTest(old=old, new=new):
+                self.write_policy(self.baseline, {"docs": {**file_tool("read"), **old}})
+                self.write_policy(self.candidate, {"docs": {**file_tool("read"), **new}})
+                code, report = self.invoke()
+                self.assertEqual(code, 2 if expected else 0)
+                self.assertEqual([(f["code"], f.get("field")) for f in report["findings"]], expected)
+                if expected:
+                    code, output = self.invoke(as_json=False)
+                    self.assertEqual(code, 2)
+                    self.assertIn(expected[0][0], output)
+
+    def test_sensitive_text_roots_compare_all_trigger_fields(self):
+        (self.workspace / PRIVATE_DIR).mkdir()
+
+        def tool(fields):
+            return {**file_tool("read"), "parameters": {"left": "string", "right": "string"},
+                    "path_fields": fields, "sensitive_text_roots": [PRIVATE_DIR]}
+
+        for old, new, reduced in (
+            (["left", "right"], ["right"], True),
+            (["left"], ["right"], True),
+            (["left"], ["right", "left"], False),
+            (["left", "right"], ["right", "left"], False),
+        ):
+            with self.subTest(old=old, new=new):
+                self.write_policy(self.baseline, {"docs": tool(old)})
+                self.write_policy(self.candidate, {"docs": tool(new)})
+                code, report = self.invoke()
+                self.assertEqual(code, 2 if reduced else 0)
+                self.assertCountEqual([f["code"] for f in report["findings"]],
+                                      ["POLICY_PATH_FIELDS_REDUCED", "POLICY_SENSITIVE_TEXT_ROOTS_REDUCED"]
+                                      if reduced else [])
+
+        self.write_policy(self.baseline, {"docs": tool(["left", "right"])})
+        candidate = tool(["right"])
+        del candidate["parameters"]["left"]
+        self.write_policy(self.candidate, {"docs": candidate})
+        code, report = self.invoke()
+        self.assertEqual(code, 2)
+        self.assertCountEqual([f["code"] for f in report["findings"]],
+                              ["POLICY_REQUIRED_REDUCED", "POLICY_SENSITIVE_TEXT_ROOTS_REDUCED"])
+
     def test_sensitive_fields_already_tracked_at_runtime_are_not_reported(self):
         def tool(fields):
             return {"capabilities": ["compute"], "sensitive_fields": fields}

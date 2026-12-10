@@ -101,7 +101,7 @@ class DynamicImmunityEngine:
                     raise TypeError("需要 ToolResult")
                 result.taint_tag = self.taint_tracker.observe(
                     call.tool_name, result.output, spec.output_untrusted, spec.sensitive_fields,
-                    sensitive_text=spec.sensitive_text,
+                    sensitive_text=spec.tracks_text(call.arguments),
                 )
             except (ValueError, TypeError, OverflowError, RecursionError):
                 self._closed = True

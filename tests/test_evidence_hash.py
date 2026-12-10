@@ -1,5 +1,5 @@
 """策略及目录摘要应绑定生效配置，并与代理实际公开的视图一致。"""
-from dataclasses import replace
+from dataclasses import fields, replace
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -31,6 +31,23 @@ class EvidenceHashTests(unittest.TestCase):
         self.data["transitions"]["START"].reverse()
         origins.reverse()
         self.assertEqual(first, policy_digest(Policy.from_dict(self.data, self.root)))
+
+    def test_text_roots_bind_only_when_configured(self):
+        # 按旧版字段集合计算同一临时目录下的历史摘要。
+        def previous_fields(value):
+            return [field for field in fields(value) if field.name != "sensitive_text_roots"]
+
+        with patch("agent_immunity.evidence.fields", previous_fields):
+            legacy = policy_digest(self.policy)
+        self.assertEqual(policy_digest(self.policy), legacy)
+        digests = {legacy}
+        for name in ("private", "other"):
+            (self.root / name).mkdir()
+            self.data["tools"]["read_file"]["sensitive_text_roots"] = [name]
+            configured = Policy.from_dict(self.data, self.root)
+            self.assertEqual(configured.tools["read_file"].input_schema(), self.policy.tools["read_file"].input_schema())
+            digests.add(policy_digest(configured))
+        self.assertEqual(len(digests), 3)
 
     def test_resolved_workspace_and_roots_matter(self):
         child = self.root / "child"

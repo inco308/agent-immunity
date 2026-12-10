@@ -5,7 +5,7 @@ from pathlib import Path
 
 from ._cli_encoding import configure_cli_output
 from .core.policy import (UNSUPPORTED_VERSION_HINT, Policy, PolicyError, PolicyFieldError,
-                          UnsupportedPolicyVersion, contained, resolved, strict_json)
+                          UnsupportedPolicyVersion, contained, file_roots_expanded, resolved, strict_json)
 from .core.taint_tracker import DEFAULT_FIELDS
 
 
@@ -21,7 +21,8 @@ MESSAGES = {
     "POLICY_PATH_FIELDS_REDUCED": "此字段仍可传入，但候选策略不再检查其路径，请核对 path_fields。",
     "POLICY_URL_FIELDS_REDUCED": "此字段仍可传入，但候选策略不再检查其网络目标，请核对 url_fields。",
     "POLICY_SENSITIVE_FIELDS_REDUCED": "候选策略不再把此字段当作敏感字段，工具结果中的对应凭证不再被跟踪，请核对 sensitive_fields。",
-    "POLICY_SENSITIVE_TEXT_DISABLED": "候选策略关闭了对该工具顶层文本块的整值跟踪，请核对 sensitive_text。",
+    "POLICY_SENSITIVE_TEXT_DISABLED": "候选策略不再对该工具所有调用的顶层文本块进行整值跟踪，请核对 sensitive_text 与 sensitive_text_roots。",
+    "POLICY_SENSITIVE_TEXT_ROOTS_REDUCED": "候选策略缩小了文本整值跟踪的声明范围，请核对 sensitive_text_roots 与 path_fields。",
     "POLICY_PARAMETER_ADDED": "候选策略为此工具新增了参数，此前因含未授权字段被拒的调用现在可能被接受。",
     "POLICY_PARAMETER_TYPE_CHANGED": "候选策略改变了此参数的类型，可接受的取值集合随之变化。",
     "POLICY_REQUIRED_REDUCED": "候选策略不再要求此参数，此前因缺参被拒的调用现在可能被接受。",
@@ -55,7 +56,7 @@ REVIEW_CODES = frozenset({
     "SCHEMA_REVIEW", "POLICY_TOOL_ADDED", "POLICY_CAPABILITIES_ADDED", "POLICY_CAPABILITIES_REMOVED",
     "POLICY_FILE_ROOTS_EXPANDED", "POLICY_NETWORK_ORIGINS_EXPANDED",
     "POLICY_EXEC_ARGUMENTS_ADDED", "POLICY_PATH_FIELDS_REDUCED", "POLICY_URL_FIELDS_REDUCED",
-    "POLICY_SENSITIVE_FIELDS_REDUCED", "POLICY_SENSITIVE_TEXT_DISABLED",
+    "POLICY_SENSITIVE_FIELDS_REDUCED", "POLICY_SENSITIVE_TEXT_DISABLED", "POLICY_SENSITIVE_TEXT_ROOTS_REDUCED",
     "POLICY_PARAMETER_ADDED", "POLICY_PARAMETER_TYPE_CHANGED",
     "POLICY_REQUIRED_REDUCED", "POLICY_STATE_CHANGED", "POLICY_TRANSITIONS_EXPANDED",
     "POLICY_LIMITS_RAISED",
@@ -153,15 +154,6 @@ def contract_issues(spec, schema):
             yield problem, field
 
 
-def file_roots_expanded(candidate_roots, baseline_roots):
-    # 两边均已由策略加载器解析。匹配目录自身和完整祖先，避免逐对比较两份根列表。
-    baseline = {str(root) for root in baseline_roots}
-    for root in candidate_roots:
-        if str(root) not in baseline and not any(str(parent) in baseline for parent in root.parents):
-            return True
-    return False
-
-
 def tool_expansions(spec, old):
     """已有工具相对基线的放宽项，产出 (诊断码, 字段名, 能力集合, 条数)。
 
@@ -206,8 +198,15 @@ def tool_expansions(spec, old):
         if name not in tracked:
             yield "POLICY_SENSITIVE_FIELDS_REDUCED", field, None, None
     # 整块文本会先去掉首尾空白，按键提取的 text 保留原文，短值匹配并不等价。
-    if old.sensitive_text and not spec.sensitive_text:
-        yield "POLICY_SENSITIVE_TEXT_DISABLED", "sensitive_text", None, None
+    # 读取路径均为必填。若每个可读目录都在跟踪范围内，任何允许的调用都会触发跟踪。
+    roots = spec.sensitive_text_roots
+    if not spec.sensitive_text and (not roots or file_roots_expanded(spec.roots, roots)):
+        if old.sensitive_text:
+            yield "POLICY_SENSITIVE_TEXT_DISABLED", "sensitive_text", None, None
+        # 任一字段命中即触发，丢失一个触发字段即可能漏掉原先跟踪的结果。
+        elif old.sensitive_text_roots and (
+                old_paths - paths or file_roots_expanded(old.sensitive_text_roots, roots)):
+            yield "POLICY_SENSITIVE_TEXT_ROOTS_REDUCED", "sensitive_text_roots", None, None
     for field in sorted(set(spec.parameters) - set(old.parameters)):
         yield "POLICY_PARAMETER_ADDED", field, None, None
     for field in sorted(set(spec.parameters) & set(old.parameters)):
