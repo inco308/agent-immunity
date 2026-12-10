@@ -1,45 +1,30 @@
-# 定位重合的项目与产品
+# MCP 工具代理与升级验收的源码对照
 
-2026-11-21。本文件记录与本项目（本地 MCP stdio 工具策略检查）定位重合的公开工作，以及逐项核对的结果。目的不是排名，而是回答两个问题：**我们的差异点是否真实存在**，以及**哪些能力已经被别人做得更完整**。
+2026-12-10 复核。本项目基线为 `18c36fa`。结论适用于下列固定提交中读到的路径。外部项目只做静态阅读，未安装或执行，未做同一工作负载的性能和拦截率比较。后面的论文和行业链接保留自早期调研。
 
-证据等级在每一行标注：
+**运行时拦截、会话标记、契约比较、候选策略回放、文件副作用观察都有公开实现。** 本项目值得验证的是一组维护工作能否更容易完成。具体而言，上游升级后，团队能否用一份报告定位旧策略失配、复核候选授权、发现老客户端受影响的地方，并把观测证据与上线决定对应起来。样本内未确认完全相同的一体化流程，不能据此宣称首创。
 
-- **源码**：本地克隆并读过实现与威胁模型，结论可复核。
-- **官方文档**：只依据项目自述、README 或官方文档，未读实现。
-- **未核实**：仅见于搜索摘要，未打开原文。
+## 源码与测试
 
-## 四层分工
+下表链接固定到本次阅读的提交。点开即可复核分支条件或测试断言。
 
-公开工作可以落在四个不同的层，混在一起比较会得出错误结论：
-
-| 层 | 做什么 | 代表 |
+| 项目 | 实现与测试 | 对本项目的含义 |
 | --- | --- | --- |
-| 扫描/体检 | 发现组件、报告注入与配置风险，不参与运行时 | [Snyk Agent Scan](https://github.com/snyk/agent-scan) |
-| 决策服务 | 对一次操作出允许/拒绝，执行由集成方自己保证 | [SecAI-Hub/mcp-firewall](https://github.com/SecAI-Hub/mcp-firewall)、[Progent](http://export.arxiv.org/abs/2504.11703) |
-| 执行体 | 真正经手调用，能保证"拒绝即未发生" | [Docker MCP Gateway](https://www.docker.com/blog/docker-mcp-gateway-secure-infrastructure-for-agentic-ai/)、[IBM ContextForge](https://github.com/IBM/mcp-context-forge)、本项目 stdio 代理 |
-| 模型侧护栏 | 在模型输入输出层做语义检测 | [Meta LlamaFirewall](https://github.com/meta-llama/PurpleLlama)、[NVIDIA NeMo Guardrails](https://docs.nvidia.com/nemo/guardrails/v0.24.0/configure-guardrails/guardrail-catalog/tool-calling) |
+| Bawbel Gate | [代理](https://github.com/bawbel/gate/blob/2798102a7ca3ae679449b9e1655010db5f7bc018/src/bawbel_gate/mux/proxy.py#L316-L383)仅在决定执行时转发，返回后写入来源标签。[集成测试](https://github.com/bawbel/gate/blob/2798102a7ca3ae679449b9e1655010db5f7bc018/tests/test_mux_proxy.py#L50-L109)覆盖隐藏、拒绝与转发。[漂移处理](https://github.com/bawbel/gate/blob/2798102a7ca3ae679449b9e1655010db5f7bc018/src/bawbel_gate/mux/proxy.py#L216-L236)发现工具摘要变化后暂停服务 | 最直接的反例。代理内决策与转发、会话标记和工具变更检查能同时存在。来源标签与本项目的有限凭证值比对粒度不同 |
+| mcpwall | [单条消息处理](https://github.com/behrensd/mcpwall/blob/0a17287ead9cb53d4b6fd8331be001a23835aba0/src/proxy.ts#L247-L269)拒绝后直接返回，放行才写入子进程。[测试](https://github.com/behrensd/mcpwall/blob/0a17287ead9cb53d4b6fd8331be001a23835aba0/src/__tests__/integration.test.ts#L287-L383)覆盖同一会话内允许和拒绝 | 调用前拦截已很常见。与本项目一样，这个分支只证明该请求未被转发 |
+| SecAI-Hub mcp-firewall | [策略判定](https://github.com/SecAI-Hub/mcp-firewall/blob/e2c8af362b59268ee0e147f43cfe66db06b02c50/policy.go#L451-L543)、[标签恢复](https://github.com/SecAI-Hub/mcp-firewall/blob/e2c8af362b59268ee0e147f43cfe66db06b02c50/recovery.go#L55-L106)、[流程测试](https://github.com/SecAI-Hub/mcp-firewall/blob/e2c8af362b59268ee0e147f43cfe66db06b02c50/main_test.go#L891-L935) | 该测试核对决定，落地执行依赖集成方。可借鉴其跨重连恢复。本项目只在当前会话记忆已观察值，重启时可重新提供已知值 |
+| Pipelock | [候选配置重放](https://github.com/pipelab-org/pipelock/blob/d67e26b1f31fdd04c1426aac0d012dfcf1c79be3/internal/cli/policy/replay.go#L94-L134)、[工具参数重判](https://github.com/pipelab-org/pipelock/blob/d67e26b1f31fdd04c1426aac0d012dfcf1c79be3/internal/capture/replay.go#L396-L425)、[回归测试](https://github.com/pipelab-org/pipelock/blob/d67e26b1f31fdd04c1426aac0d012dfcf1c79be3/internal/cli/policy/replay_integration_test.go#L122-L190) | 能对历史输入重新计算决定，部分条件只保留证据。重判没有实际执行工具。本项目的候选演练比较声明和提供的观测，不自动重判历史输入 |
+| mcpdiff | [枚举约束比较](https://github.com/samlader/mcpdiff/blob/564a17af45d6a8739b9e002ae11f819a2cefda40/src/diff/schema.ts#L109-L186)和[回归测试](https://github.com/samlader/mcpdiff/blob/564a17af45d6a8739b9e002ae11f819a2cefda40/test/diff.test.ts#L10-L24) | 对输入枚举收窄给出具体变化，超出本项目当前漂移报告的粒度 |
+| MCP Contracts | [子模式差异](https://github.com/mcp-contracts/mcp-contracts/blob/956855293f460b1bc7d4484fe9ede5854ee9d449/packages/core/src/diff-schema.ts#L569-L670)、[必填变化测试](https://github.com/mcp-contracts/mcp-contracts/blob/956855293f460b1bc7d4484fe9ede5854ee9d449/packages/core/src/diff-schema.test.ts#L33-L75) | 数组元素、嵌套声明和必填差异已有实现，扩展前先评估能否直接利用现有报告 |
+| mcp-eval-gate | [A/B 对照](https://github.com/Umer-2612/mcp-eval-gate/blob/6597c127eda0fd4d045c99475df20bad90318faf/src/mcp_eval_gate/compare.py#L19-L45)在 A 上录制，再用可执行用例核对 B，跳过项也影响一致性。[测试](https://github.com/Umer-2612/mcp-eval-gate/blob/6597c127eda0fd4d045c99475df20bad90318faf/tests/test_cli.py#L253-L283)区分输出与契约变更 | 真实服务的跨版本比较有先例。本项目的离线演练需要调用方先采集文件 |
+| mcp-assert | [断言注册与执行](https://github.com/blackwell-systems/mcp-assert/blob/22318cac1230b6b9e5152d81d980cfb87223af58/internal/assertion/checker.go#L57-L87)按顺序检查多个条件。[watch](https://github.com/blackwell-systems/mcp-assert/blob/22318cac1230b6b9e5152d81d980cfb87223af58/internal/runner/watch.go#L1-L15)监视用例文件 | 断言执行可借鉴。此处 watch 用于重跑测试，不能作为工具写入监控的证据 |
+| mcp-behaviour-guard | [执行与观测覆盖](https://github.com/hacker-vs-cracker/mcp-behaviour-guard/blob/954f92bfcecdbf364159b6faf1d66829302123b9/src/mcp_behaviour_guard/engine.py#L489-L561)、[文件观察器](https://github.com/hacker-vs-cracker/mcp-behaviour-guard/blob/954f92bfcecdbf364159b6faf1d66829302123b9/src/mcp_behaviour_guard/observers/filesystem.py#L29-L83)、[文件测试](https://github.com/hacker-vs-cracker/mcp-behaviour-guard/blob/954f92bfcecdbf364159b6faf1d66829302123b9/tests/test_filesystem_observer.py#L9-L21) | 逐工具组织观察，检查观察器可用性，比较大小与内容摘要。与本项目的副作用验收直接重叠 |
 
-本项目的特殊之处是**决策与执行合一**：它在同一个进程里既做判断又把调用转发给真实上游，因此"拒绝"等价于"副作用没有发生"。这一点在下一节的对照里是唯一站得住的差异化，也是最容易被误读成"比别的项目更安全"的地方——它不是更强的防护，只是**责任边界更清楚**。
+## 本地复核与优先级
 
-## 与最接近的实现逐项对照
-
-`SecAI-Hub/mcp-firewall` 是定位最接近的项目：默认拒绝 + 版本化策略 + 会话污点。下列结论来自本地克隆后阅读 `README.md`、`THREAT_MODEL.md`、`taint.go`、`redact.go`、`policies/default-policy.yaml`（Go，生产代码约 4423 行，测试约 2862 行）。
-
-| 维度 | 本项目 | mcp-firewall | 优劣 |
-| --- | --- | --- | --- |
-| 部署形态 | 单机 stdio 代理，Python 标准库 | 本机回环 HTTP 守护进程，Go | 对方可多客户端共享；本项目零依赖但只能单上游 |
-| 默认拒绝 | 未登记工具拒绝 | 未登记 server/tool/resource/method 拒绝 | 对方覆盖的标识维度更多 |
-| 策略表达 | 工具、参数类型、路径根、origin、精确执行参数 | server/tool/arg 规则、正则、长度上限、路径限制、限速 | 相当；对方多限速与 trust_level |
-| 谁保证拒绝被执行 | 自己代理上游，拒绝即不转发 | 明确声明只做决策，**执行由集成方保证** | **本项目更可靠**；对方在威胁模型里把"调用方可以忽略决策"列为残余风险 |
-| 凭证值跟踪 | 从工具结果提取凭证值，在后续汇聚点比对（含有限编码表示） | 未跟踪凭证值；只有会话/身份级标签（如 `fs-read`）与审计日志正则脱敏 | **本项目更细**；对方粒度是"这次会话读过东西" |
-| 污点持久性 | 会话内存，进程结束即失效 | 身份级标签跨连接持久，重启后从审计链恢复，24 小时 TTL | **对方明显更强** |
-| 容量与失效 | 凭证数、字节数上限，耗尽即结束会话 | 标签数与会话数上限，耗尽置 `unavailable` 并拒绝后续评估 | 都采用失败关闭，对方覆盖面更广 |
-| 审计与可追溯 | 有界内存事件队列；可选追加写 JSONL（无哈希链、无签名、不 fsync） | SHA-256 链式审计日志、Ed25519 决策回执、nonce 一次性消费 | **对方明显更强**；本项目的追加写日志只能支撑本机事后核对 |
-| 身份与角色 | 无 | 文件落盘凭证 + evaluator/observer/administrator 角色 | 对方有；本项目定位为单用户本机 |
-| 注入检测 | 不声称有此能力 | 有正则检测，并自行声明"正则无法证明语义安全" | 都承认做不到 |
-| 评测证据 | 规则基准 + 真实模型 16 条轨迹 + 零分母披露 | 未在本文件核对范围内 | 本项目在**评测透明度**上更明确，但样本极小 |
-
-结论：**在"决定是否放行"这件事上，本项目略细；在"让决策可信、可追溯、可持久"这件事上，本项目全面落后。**把两者说成同一档产品是不诚实的。
+1. **优先修复证据盲区。** [probe.py](../agent_immunity/probe.py) 对整组调用前后各拍一次快照，普通文件只记大小和修改时间。临时文件由三个字节改成不同的三个字节，恢复原修改时间后，SHA-256 已改变，`modified` 和禁止路径失败列表仍为空。即使加入摘要，先改后还原仍可能漏检。建议先给明确指定的小目录提供有界内容比对，记录覆盖不完整的情况，保留不读取文件内容的选项。
+2. **明确指出契约变化。** 将输入枚举从两个选项收窄到一个时，[drill.py](../agent_immunity/drill.py) 的 `catalog_drift` 变化列表为空。[doctor.py](../agent_immunity/doctor.py) 对两版都返回 `SCHEMA_REVIEW`，没有静默判为兼容，但用户不知道删掉了哪个选项。优先报告约束收窄及受影响字段，默认避免输出可能敏感的取值。
+3. **先验证整合价值。** 用[升级清单](upgrade-checklist.md)的 `locale` 案例及一个真实外部上游，请独立维护者分别使用现有工具组合与本项目完成同一任务。记录定位耗时、误判、缺失证据、回滚是否成功。重点检查观测能否追溯到被测的策略、快照和程序版本。目前演练不能证明观测确实来自候选配置。
 
 ## 学术来源
 
@@ -63,13 +48,7 @@
 
 ## 定位建议
 
-**不建议**把"Agent 运行时安全边界"作为主定位。该表述会立即被与 Docker MCP Gateway、ContextForge、mcp-firewall 比较，而本项目在审计、身份、持久化、并发上都不占优。
-
-**建议**把主定位收窄到本项目已经具备、且在上表里无人占据的位置：
-
-> 在升级 MCP 上游之后、交付给同事之前，用离线检查发现策略失配（工具名、必填参数、类型漂移），并用副作用验收确认被拒绝的调用确实没有写文件或发请求。
-
-支撑这个定位的已有部件：`agent_immunity/doctor.py` 的离线体检、`scripts/check_dist.py` 的发行检查、[编码宿主试点](codex-time-pilot.md)记录的实机升级/回退试点。运行时拦截降级为配套能力，不再作为卖点。
+面向维护本地 MCP 工具的开发者，提供升级前的策略和业务验收。一次查看原策略与旧快照、原策略与新快照、候选策略与新快照，并区分客户端输入变化和实际观测。仅调用前的策略拒绝能保证代理没有转发该请求。文件快照无法证明没有其他副作用，网络活动需要独立接收端证据。
 
 ## 未核实与复核方法
 
@@ -81,7 +60,3 @@
 - mcp-firewall 的运行时行为未做黑盒测试，上表结论来自静态阅读。
 
 建议的复核动作：用同一组夹具（本仓库 `agent_immunity/dataset/cases.json` 的 24 条攻击调用）分别向 mcp-firewall 的 `/v1/evaluate` 与本项目 `DynamicImmunityEngine.check_call` 投递，比较决策差异。这需要为每个项目写一层薄适配器，结果应记录在单独文件，不与本项目成绩合并。
-
-## 检索噪音
-
-搜索 `mcp firewall`、`agent firewall` 会命中大量同名包（`agentguard-mcp`、`agentgate-firewall`、`agentfirewall`、`agentsec-firewall`、`cpex-lasso`，以及 npm 上的 `@vikingowl/mcp-firewall`、`@zhiwansi/mcp-firewall` 等），普遍只有 `0.1.0a1` 级版本号、无公开仓库、无文档。这些**不建议**计入竞品清单，也不建议在其上做技术判断。

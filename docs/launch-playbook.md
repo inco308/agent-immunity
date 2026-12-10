@@ -5,7 +5,7 @@
 
 ## 判断依据
 
-同一赛道里已有按层分化的成熟项目：扫描层（Snyk Agent Scan）、执行体（ToolHive、Docker MCP Gateway）、运行时安全（nono、HOL Guard）、网关平台（ContextForge）。本仓库在"决策与执行合一 + 拒绝可被副作用验收证明"这一点上有位置，但**在审计持久化、身份、并发和跨连接污点上落后**，详见[定位对照](competitive-landscape.md)。
+同一赛道里已有按层分化的成熟项目：扫描层（Snyk Agent Scan）、执行体（ToolHive、Docker MCP Gateway）、运行时安全（nono、HOL Guard）、网关平台（ContextForge）。多个开源项目已经实现代理内拦截、契约变更检查或副作用观测。本仓库优先验证把策略对照和实际观测放进一次升级验收能否节省维护时间，详见[定位对照](competitive-landscape.md)。
 
 因此下表的目标不是"变得比它们更安全"，而是"让第一次接触的人在两分钟内看见一个别处看不到的结果"。
 
