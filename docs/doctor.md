@@ -16,23 +16,29 @@ python -m agent_immunity.doctor --policy examples/policy.json
 agent-immunity-check --policy candidate.json --baseline deployed.json --json
 ```
 
-只报**放宽**：新增工具、新增能力、扩大的目录与网络目标、新增的执行白名单条目、失去检查的字段、放宽的参数与状态约束、提高的上限。撤回能力、收窄目录、删除白名单条目或参数、删除状态转移目标都不产生诊断。执行白名单条目是完整参数对象，回显等于回显命令与路径，因此只报新增条数（`count`），条目内容留在本地策略文件里。
+检查器会报告授权放宽，以及**保留同名工具却撤回读写、执行或联网能力声明**的情况。撤回声明可能让代理跳过对应检查。例如，工具从 `compute` 和 `execute` 改为仅声明 `compute` 后，代理就不再检查执行参数白名单。请核对上游实现是否已移除执行行为，并在实际宿主上复测原先被拒绝的调用。若上游仍可执行命令，应恢复对应声明和白名单。
+
+单独移除工具、撤回 `compute`、收窄目录、删除白名单条目或可选参数、删除状态转移目标都不触发该类审阅。执行白名单条目是完整参数对象，报告只给出新增条数（`count`），条目内容留在本地策略文件里。
 
 | 诊断码 | 触发条件 |
 | --- | --- |
 | `POLICY_TOOL_ADDED` | 候选策略登记了基线没有的工具，`capabilities` 列出它声明的全部能力。 |
 | `POLICY_CAPABILITIES_ADDED` | 已有工具新增了能力。 |
-| `POLICY_FILE_ROOTS_EXPANDED` | 两份策略都保留的读写能力覆盖到基线目录之外的位置，`capabilities` 列出共同声明的读写能力。 |
-| `POLICY_NETWORK_ORIGINS_EXPANDED` | 两份策略都保留 `network`，且候选的 `origins` 不是基线的子集。 |
+| `POLICY_CAPABILITIES_REMOVED` | 同名工具撤回了 `read`、`write`、`execute` 或 `network` 声明。`capabilities` 按名称排序列出撤回的这些能力。若同时新增能力，另行报告新增项。 |
+| `POLICY_FILE_ROOTS_EXPANDED` | 两份策略有共同受检的路径字段，候选策略允许访问基线目录之外的位置。 |
+| `POLICY_NETWORK_ORIGINS_EXPANDED` | 两份策略有共同受检的 URL 字段，且候选的 `origins` 不是基线的子集。 |
 | `POLICY_EXEC_ARGUMENTS_ADDED` | 两份策略都保留 `execute`，候选的 `allowed_arguments` 新增条目，`count` 为新增条数。 |
-| `POLICY_PATH_FIELDS_REDUCED` / `POLICY_URL_FIELDS_REDUCED` | 基线受检的字段在候选策略里不再是路径/URL 字段，而该字段仍可被传入、工具仍具备对应能力。字段连参数一起删除时不报。 |
+| `POLICY_PATH_FIELDS_REDUCED` / `POLICY_URL_FIELDS_REDUCED` | 参数仍可传入，但候选策略移除了原有的路径或 URL 检查。`field` 标明失去检查的参数。参数一并删除时只针对丢失的必填要求报告 `POLICY_REQUIRED_REDUCED`。 |
 | `POLICY_SENSITIVE_FIELDS_REDUCED` | 基线的 `sensitive_fields` 在候选策略里被移除，工具结果中的对应凭证不再被跟踪。运行时把策略里的名字小写后与内置名单（`password`、`api_key`、`access_token` 等九个）取并集，因此删掉内置名单里已有的名字、或只改大小写都不产生诊断。 |
-| `POLICY_PARAMETER_ADDED` / `POLICY_PARAMETER_TYPE_CHANGED` / `POLICY_REQUIRED_REDUCED` | 候选策略新增参数、改变参数类型，或不再要求某个仍存在的参数。`number` 收窄为 `integer` 属于收窄，不报。 |
+| `POLICY_PARAMETER_ADDED` / `POLICY_PARAMETER_TYPE_CHANGED` | 候选策略新增参数或改变参数类型。将 `number` 收窄为 `integer` 不触发审阅。 |
+| `POLICY_REQUIRED_REDUCED` | 基线必填参数变成可选参数或被整个删除。两种情况下，原先因缺少该参数而被拒绝的调用都可能通过。 |
 | `POLICY_STATE_CHANGED` | 基线有状态表时，工具映射到的状态名发生变化。 |
 | `POLICY_TRANSITIONS_EXPANDED` | 基线拒绝、候选允许的状态转移；基线有状态表而候选整表为空等于放行全部转移，`field` 为来源状态。 |
 | `POLICY_LIMITS_RAISED` | `max_bytes` 或 `max_secrets` 高于基线，`field` 为上限名。`max_events` 只决定内存里保留多少条事件，没有任何判定读它，因此不比较。 |
 
-比较依据是检查时宿主解析出的实际目录。迁移工作区后，即使两份策略里的相对路径相同，也可能指向旧范围以外的目录。若符号链接在部署后被改指，仅凭旧策略文件无法还原它当时指向的位置。已有工具在两份策略中都保留 `network` 时，按协议、经 IDNA 规范化的小写主机名和有效端口比较 `origins`；仅显式写出默认端口、调整顺序或删除目标都不触发。
+代理按 `path_fields` 和 `url_fields` 检查参数，即使工具只声明 `compute` 也会执行。目录扩大、网络目标增加和字段失去检查的诊断只在两份策略共同声明相关能力时附带 `capabilities`。撤回能力声明和移除字段检查可分别触发审阅。
+
+目录比较依据是检查时宿主解析出的实际目录。迁移工作区后，即使两份策略里的相对路径相同，也可能指向旧范围以外的目录。若符号链接在部署后被改指，仅凭旧策略文件无法还原它当时指向的位置。检查器按协议、经 IDNA 规范化的小写主机名和有效端口比较 `origins`。仅显式写出默认端口、调整顺序或删除目标都不触发。
 
 基线没有状态表时，任何状态名都不影响判定，候选策略加表或改状态名都只能收紧，因此不产生诊断。
 
@@ -68,7 +74,7 @@ python -m agent_immunity.doctor --policy examples/policy.json --catalog artifact
 | --- | --- | --- |
 | 0 | `pass` | 所选范围的检查通过。仅给策略时范围为 `policy`；提供目录后为 `policy_and_catalog`。 |
 | 1 | `error` | 修正无效输入、策略落在声明的可写根内、无法匹配的执行白名单条目、缺少登记工具或输入描述冲突。`POLICY_INVALID` 的 `message` 会指出具体字段或工具（例如"工具 convert_time 含不支持的字段: typo_field"），但**不回显配置取值**——版本号、参数类型、路径、限额和命令行都只报字段名，请对照策略文件自行核对。 |
-| 2 | `review` | 审阅候选策略相对基线放宽的授权（新增工具与能力、扩大的目录与网络目标、新增的执行白名单条目、失去检查的字段、放宽的参数与状态约束、提高的上限），以及上游超出自动检查范围的 schema 约束。有任何检查错误时优先返回 1。CLI 参数错误也遵循 argparse 的退出码 2。 |
+| 2 | `review` | 审阅候选策略相对基线放宽的授权、保留工具却撤回读写、执行或联网能力声明的变更，以及上游超出自动检查范围的 schema 约束。有任何检查错误时优先返回 1。CLI 参数错误也遵循 argparse 的退出码 2。 |
 
 例如，上游接受 number 时，本地只公开 integer 属于合理收窄。上游明确禁止额外属性时，本地多公开一个字段会给出 `FIELD_NOT_ACCEPTED`。上游增加必填字段会给出 `REQUIRED_MISMATCH`。枚举、嵌套对象限制、引用或组合条件会给出 `SCHEMA_REVIEW`。上游另行公开但本地未登记的工具只计入 `hidden_tools`。有限规则检查的是**本地公开输入描述**与上游声明的关系，执行白名单的取值限制另行校验。
 

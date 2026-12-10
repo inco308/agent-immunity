@@ -13,11 +13,12 @@ MESSAGES = {
     "POLICY_VERSION_UNSUPPORTED": UNSUPPORTED_VERSION_HINT,
     "POLICY_TOOL_ADDED": "候选策略新增了此工具，请核对其声明的能力。",
     "POLICY_CAPABILITIES_ADDED": "候选策略为已有工具新增了能力，请核对用途和授权边界。",
-    "POLICY_FILE_ROOTS_EXPANDED": "此工具保留的读写能力覆盖了原授权目录之外的位置，请核对两份策略的 roots 与 workspace。",
-    "POLICY_NETWORK_ORIGINS_EXPANDED": "此工具获准访问原策略范围之外的网络目标，请在本地核对两份策略的 origins。",
+    "POLICY_CAPABILITIES_REMOVED": "候选策略保留了此工具，但撤回了部分能力声明，代理可能因此跳过相应检查。请确认上游已移除对应行为。",
+    "POLICY_FILE_ROOTS_EXPANDED": "此工具仍受检查的路径字段允许原授权目录之外的位置，请核对两份策略的 roots 与 workspace。",
+    "POLICY_NETWORK_ORIGINS_EXPANDED": "此工具仍受检查的 URL 字段允许原策略范围之外的网络目标，请核对两份策略的 origins。",
     "POLICY_EXEC_ARGUMENTS_ADDED": "候选策略为保留执行能力的工具新增了执行白名单条目；条目内容不回显，请核对两份策略的 allowed_arguments。",
-    "POLICY_PATH_FIELDS_REDUCED": "候选策略不再把此字段当作路径检查，而此工具仍可读写文件、该字段仍可被传入，请核对 path_fields。",
-    "POLICY_URL_FIELDS_REDUCED": "候选策略不再把此字段当作网络目标检查，而此工具仍可联网、该字段仍可被传入，请核对 url_fields。",
+    "POLICY_PATH_FIELDS_REDUCED": "此字段仍可传入，但候选策略不再检查其路径，请核对 path_fields。",
+    "POLICY_URL_FIELDS_REDUCED": "此字段仍可传入，但候选策略不再检查其网络目标，请核对 url_fields。",
     "POLICY_SENSITIVE_FIELDS_REDUCED": "候选策略不再把此字段当作敏感字段，工具结果中的对应凭证不再被跟踪，请核对 sensitive_fields。",
     "POLICY_PARAMETER_ADDED": "候选策略为此工具新增了参数，此前因含未授权字段被拒的调用现在可能被接受。",
     "POLICY_PARAMETER_TYPE_CHANGED": "候选策略改变了此参数的类型，可接受的取值集合随之变化。",
@@ -47,7 +48,7 @@ NOT_COMPARED = [
     "策略之外的上游行为：只比较两份策略的声明",
 ]
 REVIEW_CODES = frozenset({
-    "SCHEMA_REVIEW", "POLICY_TOOL_ADDED", "POLICY_CAPABILITIES_ADDED",
+    "SCHEMA_REVIEW", "POLICY_TOOL_ADDED", "POLICY_CAPABILITIES_ADDED", "POLICY_CAPABILITIES_REMOVED",
     "POLICY_FILE_ROOTS_EXPANDED", "POLICY_NETWORK_ORIGINS_EXPANDED",
     "POLICY_EXEC_ARGUMENTS_ADDED", "POLICY_PATH_FIELDS_REDUCED", "POLICY_URL_FIELDS_REDUCED",
     "POLICY_SENSITIVE_FIELDS_REDUCED", "POLICY_PARAMETER_ADDED", "POLICY_PARAMETER_TYPE_CHANGED",
@@ -137,31 +138,37 @@ def file_roots_expanded(candidate_roots, baseline_roots):
 def tool_expansions(spec, old):
     """已有工具相对基线的放宽项，产出 (诊断码, 字段名, 能力集合, 条数)。
 
-    只报放宽：撤回能力、收窄目录、删除白名单条目都不产生诊断。
+    撤回能力声明可能让代理跳过检查。单纯收窄目录或删除白名单条目不产生诊断。
     """
     added = spec.capabilities - old.capabilities
     if added:
         yield "POLICY_CAPABILITIES_ADDED", None, added, None
+    removed = (old.capabilities - spec.capabilities) & {"read", "write", "execute", "network"}
+    if removed:
+        yield "POLICY_CAPABILITIES_REMOVED", None, removed, None
     retained = old.capabilities & spec.capabilities
+    # validate_arguments 按字段检查路径和 URL，即使工具只声明 compute 也会执行。
+    # 仅用共同声明的能力补充诊断，避免把字段检查误报为工具具有相应能力。
     file_capabilities = retained & {"read", "write"}
-    if file_capabilities and file_roots_expanded(spec.roots, old.roots):
-        yield "POLICY_FILE_ROOTS_EXPANDED", None, file_capabilities, None
-    if "network" in retained and not spec.origins.issubset(old.origins):
-        yield "POLICY_NETWORK_ORIGINS_EXPANDED", None, {"network"}, None
+    network_capabilities = retained & {"network"}
+    old_paths, paths = set(old.path_fields), set(spec.path_fields)
+    old_urls, urls = set(old.url_fields), set(spec.url_fields)
+    if old_paths & paths and file_roots_expanded(spec.roots, old.roots):
+        yield "POLICY_FILE_ROOTS_EXPANDED", None, file_capabilities or None, None
+    if old_urls & urls and not spec.origins.issubset(old.origins):
+        yield "POLICY_NETWORK_ORIGINS_EXPANDED", None, network_capabilities or None, None
     if "execute" in retained:
         # 白名单条目是完整参数对象，回显等于回显命令与路径；只报条数。
         count = len(spec.allowed_arguments - old.allowed_arguments)
         if count:
             yield "POLICY_EXEC_ARGUMENTS_ADDED", None, {"execute"}, count
     # 字段仍可被传入、却不再受对应检查时，取值交给上游自行决定。
-    if spec.capabilities & {"read", "write"}:
-        for field in sorted(set(old.path_fields) - set(spec.path_fields)):
-            if field in spec.parameters:
-                yield "POLICY_PATH_FIELDS_REDUCED", field, spec.capabilities & {"read", "write"}, None
-    if "network" in spec.capabilities:
-        for field in sorted(set(old.url_fields) - set(spec.url_fields)):
-            if field in spec.parameters:
-                yield "POLICY_URL_FIELDS_REDUCED", field, {"network"}, None
+    for field in sorted(old_paths - paths):
+        if field in spec.parameters:
+            yield "POLICY_PATH_FIELDS_REDUCED", field, file_capabilities or None, None
+    for field in sorted(old_urls - urls):
+        if field in spec.parameters:
+            yield "POLICY_URL_FIELDS_REDUCED", field, network_capabilities or None, None
     # sensitive_fields 约束的是工具结果的键；运行时把它小写后与内置名单取并集，
     # 因此只有既不在候选策略里、也不在内置名单里的名字才算失去跟踪。
     tracked = {field.lower() for field in spec.sensitive_fields} | DEFAULT_FIELDS
@@ -178,10 +185,9 @@ def tool_expansions(spec, old):
         if spec.parameters[field] != old.parameters[field] and not (
                 old.parameters[field] == "number" and spec.parameters[field] == "integer"):
             yield "POLICY_PARAMETER_TYPE_CHANGED", field, None, None
-    # 连参数一起删掉时该字段再也传不进来，属于收窄；只在字段仍可被传入时才报。
+    # 即便整个参数已删除，原来因缺少它而被拒的调用也可能通过。
     for field in sorted(set(old.required) - set(spec.required)):
-        if field in spec.parameters:
-            yield "POLICY_REQUIRED_REDUCED", field, None, None
+        yield "POLICY_REQUIRED_REDUCED", field, None, None
 
 
 def transition_expansions(old, new):
@@ -293,7 +299,7 @@ def check(policy_path, catalog_path=None, *, baseline_path=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--policy", required=True, type=Path, help="本地策略文件")
-    parser.add_argument("--baseline", type=Path, help="已验收的旧策略，用于核对候选策略相对它放宽了哪些授权")
+    parser.add_argument("--baseline", type=Path, help="已验收的旧策略，用于核对授权放宽和可能失去的检查")
     parser.add_argument("--catalog", type=Path, help="从原始上游采集的完整 tools/list 快照")
     parser.add_argument("--json", action="store_true", help="输出适合 CI 使用的 JSON")
     args = parser.parse_args(argv)
@@ -306,11 +312,11 @@ def main(argv=None):
             if report["comparison"]["status"] == "not_compared":
                 print("两份策略未能完成对比。")
             elif any(item["code"] in REVIEW_CODES for item in report["findings"]):
-                print("发现放宽的授权，详见下方审阅项。")
+                print("发现需要审阅的变更或约束，请核对下方诊断。")
             else:
-                print("在本次对比范围内未发现放宽的授权。")
-            print("对比范围：工具名、声明能力、读写目录、网络目标、执行白名单、受检字段、参数与必填、状态与转移表、三项上限；"
-                  "只报放宽，不报撤回或收窄。")
+                print("在本次对比范围内未发现需要审阅的策略变更。")
+            print("对比范围包括工具名、声明能力、读写目录、网络目标、执行白名单、受检字段、参数与必填、状态与转移表、"
+                  "max_bytes 和 max_secrets。保留工具但撤回读写、执行或联网能力声明时也需审阅。")
             print("未比较：" + "；".join(report["comparison"]["not_compared"]))
         for issue in report["findings"]:
             location = [json.dumps(issue[k], ensure_ascii=True) for k in ("tool", "field") if k in issue]
