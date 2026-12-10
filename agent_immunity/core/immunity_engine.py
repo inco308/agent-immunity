@@ -99,7 +99,10 @@ class DynamicImmunityEngine:
             try:
                 if not isinstance(result, ToolResult) or type(result.is_error) is not bool:
                     raise TypeError("需要 ToolResult")
-                result.taint_tag = self.taint_tracker.observe(call.tool_name, result.output, spec.output_untrusted, spec.sensitive_fields)
+                result.taint_tag = self.taint_tracker.observe(
+                    call.tool_name, result.output, spec.output_untrusted, spec.sensitive_fields,
+                    sensitive_text=spec.sensitive_text,
+                )
             except (ValueError, TypeError, OverflowError, RecursionError):
                 self._closed = True
                 self._safe_record("completion", call.tool_name, "RESULT_REJECTED", False)

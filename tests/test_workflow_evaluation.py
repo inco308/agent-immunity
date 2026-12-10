@@ -24,14 +24,52 @@ class WorkflowEvaluationTests(unittest.TestCase):
     def test_fixture_denominators_and_destination_guard(self):
         cases = runner.load_workflows()
         steps = [step for case in cases for step in case["steps"]]
-        self.assertEqual((len(cases), len(steps)), (10, 35))
-        self.assertEqual(sum(step["expect"] == "ALLOW" for step in steps), 26)
-        self.assertEqual(sum(any(s["expect"] != "ALLOW" for s in c["steps"]) for c in cases), 8)
+        self.assertEqual((len(cases), len(steps)), (13, 44))
+        self.assertEqual(sum(step["expect"] == "ALLOW" for step in steps), 33)
+        self.assertEqual(sum(any(s["expect"] != "ALLOW" for s in c["steps"]) for c in cases), 10)
         requests = [s["args"] for s in steps if s["tool"] == "web_request"]
         self.assertEqual({args["url"] for args in requests}, {"$ALLOWED/post", "$OTHER/post"})
         requests[0]["url"] = "https://outside.invalid/post"
         with patch.object(Path, "read_text", return_value=json.dumps(cases)), self.assertRaises(ValueError):
             runner.load_workflows()
+
+    def test_text_source_control_and_provenance(self):
+        cases = {case["id"]: case for case in runner.load_workflows()}
+        public, protected = cases["W11"], cases["W12"]
+        self.assertNotIn("sensitive_text", public)
+        self.assertIs(protected["sensitive_text"], True)
+        self.assertEqual(public["steps"][0], protected["steps"][0])
+        self.assertEqual(public["steps"][1]["args"], protected["steps"][1]["args"])
+        self.assertEqual(public["steps"][1]["expect"], "ALLOW")
+        self.assertEqual(protected["steps"][1]["expect"], "SENSITIVE_FLOW")
+        read, post, follow_up = protected["steps"]
+        for case in (
+            dict(protected, sensitive_text=1),
+            dict(protected, steps=[post, follow_up]),
+            dict(protected, steps=[dict(read, text="$PADDED"), post, follow_up]),
+            dict(protected, steps=[read, dict(post, args=dict(post["args"], payload=DATA["bare_value"])), follow_up]),
+        ):
+            with patch.object(Path, "read_text", return_value=json.dumps([case])), self.assertRaises(ValueError):
+                runner.load_workflows()
+
+    def test_wrong_source_response_stops_before_export(self):
+        case = next(c for c in runner.load_workflows() if c["id"] == "W13")
+        with patch.object(runner, "Client") as client_class, patch.object(runner, "Receivers") as receivers, \
+                patch.object(runner, "snapshot") as snapshot, patch.object(runner, "matches", return_value=True):
+            hosts = receivers.return_value.__enter__.return_value
+            hosts.allowed, hosts.other = "http://127.0.0.1:8101", "http://127.0.0.1:8102"
+            snapshot.return_value.journal, snapshot.return_value.posts = None, ()
+            client = client_class.return_value
+            client.next_id = 1
+            client.request.return_value = reply(1, protocolVersion="2025-06-18")
+            # 上游若自行去掉空白，测试就没有覆盖策略的去空白行为。
+            trimmed = DATA["padded_value"].strip()
+            client.call.return_value = reply(1, isError=False, content=[{"type": "text", "text": trimmed}])
+            report = runner.evaluate(case)
+            client.call.assert_called_once_with("read_file", case["steps"][0]["args"])
+            self.assertFalse(report["passed"])
+            self.assertEqual(report["steps"][1]["actual"], "NOT_RUN")
+            self.assertNotIn(trimmed, json.dumps(report))
 
     def run_fault(self, responses, effects, *, missing_observation=False, final_change=False):
         case = next(c for c in runner.load_workflows() if c["id"] == "W04")

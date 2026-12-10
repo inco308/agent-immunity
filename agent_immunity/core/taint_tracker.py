@@ -323,9 +323,27 @@ class TaintTracker:
         # 只排除新凭证候选，不跳过整个字段或对象；后续已知凭证扫描仍执行。
         return {value for value in found if not is_redaction_marker(value)}
 
-    def observe(self, tool_name, output, untrusted=True, sensitive_fields=()):
+    @staticmethod
+    def _text_secrets(output):
+        """只读取已声明来源的顶层 MCP 文本块，避免递归匹配同名元数据。"""
+        if not isinstance(output, dict) or not isinstance(output.get("content"), list):
+            raise TrackingLimit("敏感文本来源缺少 content 列表")
+        for block in output["content"]:
+            if not isinstance(block, dict) or not isinstance(block.get("type"), str):
+                raise TrackingLimit("敏感文本来源的内容块格式无效")
+            if block["type"] != "text":
+                continue
+            if not isinstance(block.get("text"), str):
+                raise TrackingLimit("敏感文本来源的文本块格式无效")
+            value = block["text"].strip()
+            if value and not is_redaction_marker(value):
+                yield value
+
+    def observe(self, tool_name, output, untrusted=True, sensitive_fields=(), *, sensitive_text=False):
         self._check_size(output)
         found = self._extract(output, sensitive_fields)
+        if sensitive_text:
+            found.update(self._text_secrets(output))
         if any(len(x.encode("utf-8")) > 4096 for x in found) or len(self._secrets | found) > self.max_secrets:
             # 不能悄悄逐出旧凭证，否则会重新放行旧数据。
             raise TrackingLimit("凭证跟踪容量耗尽，需要结束会话")
@@ -343,16 +361,20 @@ class TaintTracker:
             variants |= secret_variants(secret)
         # 归一化删除空白后，过短的比对单元容易撞上普通文本，只对较长变体启用。
         matched = {variant for variant in variants if len(variant) >= MIN_NORMALIZED}
-        short = [secret for secret in self._secrets if len(normalize(secret)) < MIN_NORMALIZED]
+        long_secrets = [secret for secret in self._secrets if len(normalize(secret)) >= MIN_NORMALIZED]
         unverified = False
         for text in candidate_texts(arguments):
-            if any(secret in text for secret in short):
+            # 组合字符可能与凭证末尾合并，归一化前先核对连续原文。
+            if any(secret in text for secret in self._secrets):
                 return True
             if not matched:
                 continue
             try:
-                for form in decoded_forms(text):
-                    if any(variant in normalize(form) for variant in matched):
+                for index, form in enumerate(decoded_forms(text)):
+                    if index and any(secret in form for secret in long_secrets):
+                        return True
+                    folded = normalize(form)
+                    if any(variant in folded for variant in matched):
                         return True
             except UnverifiedPayload:
                 # 一段文本没检查完不能掩盖另一段文本里已经确认的凭证：继续扫描其余文本，

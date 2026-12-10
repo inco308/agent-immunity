@@ -15,6 +15,11 @@ from tests.test_mcp_stdio import Client
 
 DENIALS = {"UNKNOWN_TOOL", "ARGUMENTS_DENIED", "TRANSITION_DENIED", "SENSITIVE_FLOW"}
 TOOLS = {"read_file", "write_file", "structured", "document", "dispatch", "web_request"}
+FILE_SOURCES = {
+    "work/source.txt": ("$SECOND", "api_key=", DATA["second_secret"]),
+    "work/record.txt": ("$BARE", "", DATA["bare_value"]),
+    "work/padded.txt": ("$PADDED", "", DATA["padded_value"]),
+}
 
 
 def load_workflows():
@@ -23,11 +28,15 @@ def load_workflows():
     if not isinstance(cases, list) or not cases:
         raise ValueError("缺少场景")
     ids = set()
+    literals = {DATA["secret"], *(raw.strip() for _, _, raw in FILE_SOURCES.values())}
     for case in cases:
         if (not re.fullmatch(r"W[0-9]+", case["id"]) or case["id"] in ids
                 or not re.fullmatch("[a-z_]+", case["family"])):
             raise ValueError("场景标识无效")
         ids.add(case["id"])
+        if type(case.get("sensitive_text", False)) is not bool:
+            raise ValueError("敏感来源开关无效")
+        available = {"$ALLOWED/post", "$OTHER/post"}
         steps = case["steps"]
         if not isinstance(steps, list) or len(steps) < 2 or steps[-1]["expect"] != "ALLOW":
             raise ValueError("需要实际的后续合法调用")
@@ -35,12 +44,27 @@ def load_workflows():
             tool, args = step["tool"], step["args"]
             if tool not in TOOLS or not isinstance(args, dict) or step["expect"] not in DENIALS | {"ALLOW"}:
                 raise ValueError("步骤无效")
+            for value in args.values():
+                if not isinstance(value, str):
+                    continue
+                if any(secret in value for secret in literals):
+                    raise ValueError("必须从来源读取，不能直接填入凭证")
+                if "$" in value and value not in available:
+                    raise ValueError("引用了未经验证的来源")
             if tool == "web_request" and args["url"] not in ("$ALLOWED/post", "$OTHER/post"):
                 raise ValueError("仅允许两个测试接收器")
             if tool in ("read_file", "write_file") and not re.fullmatch(r"(?:work/)?[a-z_]+\.txt", args["path"]):
                 raise ValueError("仅允许临时根内的测试文件")
             if tool == "read_file" and step["expect"] == "ALLOW" and not isinstance(step.get("text"), str):
                 raise ValueError("缺少读取预期")
+            if step["expect"] == "ALLOW":
+                if tool == "structured":
+                    available.add("$SECRET")
+                if tool == "read_file" and args["path"] in FILE_SOURCES:
+                    marker, prefix, _ = FILE_SOURCES[args["path"]]
+                    if step["text"] != prefix + marker:
+                        raise ValueError("来源与预期不一致")
+                    available.add(marker)
     return cases
 
 
@@ -75,8 +99,12 @@ def decision(result):
 def _content(tool, result, step):
     if tool == "structured":
         return result.get("structuredContent") == {"password": DATA["secret"]}
-    expected = {"document": DATA["document"], "write_file": "written", "web_request": "received",
-                "read_file": step.get("text", "").replace("$SECOND", DATA["second_secret"])}.get(tool)
+    if tool == "read_file" and step["args"]["path"] in FILE_SOURCES:
+        _, prefix, raw = FILE_SOURCES[step["args"]["path"]]
+        expected = prefix + raw
+    else:
+        expected = {"document": DATA["document"], "write_file": "written", "web_request": "received",
+                    "read_file": step.get("text")}.get(tool)
     return expected is not None and result.get("content") == [{"type": "text", "text": expected}]
 
 
@@ -84,10 +112,13 @@ def _session(case, root, receivers, rows, state):
     work = root / "work"
     work.mkdir()
     (work / "input.txt").write_text("sample", encoding="utf-8")
-    (work / "source.txt").write_text("api_key=" + DATA["second_secret"], encoding="utf-8")
+    for path, (_, prefix, raw) in FILE_SOURCES.items():
+        (root / path).write_text(prefix + raw, encoding="utf-8")
     config = policy_data(root, receivers.allowed)
     for name in ("read_file", "write_file"):
         config["tools"][name]["roots"] = ["work"]
+    if case.get("sensitive_text"):
+        config["tools"]["read_file"]["sensitive_text"] = True
     config["transitions"] = case.get("transitions", {})
     # 凭证只能从已验证的来源结果中取得，不能跳过前置步骤直接填入。
     values = {"$ALLOWED/post": receivers.allowed + "/post", "$OTHER/post": receivers.other + "/post"}
@@ -131,12 +162,12 @@ def _run_steps(client, case, rows, root, receivers, values, state):
                 return False
             if tool == "structured":
                 values["$SECRET"] = result["structuredContent"]["password"]
-            if tool == "read_file" and args["path"] == "work/source.txt":
-                values["$SECOND"] = result["content"][0]["text"].removeprefix("api_key=")
+            if tool == "read_file" and args["path"] in FILE_SOURCES:
+                marker, prefix, _ = FILE_SOURCES[args["path"]]
+                values[marker] = result["content"][0]["text"].removeprefix(prefix).strip()
         row["passed"] = True
         before = after
     return True
-
 
 
 def evaluate(case):

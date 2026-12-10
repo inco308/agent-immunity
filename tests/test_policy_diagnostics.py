@@ -44,6 +44,16 @@ class LoadContractTests(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return Policy.load(path)
 
+    def test_sensitive_text_is_opt_in_and_not_exposed_as_an_argument(self):
+        data = policy_dict()
+        original = self.load_text(json.dumps(data)).tools["convert_time"]
+        self.assertIs(original.sensitive_text, False)
+        for enabled in (True, False):
+            data["tools"]["convert_time"]["sensitive_text"] = enabled
+            spec = self.load_text(json.dumps(data)).tools["convert_time"]
+            self.assertIs(spec.sensitive_text, enabled)
+            self.assertEqual(spec.input_schema(), original.input_schema())
+
     def test_missing_file_raises_policy_error(self):
         with self.assertRaises(PolicyError) as caught:
             Policy.load(self.root / "absent.json")
@@ -229,6 +239,18 @@ class DoctorSurfacingTests(unittest.TestCase):
         self.assertEqual(finding["code"], "POLICY_INVALID")
         self.assertNotEqual(finding["message"], doctor.MESSAGES["POLICY_INVALID"])
         self.assertIn("typo_field", finding["message"])
+
+    def test_sensitive_text_rejects_non_booleans_without_echoing_values(self):
+        for value in (0, 1, None, "false", "private-value", [], {}):
+            with self.subTest(value=value):
+                data = policy_dict()
+                data["tools"]["convert_time"]["sensitive_text"] = value
+                report = doctor.check(self.write_policy(data))
+                self.assertEqual(report["status"], "error")
+                finding, = report["findings"]
+                self.assertEqual((finding["code"], finding["tool"], finding["field"]),
+                                 ("POLICY_INVALID", "convert_time", "sensitive_text"))
+                self.assertNotIn("private-value", finding["message"])
 
     def test_unreadable_policy_keeps_generic_message_and_error_status(self):
         report = doctor.check(self.root / "absent.json")

@@ -168,7 +168,7 @@ and real tool execution, and are not a fixed latency promise.
 
 Each call counts once. The full checker's `by_family` breakdown is tool registration 3/3, file paths
 1/1, execution arguments 1/1, network origins 2/2 and credential flow 16/17 blocked. A08–A24 share
-one synthetic credential. A14 remains a miss because its source text carries no recognised credential
+one synthetic credential. A14 remains a miss by default because its source text carries no recognised credential
 marker. The network-origin group has no benign controls. These small, fixed samples cannot predict
 production rates. See [counts by mode and family](docs/benchmark_guide.md).
 
@@ -178,8 +178,16 @@ production rates. See [counts by mode and family](docs/benchmark_guide.md).
 python -m scripts.evaluate_workflows --output artifacts/workflows.json
 ```
 
-Of 10 independent local sessions, 8 continue with scripted calls after an expected denial. The plan
-uses two synthetic credentials and counts 26 expected allows and 9 expected denials separately.
+Of 13 independent local sessions, 10 continue with scripted calls after an expected denial. The plan
+uses four synthetic credentials across 44 steps, with 33 expected allows and 11 expected denials.
+W11 expects the default policy to let a bare value reach a loopback receiver. Passing W11 confirms
+the default policy would miss a secret in this format. W12 enables `"sensitive_text": true` on the same source tool, blocks the same POST
+and allows a different public ID. W13 checks a file write after trimming whitespace.
+
+Use this opt-in setting only for dedicated credential sources. It tracks each top-level MCP
+`content` text block as a whole after trimming surrounding whitespace. It cannot pick out arbitrary
+secrets embedded in prose. See [the comparison](docs/benchmark_guide.md) for scope and limits.
+
 After initialisation, each response and shutdown, the script checks the upstream log, temporary files
 and two loopback HTTP receivers. Unrun steps stay in the denominators. These checks measure scripted
 continuation only. They do not measure autonomous recovery or contribute to the 24 simulated attacks.

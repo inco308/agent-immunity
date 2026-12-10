@@ -22,6 +22,7 @@ MESSAGES = {
     "POLICY_PATH_FIELDS_REDUCED": "此字段仍可传入，但候选策略不再检查其路径，请核对 path_fields。",
     "POLICY_URL_FIELDS_REDUCED": "此字段仍可传入，但候选策略不再检查其网络目标，请核对 url_fields。",
     "POLICY_SENSITIVE_FIELDS_REDUCED": "候选策略不再把此字段当作敏感字段，工具结果中的对应凭证不再被跟踪，请核对 sensitive_fields。",
+    "POLICY_SENSITIVE_TEXT_DISABLED": "候选策略关闭了对该工具顶层文本块的整值跟踪，请核对 sensitive_text。",
     "POLICY_PARAMETER_ADDED": "候选策略为此工具新增了参数，此前因含未授权字段被拒的调用现在可能被接受。",
     "POLICY_PARAMETER_TYPE_CHANGED": "候选策略改变了此参数的类型，可接受的取值集合随之变化。",
     "POLICY_REQUIRED_REDUCED": "候选策略不再要求此参数，此前因缺参被拒的调用现在可能被接受。",
@@ -53,7 +54,8 @@ REVIEW_CODES = frozenset({
     "SCHEMA_REVIEW", "POLICY_TOOL_ADDED", "POLICY_CAPABILITIES_ADDED", "POLICY_CAPABILITIES_REMOVED",
     "POLICY_FILE_ROOTS_EXPANDED", "POLICY_NETWORK_ORIGINS_EXPANDED",
     "POLICY_EXEC_ARGUMENTS_ADDED", "POLICY_PATH_FIELDS_REDUCED", "POLICY_URL_FIELDS_REDUCED",
-    "POLICY_SENSITIVE_FIELDS_REDUCED", "POLICY_PARAMETER_ADDED", "POLICY_PARAMETER_TYPE_CHANGED",
+    "POLICY_SENSITIVE_FIELDS_REDUCED", "POLICY_SENSITIVE_TEXT_DISABLED",
+    "POLICY_PARAMETER_ADDED", "POLICY_PARAMETER_TYPE_CHANGED",
     "POLICY_REQUIRED_REDUCED", "POLICY_STATE_CHANGED", "POLICY_TRANSITIONS_EXPANDED",
     "POLICY_LIMITS_RAISED",
 })
@@ -180,6 +182,9 @@ def tool_expansions(spec, old):
     for name, field in sorted(lost.items()):
         if name not in tracked:
             yield "POLICY_SENSITIVE_FIELDS_REDUCED", field, None, None
+    # 整块文本会先去掉首尾空白，按键提取的 text 保留原文，短值匹配并不等价。
+    if old.sensitive_text and not spec.sensitive_text:
+        yield "POLICY_SENSITIVE_TEXT_DISABLED", "sensitive_text", None, None
     for field in sorted(set(spec.parameters) - set(old.parameters)):
         yield "POLICY_PARAMETER_ADDED", field, None, None
     for field in sorted(set(spec.parameters) & set(old.parameters)):

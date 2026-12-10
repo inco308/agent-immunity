@@ -75,6 +75,8 @@ def configure(draft, destination):
               "必填", json.dumps(spec["required"], ensure_ascii=False))
         answer = input("能力 read/write/network/execute/compute（多项用逗号分隔，回车跳过）：")
         if not answer.strip():
+            if spec.get("sensitive_text"):
+                raise GuidanceError("不可跳过 --sensitive-text 指定的工具。请移除该选项后重新选择。")
             continue
         choices = [item.strip() for item in answer.split(",")]
         caps = set(choices)
@@ -88,6 +90,8 @@ def configure(draft, destination):
     print("即将保存以下授权，未设置调用顺序限制。未选工具不会登记。")
     for name, spec in tools.items():
         print(json.dumps(name, ensure_ascii=False), ", ".join(spec["capabilities"]))
+        if spec.get("sensitive_text"):
+            print("  sensitive_text 已开启。此工具每个文本块的整值都会作为凭证追踪，包括错误文本。")
     if input("确认保存请输入 YES，其他输入取消：") != "YES":
         raise GuidanceError("未确认授权。")
     # 用户可能长时间停在确认提示，保存前重新解析最终目录和授权边界。

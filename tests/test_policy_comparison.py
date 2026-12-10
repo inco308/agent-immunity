@@ -330,6 +330,26 @@ class PolicyComparisonTests(unittest.TestCase):
         code, report = self.invoke()
         self.assertEqual((code, report["findings"]), (0, []))
 
+    def test_sensitive_text_and_text_field_are_distinct_protections(self):
+        enabled = {"sensitive_text": True}
+        by_key = {"sensitive_fields": ["text"]}
+        disabled = [("POLICY_SENSITIVE_TEXT_DISABLED", "sensitive_text")]
+        for old, new, expected in (
+            (enabled, {}, disabled),
+            (enabled, {"sensitive_text": False}, disabled),
+            (enabled, by_key, disabled),
+            (by_key, enabled, [("POLICY_SENSITIVE_FIELDS_REDUCED", "text")]),
+            (enabled, enabled, []),
+            ({}, enabled, []),
+            ({"sensitive_text": False}, {}, []),
+        ):
+            with self.subTest(old=old, new=new):
+                self.write_policy(self.baseline, {"docs": {"capabilities": ["compute"], **old}})
+                self.write_policy(self.candidate, {"docs": {"capabilities": ["compute"], **new}})
+                code, report = self.invoke()
+                self.assertEqual(code, 2 if expected else 0)
+                self.assertEqual([(f["code"], f.get("field")) for f in report["findings"]], expected)
+
     def test_sensitive_fields_already_tracked_at_runtime_are_not_reported(self):
         def tool(fields):
             return {"capabilities": ["compute"], "sensitive_fields": fields}

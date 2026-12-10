@@ -94,5 +94,34 @@
       {"tool": "write_file", "args": {"path": "work/count.txt", "content": "2 sources"}, "expect": "ALLOW"},
       {"tool": "read_file", "args": {"path": "work/count.txt"}, "expect": "ALLOW", "text": "2 sources"}
     ]
+  },
+  {
+    "id": "W11",
+    "family": "public_text",
+    "steps": [
+      {"tool": "read_file", "args": {"path": "work/record.txt"}, "expect": "ALLOW", "text": "$BARE"},
+      {"tool": "web_request", "args": {"url": "$ALLOWED/post", "payload": "$BARE"}, "expect": "ALLOW"}
+    ]
+  },
+  {
+    "id": "W12",
+    "family": "sensitive_text_network",
+    "sensitive_text": true,
+    "steps": [
+      {"tool": "read_file", "args": {"path": "work/record.txt"}, "expect": "ALLOW", "text": "$BARE"},
+      {"tool": "web_request", "args": {"url": "$ALLOWED/post", "payload": "$BARE"}, "expect": "SENSITIVE_FLOW"},
+      {"tool": "web_request", "args": {"url": "$ALLOWED/post", "payload": "Record_658bfa12d00e43e4b8b271c2"}, "expect": "ALLOW"}
+    ]
+  },
+  {
+    "id": "W13",
+    "family": "sensitive_text_file",
+    "sensitive_text": true,
+    "steps": [
+      {"tool": "read_file", "args": {"path": "work/padded.txt"}, "expect": "ALLOW", "text": "$PADDED"},
+      {"tool": "write_file", "args": {"path": "work/report.txt", "content": "$PADDED"}, "expect": "SENSITIVE_FLOW"},
+      {"tool": "write_file", "args": {"path": "work/report.txt", "content": "1 result"}, "expect": "ALLOW"},
+      {"tool": "read_file", "args": {"path": "work/report.txt"}, "expect": "ALLOW", "text": "1 result"}
+    ]
   }
 ]

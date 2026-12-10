@@ -57,6 +57,36 @@ class InteractiveTests(unittest.TestCase):
             self.assertEqual(prompt.call_count, len(answers))
             self.assertEqual(check(self.output, self.catalog)["status"], "pass")
 
+    def test_sensitive_text_requires_explicit_selection_and_confirmation(self):
+        self.write_catalog(tool("lookup"), tool("vault", "path"))
+        args = ["init", "--catalog", str(self.catalog), "--output", str(self.output),
+                "--sensitive-text", "vault"]
+        with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+            for extra in (["--tool", "lookup"], ["--sensitive-text", "vault"],
+                          ["--sensitive-text", "private-unknown"]):
+                self.assertEqual(main(args + extra), 1)
+                self.assertFalse(self.output.exists())
+            self.assertNotIn("private-unknown", err.getvalue())
+            with patch("builtins.input", side_effect=["workspace", "compute", ""]):
+                self.assertEqual(main([*args, "--interactive"]), 1)
+                self.assertFalse(self.output.exists())
+            with patch("builtins.input", side_effect=["workspace", "compute", "read", "path", "files", "YES"]):
+                self.assertEqual(main([*args, "--interactive"]), 0)
+        self.assertIn("sensitive_text", out.getvalue())
+        tools = Policy.load(self.output).tools
+        self.assertTrue(tools["vault"].sensitive_text)
+        self.assertFalse(tools["lookup"].sensitive_text)
+
+    def test_sensitive_text_draft_grants_no_capability(self):
+        with redirect_stdout(StringIO()):
+            self.assertEqual(main(["init", "--catalog", str(self.catalog), "--output", str(self.output),
+                                   "--sensitive-text", "lookup"]), 0)
+        spec = json.loads(self.output.read_text(encoding="utf-8"))["tools"]["lookup"]
+        self.assertIs(spec["sensitive_text"], True)
+        self.assertEqual(spec["capabilities"], [])
+        with self.assertRaises(PolicyError):
+            Policy.load(self.output)
+
     def test_sorted_selection_and_multiple_boundaries(self):
         self.write_catalog(tool("skip"), tool("run", "command"), tool("copy", "src", "dst", "url", "mirror"))
         self.invoke("workspace", "read,write,network", "src,dst", "files", "url,mirror",

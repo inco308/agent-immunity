@@ -96,3 +96,13 @@ agent-immunity-check --policy examples/readonly.json --catalog examples/catalog.
 - 对选中的工具，只提取顶层的 `string`、`integer`、`number`、`boolean`、`object` 和 `array` 单一类型。缺少 `required` 时明确写入空数组。描述、默认值和示例不进入草稿。即使上游允许额外参数，本地仍拒绝未声明的字段。
 - 枚举、范围、嵌套约束、引用和联合类型无法完整表达。遇到这些情况会停止整次生成。可用 `--tool` 选择其他工具，或手工配置并核实剩余约束。诊断中的工具和字段序号按所选名称排序，从 1 开始。
 - 草稿最大 1 MiB。输出目录须已存在，目标文件须不存在。Windows 使用同目录改名，其他系统要求文件系统支持硬链接。成功退出码为 0，读取、转换或写入失败为 1，命令行用法错误为 2。
+
+## 保护专用凭证工具的文本结果
+
+若已核实某工具每次都返回单独的令牌，可在生成草稿或交互授权时显式指定来源。假设本地快照含 `read_token` 工具，可运行以下命令。
+
+```sh
+agent-immunity init --catalog catalog.json --tool read_token --sensitive-text read_token --output token-draft.json
+```
+
+`--sensitive-text` 只为该工具写入 `"sensitive_text": true`，不授予任何能力。可重复指定不同工具，每个名称必须精确匹配选中的工具。交互模式下跳过已标记工具会取消保存。确认前请检查该工具的所有文本输出，包括错误消息。通用文档读取器可能返回短词或长篇正文，导致误拦截或关闭会话。详见[文本来源与限制](architecture.md#仅为专门返回凭证的工具开启文本追踪)。

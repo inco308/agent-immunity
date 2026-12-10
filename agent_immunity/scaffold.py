@@ -108,6 +108,8 @@ def main(argv=None):
         description="默认离线生成未授权的策略草稿。使用 --interactive 可逐项确认工具能力和边界。")
     parser.add_argument("--catalog", type=Path, required=True, help="完整 tools/list 快照（UTF-8 JSON）")
     parser.add_argument("--tool", action="append", help="精确工具名，可重复指定不同工具，省略时处理全部")
+    parser.add_argument("--sensitive-text", action="append", default=[], metavar="TOOL",
+                        help="仅为指定的已选工具追踪各文本块整值。可重复指定不同工具，不授予权限")
     parser.add_argument("--interactive", action="store_true", help="逐个选择能力与边界，明确确认后生成可加载策略")
     parser.add_argument("--output", type=Path, required=True, help="新建文件，父目录须存在，不覆盖已有文件")
     args = parser.parse_args(argv)
@@ -118,6 +120,11 @@ def main(argv=None):
         return 1
     try:
         draft = make_draft(catalog, args.tool)
+        for index, name in enumerate(args.sensitive_text, 1):
+            spec = draft["tools"].get(name)
+            if spec is None or "sensitive_text" in spec:
+                raise ValueError(f"第 {index} 项 --sensitive-text 须为已选工具且不能重复")
+            spec["sensitive_text"] = True
     except ValueError as exc:
         print(f"未生成草稿。{exc}。可用 --tool 逐个选择简单工具，复杂约束请手动配置。", file=sys.stderr)
         return 1

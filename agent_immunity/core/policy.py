@@ -24,7 +24,7 @@ class UnsupportedPolicyVersion(PolicyError):
 
 TOP_LEVEL_FIELDS = {"version", "workspace", "tools", "transitions", "max_bytes", "max_secrets", "max_events"}
 TOOL_FIELDS = {"capabilities", "parameters", "required", "path_fields", "roots", "url_fields", "origins",
-               "allowed_arguments", "output_untrusted", "sensitive_fields", "state"}
+               "allowed_arguments", "output_untrusted", "sensitive_fields", "sensitive_text", "state"}
 PARAMETER_TYPES = {"string", "integer", "number", "boolean", "object", "array"}
 CAPABILITIES = {"read", "write", "network", "execute", "compute"}
 
@@ -136,6 +136,7 @@ class ToolPolicy:
     output_untrusted: bool
     sensitive_fields: tuple[str, ...]
     state: str
+    sensitive_text: bool = False
 
     def input_schema(self):
         return {"type": "object", "properties": {key: {"type": value} for key, value in self.parameters.items()}, "required": list(self.required), "additionalProperties": False}
@@ -283,10 +284,18 @@ class Policy:
             untrusted = spec.get("output_untrusted", True)
             if type(untrusted) is not bool:
                 raise PolicyError(f"工具 {name_phrase(name)} 的 output_untrusted 必须是布尔值")
+            sensitive_text = spec.get("sensitive_text", False)
+            if type(sensitive_text) is not bool:
+                raise PolicyFieldError(name, "sensitive_text", "必须是布尔值")
             state = spec.get("state", name)
             if not isinstance(state, str) or not state or state == "START":
                 raise PolicyError(f"工具 {name_phrase(name)} 的 state 必须是非空字符串且不等于 START")
-            tools[name] = ToolPolicy(caps, MappingProxyType(dict(params)), required, paths, roots, urls, frozenset(origins), frozenset(entries), untrusted, string_list(spec.get("sensitive_fields", []), "sensitive_fields"), state)
+            tools[name] = ToolPolicy(
+                caps, MappingProxyType(dict(params)), required, paths, roots, urls,
+                frozenset(origins), frozenset(entries), untrusted,
+                string_list(spec.get("sensitive_fields", []), "sensitive_fields"), state,
+                sensitive_text=sensitive_text,
+            )
         transitions = data.get("transitions", {})
         states = {"START"} | {spec.state for spec in tools.values()}
         if not isinstance(transitions, dict):

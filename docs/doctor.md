@@ -30,6 +30,7 @@ agent-immunity-check --policy candidate.json --baseline deployed.json --json
 | `POLICY_EXEC_ARGUMENTS_ADDED` | 两份策略都保留 `execute`，候选的 `allowed_arguments` 新增条目，`count` 为新增条数。 |
 | `POLICY_PATH_FIELDS_REDUCED` / `POLICY_URL_FIELDS_REDUCED` | 参数仍可传入，但候选策略移除了原有的路径或 URL 检查。`field` 标明失去检查的参数。参数一并删除时只针对丢失的必填要求报告 `POLICY_REQUIRED_REDUCED`。 |
 | `POLICY_SENSITIVE_FIELDS_REDUCED` | 基线的 `sensitive_fields` 在候选策略里被移除，工具结果中的对应凭证不再被跟踪。运行时把策略里的名字小写后与内置名单（`password`、`api_key`、`access_token` 等九个）取并集，因此删掉内置名单里已有的名字、或只改大小写都不产生诊断。 |
+| `POLICY_SENSITIVE_TEXT_DISABLED` | 基线工具开启了 `sensitive_text`，候选策略把它设为 `false` 或删除了该选项。该选项默认关闭，开启后按顶层 MCP 文本块去除首尾空白再跟踪。即使候选的 `sensitive_fields` 包含 `text`，按键提取仍保留原文，短值匹配可能改变。反过来，启用 `sensitive_text` 也无法替代嵌套对象里的 `text` 字段跟踪。 |
 | `POLICY_PARAMETER_ADDED` / `POLICY_PARAMETER_TYPE_CHANGED` | 候选策略新增参数或改变参数类型。将 `number` 收窄为 `integer` 不触发审阅。 |
 | `POLICY_REQUIRED_REDUCED` | 基线必填参数变成可选参数或被整个删除。两种情况下，原先因缺少该参数而被拒绝的调用都可能通过。 |
 | `POLICY_STATE_CHANGED` | 基线有状态表时，工具映射到的状态名发生变化。 |
