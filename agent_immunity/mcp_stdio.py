@@ -22,20 +22,33 @@ def valid_id(value):
 def error(call_id, code, message):
     return {"jsonrpc": "2.0", "id": call_id, "error": {"code": code, "message": message}}
 
-def _protected_environment(names):
-    """仅读取宿主明确指定的名称。以同一份快照生成保护值和上游环境。"""
+def protected_keys(names):
+    """配置生成与实际启动使用相同的名称规则，离线时不读取宿主环境。"""
     if type(names) not in (list, tuple):
         raise TrackingLimit("保护变量列表无效")
-    if not names:
-        return (), None
-    environment = os.environ.copy()
-    values = []
+    keys = []
+    seen = set()
     for name in names:
         if type(name) is not str or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
             raise TrackingLimit("保护变量名称无效")
         key = name.upper() if os.name == "nt" else name
+        if key in seen:
+            raise TrackingLimit("保护变量重复")
+        seen.add(key)
+        keys.append(key)
+    return keys
+
+
+def _protected_environment(names):
+    """仅读取宿主明确指定的名称。以同一份快照生成保护值和上游环境。"""
+    keys = protected_keys(names)
+    if not keys:
+        return (), None
+    environment = os.environ.copy()
+    values = []
+    for key in keys:
         if key not in environment:
-            raise TrackingLimit("保护变量未设置或重复")
+            raise TrackingLimit("保护变量未设置")
         values.append(environment.pop(key))
     return values, environment
 

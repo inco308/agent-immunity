@@ -132,6 +132,12 @@ def smoke_install(package, work):
     if (Path(fragment["command"]) != python.absolute()
             or Path(fragment["args"][-1]) != example.with_name("local_tools.py")):
         raise ValueError("只读接入示例未使用当前环境或仓库的绝对路径")
+    generated = run([proxy, "config", "--policy", example.with_name("readonly.json"),
+                     "--catalog", example.with_name("catalog.json"), "--", python,
+                     "-I", "-X", "utf8", example.with_name("local_tools.py")], stdout=subprocess.PIPE)
+    if json.loads(generated.stdout) != fragment:
+        raise ValueError("安装后的 config 命令与只读示例生成的启动配置不一致")
+    # 示例会用完全相同的参数完成真实握手、工具发现和读取。
     run([python, "-I", example])
     # ping 由代理本地应答。另起独立客户端和上游，验证首次拒绝、环境过滤与后续写入。
     run([python, "-I", REPO / "scripts" / "check_installed_proxy.py", proxy])

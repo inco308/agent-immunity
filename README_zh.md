@@ -47,7 +47,7 @@ agent-immunity demo
 
 1. 保存自己的 `tools/list` 快照。可用 [capture、probe 和 drill](docs/upgrade-checklist.md) 验证可信上游，采集所需的 SDK可通过 `python -m pip install ".[interop]"` 安装。
 2. 按[策略生成指南](docs/init.md)选择工具。例如 `agent-immunity init --catalog examples/catalog.json --tool read_file --output examples/draft.json`。默认草稿缺少权限，不能直接运行。可手工授权或用 `--interactive` 逐项确认。
-3. 用[体检工具](docs/doctor.md)检查新策略，按[客户端配置指南](docs/mcp_integration.md)替换策略路径和上游命令。移除能绕过代理的直连入口，将策略和启动文件放在写入范围之外。
+3. 用[体检工具](docs/doctor.md)检查新策略，用 `agent-immunity config` [离线生成客户端配置](docs/mcp_integration.md#从已授权的策略生成客户端配置)。只有体检通过才会输出 JSON，所有上游参数都会写入配置，请勿传入凭证。移除能绕过代理的直连入口，将策略和启动文件放在写入范围之外。
 
 ## 如何解读拒绝
 

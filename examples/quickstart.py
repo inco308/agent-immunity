@@ -9,6 +9,7 @@ HERE = Path(__file__).resolve().parent
 
 def client_config(directory):
     from agent_immunity import Policy
+    from agent_immunity.client_config import config_fragment
     from agent_immunity.doctor import check
 
     policy = directory / "readonly.json"
@@ -23,12 +24,7 @@ def client_config(directory):
     if (set(parsed.tools) != {"read_file"} or parsed.workspace != workspace
             or read.capabilities != {"read"} or read.path_fields != ("path",) or read.roots != (workspace,)):
         raise ValueError("示例仅允许在 readonly 目录使用 read_file。")
-    # 保留虚拟环境的解释器路径。解析符号链接可能会切回系统 Python。
-    python = sys.executable
-    return {"command": python, "args": [
-        "-I", "-X", "utf8", "-m", "agent_immunity.mcp_stdio", "--policy", str(policy),
-        "--", python, "-I", "-X", "utf8", str(upstream),
-    ]}
+    return config_fragment(policy, [sys.executable, "-I", "-X", "utf8", str(upstream)])
 
 
 def verify(config):

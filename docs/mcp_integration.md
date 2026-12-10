@@ -18,6 +18,30 @@ agent-immunity proxy --policy examples/policy.json -- python ../local_tools.py
 
 代理选项全部放在 `--` 之前。后面是受信上游的程序及参数，代理不经 shell 解析。上游工作目录来自策略的 `workspace`，示例中为 `examples/workspace`，所以 `../local_tools.py` 指向示例脚本。部署到客户端时建议为代理、策略、上游解释器和脚本分别指定绝对路径。
 
+### 从已授权的策略生成客户端配置
+
+激活安装了本项目的虚拟环境，在仓库根目录运行下面任意一组命令。示例生成只读服务的 `command` 和 `args`。接入自己的服务时，替换策略、快照、上游程序及其参数。
+
+**Windows PowerShell**
+
+```powershell
+$python = (Get-Command python -CommandType Application | Select-Object -First 1).Source
+$server = (Resolve-Path examples/local_tools.py).Path
+agent-immunity config --policy examples/readonly.json --catalog examples/catalog.json -- $python -I -X utf8 $server
+```
+
+**Linux / macOS**
+
+```sh
+agent-immunity config --policy examples/readonly.json --catalog examples/catalog.json -- "$(command -v python)" -I -X utf8 "$PWD/examples/local_tools.py"
+```
+
+把 JSON 放进客户端的一个新 stdio 服务条目，停用原来直连上游的条目，重连后核对工具列表。上例应只显示 `read_file`，读取 `hello.txt` 应得到 `Hello from Agent Immunity!`。
+
+- `--` 之后第一个参数必须是本机可执行文件的绝对路径。Windows 下请选择 `.exe` 或 `.com`，运行脚本时先指定解释器。脚本路径等后续参数会原样写入 JSON，相对路径以策略的 `workspace` 为准。不要传入明文凭证。需要保护的变量名用 `--protect-env NAME` 放在分隔符之前。
+- 此命令不启动上游、不读取保护变量的值，也不修改宿主配置。它检查本地声明与快照，无法确认上游实际行为、脚本是否存在或宿主环境是否齐全。代理使用当前解释器的隔离模式，须在同一环境安装项目。环境或目录改变后请重新生成。
+- 成功时退出码为 `0`，标准输出只有 JSON。体检错误返回 `1`，需人工审阅或参数错误返回 `2`。失败时不输出配置。用 `agent-immunity-check --policy examples/readonly.json --catalog examples/catalog.json` 定位工具和字段。若提示快照文件不存在，先检查当前目录与文件名。若提示 `SCHEMA_REVIEW`，请对照[体检说明](doctor.md)核实未覆盖的约束。
+
 ### 环境与重连
 
 默认情况下，上游继承代理进程的环境，启动时没有预置凭证，也不写审计文件。需要保护已知值时，由受信启动器提供专用环境变量，在上例的 `--` 前添加 `--protect-env APP_TOKEN`。每个变量只保存一个值，命令行只写名称。可重复指定不同名称，Windows 上名称不区分大小写。缺失、重复或无效的配置会让代理在启动上游前退出。

@@ -47,7 +47,7 @@ Expect `pass`, one registered tool and two hidden tools. The demo forwards two c
 
 1. Save a `tools/list` snapshot. See the [upgrade guide](docs/upgrade-checklist.md) for capture, probe and drill. Install the optional SDK for capture with `python -m pip install ".[interop]"`.
 2. [Select tools for a draft policy](docs/init.md). Try `agent-immunity init --catalog examples/catalog.json --tool read_file --output examples/draft.json`. The draft requires explicit grants before use. Edit it or use `--interactive` to review grants.
-3. [Check the new policy](docs/doctor.md) and [configure your client](docs/mcp_integration.md) with the new policy path and upstream command. Remove direct connections that bypass the proxy. Keep policy and startup files outside writable roots.
+3. [Check the new policy](docs/doctor.md) and use `agent-immunity config` to [generate a client entry offline](docs/mcp_integration.md#从已授权的策略生成客户端配置). Only a passing check produces JSON. All server arguments appear in the output, so keep credentials out of them. Remove direct connections that bypass the proxy. Keep policy and startup files outside writable roots.
 
 ## Interpreting a denial
 

@@ -61,6 +61,25 @@ REVIEW_CODES = frozenset({
 })
 
 
+def input_file_hint(option, path, error):
+    """仅报告选项和修复方法，不回显本机路径或异常内容。"""
+    if isinstance(error, FileNotFoundError):
+        return f"{option} 指定的文件不存在。请核对文件名和当前工作目录。"
+    if isinstance(error, NotADirectoryError):
+        return f"{option} 路径中的父目录无效。请核对目录层级。"
+    if isinstance(error, PermissionError):
+        # Windows 打开目录时通常报告权限错误。
+        try:
+            directory = Path(path).is_dir()
+        except OSError:
+            directory = False
+        if not directory:
+            return f"没有权限读取 {option} 指定的文件。请检查文件和父目录的访问权限。"
+    elif not isinstance(error, IsADirectoryError):
+        return f"无法读取 {option} 指定的文件。请检查文件路径和访问权限。"
+    return f"{option} 指向目录。请指定具体的 JSON 文件。"
+
+
 def read_catalog(path):
     with path.open("rb") as stream:
         data = stream.read(4 * 1024 * 1024 + 1)
@@ -266,8 +285,15 @@ def check(policy_path, catalog_path=None, *, baseline_path=None):
         record("POLICY_VERSION_UNSUPPORTED", field="version", policy_role=policy_role)
     except PolicyFieldError as error:
         record("POLICY_INVALID", error.tool, error.field, str(error), policy_role=policy_role)
-    except PolicyError as error:
-        record("POLICY_INVALID", detail=str(error), policy_role=policy_role)
+    except (PolicyError, OSError) as error:
+        # Policy.load 会把文件读取失败包装成 PolicyError。保留策略字段本身的诊断。
+        cause = error if isinstance(error, OSError) else error.__cause__
+        if isinstance(cause, OSError):
+            option, source = ("--baseline", baseline_path) if policy_role == "baseline" else ("--policy", policy_path)
+            detail = input_file_hint(option, source, cause)
+        else:
+            detail = str(error)
+        record("POLICY_INVALID", detail=detail, policy_role=policy_role)
     except INPUT_ERRORS:
         record("POLICY_INVALID", policy_role=policy_role)
     if policy is None:
@@ -298,6 +324,9 @@ def check(policy_path, catalog_path=None, *, baseline_path=None):
     if catalog_path is not None:
         try:
             catalog = read_catalog(Path(catalog_path))
+        except OSError as error:
+            record("CATALOG_INVALID", detail=input_file_hint("--catalog", catalog_path, error))
+            return report
         except INPUT_ERRORS:
             record("CATALOG_INVALID")
             return report
@@ -324,7 +353,10 @@ def main(argv=None):
     if args.json:
         print(json.dumps(report, ensure_ascii=True, sort_keys=True))
     else:
-        print(f"{report['status'].upper()}  检查范围 {report['scope']}，策略登记工具数 {report['registered_tools']}")
+        summary = f"{report['status'].upper()}  检查范围 {report['scope']}，策略登记工具数 {report['registered_tools']}"
+        if report["hidden_tools"] is not None:
+            summary += f"，隐藏工具数 {report['hidden_tools']}"
+        print(summary)
         if "comparison" in report:
             if report["comparison"]["status"] == "not_compared":
                 print("两份策略未能完成对比。")

@@ -8,7 +8,7 @@ from pathlib import Path
 from unicodedata import category
 
 from .core.policy import MAX_POLICY_BYTES, PARAMETER_TYPES, POLICY_FORMAT_VERSION
-from .doctor import ANNOTATIONS, INPUT_ERRORS, read_catalog
+from .doctor import ANNOTATIONS, INPUT_ERRORS, input_file_hint, read_catalog
 
 
 def _safe_name(name):
@@ -115,6 +115,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         catalog = read_catalog(args.catalog)
+    except OSError as error:
+        print(input_file_hint("--catalog", args.catalog, error), file=sys.stderr)
+        return 1
     except INPUT_ERRORS:
         print("无法读取完整工具目录，请核对 UTF-8 JSON、工具名唯一性和分页状态。", file=sys.stderr)
         return 1
