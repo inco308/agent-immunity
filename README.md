@@ -106,10 +106,14 @@ By default, `init` includes every tool. Add `--tool NAME` once per tool to inclu
 It accepts simple top-level parameter types, stops on unsupported complex constraints and never
 overwrites an existing file.
 
-**The draft cannot be loaded yet.** Each tool starts with `"capabilities": []` and
+**The default draft cannot be loaded yet.** Each tool starts with `"capabilities": []` and
 `"output_untrusted": true`. The workspace `"."` is the directory containing the draft.
 Verify what each tool actually does, remove tools you do not need and manually grant the minimum
-capabilities with the appropriate restrictions. Then check the edited policy against the snapshot.
+capabilities with the appropriate restrictions.
+
+To grant permissions at the prompts, add `--interactive` to the `init` command above and choose a
+new file in a trusted directory. Enter the workspace, skip unwanted tools by pressing Enter and
+type `YES` to save. Review the policy, use only a trusted upstream and check against the snapshot.
 
 ```text
 agent-immunity-check --policy draft.json --catalog catalog.json

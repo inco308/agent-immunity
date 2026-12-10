@@ -1,6 +1,6 @@
 # 从工具目录生成第一份策略
 
-`agent-immunity init` 可以省去手抄工具名、字段类型和必填项的步骤。它只读取本地快照，不启动工具，也不访问网络。**每个工具的权限都是空列表。** 代理会拒绝加载未完成的草稿。
+`agent-immunity init` 可以省去手抄工具名、字段类型和必填项的步骤。它只读取本地快照，不启动工具，也不访问网络。**默认草稿中每个工具的权限都是空列表，代理无法加载。** 可以手工编辑草稿，也可以在生成时用 `--interactive` 逐项授权。
 
 ## 只开放示例中的文件读取
 
@@ -40,6 +40,42 @@ agent-immunity-check --policy examples/draft.json --catalog examples/catalog.jso
 ```
 
 预期 `status` 为 `pass`，`registered_tools` 为 1，`hidden_tools` 为 2。编辑前运行同一命令会得到 `POLICY_INVALID`，因为草稿尚未授权。体检只核对声明，实际部署前还应[验证调用和副作用](upgrade-checklist.md)。
+
+## 交互式生成同一份只读策略
+
+核实上游行为后，可以直接运行以下命令，跳过手工编辑草稿的步骤。请在受信目录中指定新文件，命令不会覆盖已有文件。
+
+```sh
+agent-immunity init --interactive --catalog examples/catalog.json --tool read_file --output examples/readonly.json
+```
+
+依次输入以下五行，每行按一次回车。
+
+```text
+workspace
+read
+path
+.
+YES
+```
+
+第一行指定工作区，相对输出文件所在目录解析，留空默认为 `.`。本例的 `workspace` 指向 `examples/workspace`。随后按名称排序逐个询问所选工具的能力。留空跳过当前工具，多种能力用逗号分隔。
+
+| 能力 | 接下来按顺序输入的内容 |
+| --- | --- |
+| `read` 或 `write` | `path_fields` 的参数名，多个用逗号分隔。再为 `roots` 输入一个目录，本例的 `.` 表示整个工作区 |
+| `network` | `url_fields` 的参数名，多个用逗号分隔。再输入一个允许的 origin，如 `https://api.example.org` |
+| `execute` | 一个完整的 JSON 参数对象，作为唯一允许的参数组合 |
+
+执行参数会明文保存在策略文件中，请勿输入凭证。请将策略放在工具不可读写的受信目录。生成的策略不限制调用顺序，也不会自动识别未声明的行为。
+
+最后核对授权，仅输入大写 `YES` 才会保存。配置无效时需重新运行。如果用管道提供输入，请确保数据来自可信来源，按名称排序核对工具与每一行输入，并使用 UTF-8 编码。保存后可离线核对。
+
+```sh
+agent-immunity-check --policy examples/readonly.json --catalog examples/catalog.json --json
+```
+
+交互提示和离线检查都无法验证工具的真实行为。部署前请审查生成的策略，并只连接已核实、可信的上游。
 
 ## 换成自己的上游
 

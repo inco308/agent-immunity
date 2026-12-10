@@ -105,10 +105,11 @@ def _write_new(path, data):
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="agent-immunity init", allow_abbrev=False,
-        description="离线生成未授权的策略草稿。请先核对每个工具的真实行为，再填写能力和边界。")
+        description="默认离线生成未授权的策略草稿。使用 --interactive 可逐项确认工具能力和边界。")
     parser.add_argument("--catalog", type=Path, required=True, help="完整 tools/list 快照（UTF-8 JSON）")
     parser.add_argument("--tool", action="append", help="精确工具名，可重复指定不同工具，省略时处理全部")
-    parser.add_argument("--output", type=Path, required=True, help="新建的草稿文件，父目录须存在，不覆盖已有文件")
+    parser.add_argument("--interactive", action="store_true", help="逐个选择能力与边界，明确确认后生成可加载策略")
+    parser.add_argument("--output", type=Path, required=True, help="新建文件，父目录须存在，不覆盖已有文件")
     args = parser.parse_args(argv)
     try:
         catalog = read_catalog(args.catalog)
@@ -120,9 +121,27 @@ def main(argv=None):
     except ValueError as exc:
         print(f"未生成草稿。{exc}。可用 --tool 逐个选择简单工具，复杂约束请手动配置。", file=sys.stderr)
         return 1
-    data = (json.dumps(draft, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    if args.interactive:
+        from .guidance import GuidanceError, configure
+        try:
+            if sys.stdin is None:
+                raise GuidanceError("需要可用的标准输入。")
+            if args.output.exists() or args.output.is_symlink():
+                raise GuidanceError("输出文件已存在，请指定新文件。")
+            draft = configure(draft, args.output)
+        except GuidanceError as exc:
+            print(f"未保存策略。{exc}", file=sys.stderr)
+            return 1
+        except (KeyboardInterrupt, EOFError, OSError, UnicodeError):
+            print("交互中止或输入不可用，未保存策略。重定向输入须使用 UTF-8。", file=sys.stderr)
+            return 1
+    try:
+        data = (json.dumps(draft, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
+    except (ValueError, RecursionError):
+        print("无法将输入编码为有效的 UTF-8 JSON。", file=sys.stderr)
+        return 1
     if len(data) > MAX_POLICY_BYTES:
-        print("草稿超过策略的 1 MiB 大小限制，请用 --tool 缩小选择范围。", file=sys.stderr)
+        print("输出超过策略的 1 MiB 大小限制，请用 --tool 缩小选择范围。", file=sys.stderr)
         return 1
     try:
         _write_new(args.output, data)
@@ -130,8 +149,11 @@ def main(argv=None):
         print("输出文件已存在，未覆盖。请用 --output 指定新文件。", file=sys.stderr)
         return 1
     except OSError:
-        print("无法创建草稿，请检查输出目录和文件权限。", file=sys.stderr)
+        print("无法创建文件，请检查输出目录和文件权限。", file=sys.stderr)
         return 1
+    if args.interactive:
+        print(f"已保存 {len(draft['tools'])} 个工具的策略。请在部署前核对上游实际行为。")
+        return 0
     print(f"已生成 {len(draft['tools'])} 个工具的草稿，尚未授权。"
           "请核实上游行为，填写 capabilities 和对应限制，再运行 agent-immunity-check。")
     return 0

@@ -93,9 +93,11 @@ agent-immunity init --catalog catalog.json --output draft.json
 `init` 默认包含全部工具。要只保留指定工具，可为每个工具分别添加一次 `--tool NAME`。
 命令支持简单的顶层参数类型，遇到不支持的复杂约束会报错停止，也不会覆盖已有文件。
 
-**草稿还不能直接加载。** 每个工具的初始设置为 `"capabilities": []` 和 `"output_untrusted": true`。
+**默认草稿不能直接加载。** 每个工具的初始设置为 `"capabilities": []` 和 `"output_untrusted": true`。
 工作区 `"."` 指向草稿所在目录。请核实每个工具的真实行为，删除不需要的工具，手动授予最小必要权限并配置相应限制。
-编辑完成后，运行以下命令核对策略与快照。
+
+也可以在上面的 `init` 命令中加上 `--interactive`，在受信目录中指定新文件。先输入工作区，再按提示逐项授权，
+不需要的工具直接按回车跳过，最后输入大写 `YES` 保存。请只连接可信上游，审查策略后运行以下命令核对快照。
 
 ```text
 agent-immunity-check --policy draft.json --catalog catalog.json

@@ -11,7 +11,7 @@ usage: agent-immunity <command> [options]
 
 commands:
   demo   零依赖演示：经真实代理发出六次调用，验证拒绝没有产生副作用
-  init   从本地工具目录生成未授权的策略草稿，不启动上游
+  init   离线生成未授权草稿，或用 --interactive 逐项授权
   proxy  启动 MCP stdio 策略代理（未写子命令时的默认行为）
 
 examples:
@@ -42,6 +42,10 @@ def main(argv=None):
         return _with_argv(arguments[1:], demo_main)
     if command == "init":
         from .scaffold import main as init_main
+        # 重定向的授权数据约定为 UTF-8；解码失败不得把替换字符写进白名单。
+        if (argv is None and "--interactive" in arguments and isinstance(sys.stdin, io.TextIOWrapper)
+                and not sys.stdin.isatty()):
+            sys.stdin.reconfigure(encoding="utf-8", errors="strict")
         return init_main(arguments[1:])
     if command == "proxy":
         arguments = arguments[1:]

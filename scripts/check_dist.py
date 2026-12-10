@@ -90,7 +90,10 @@ def smoke_install(package, work):
             or tool["parameters"] != {"timezone": "string", "seconds": "boolean"} or tool["required"] != ["timezone"]):
         raise ValueError(f"{package.name} 的策略草稿未保留工具选择、未授权状态或输入契约")
     tool["capabilities"] = ["compute"]
-    (work / "policy.json").write_text(json.dumps(draft), encoding="utf-8")
+    run([proxy, "init", "--interactive", "--catalog", "catalog.json", "--output", "policy.json",
+         "--tool", "get_time"], input=b".\ncompute\nYES\n")
+    if json.loads((work / "policy.json").read_bytes()) != draft:
+        raise ValueError(f"{package.name} 的交互授权结果与手工配置不一致")
     checked = run([checker, "--policy", "policy.json", "--catalog", "catalog.json", "--json"], stdout=subprocess.PIPE)
     report = json.loads(checked.stdout)
     if report["status"] != "pass" or report["registered_tools"] != 1 or report["hidden_tools"] != 1:
