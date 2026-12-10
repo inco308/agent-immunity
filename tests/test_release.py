@@ -100,6 +100,7 @@ class ReleaseGateTests(unittest.TestCase):
         script = step_script("上传前复核远端附注标签")
         self.check_step(script, True)
         self.check_step(script, False, CURRENT_TAG=SHA)
+        self.check_step(script, False, CURRENT_TAG="")
         self.check_step(script, False, API_EXIT="1")
         self.check_step(script, False, CURRENT_TAG="", BUILT_TAG="")
 
@@ -171,6 +172,15 @@ class ReleaseNotesTests(unittest.TestCase):
             passed = subprocess.run(cmd, cwd=directory, capture_output=True, check=True, timeout=10)
             self.assertEqual(notes.read_bytes(), "正文\n".encode())
             self.assertEqual(passed.stdout.decode().strip(), sha256(notes.read_bytes()).hexdigest())
+
+    def test_publishers_recheck_tag_object_after_artifact_checks(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        pypi, github = workflow.split("  github-release:", 1)
+        self.assertIn("BUILT_TAG: ${{ needs.build.outputs.tag_object }}", pypi)
+        self.assertLess(pypi.index("mkdir upload"), pypi.index("- &verify-tag-object"))
+        self.assertLess(pypi.index("- &verify-tag-object"), pypi.index("pypa/gh-action-pypi-publish@"))
+        self.assertLess(github.index("复核发行说明摘要"), github.index("- *verify-tag-object"))
+        self.assertLess(github.index("- *verify-tag-object"), github.index("gh release create"))
 
     def test_both_publishers_check_dist_before_upload(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")

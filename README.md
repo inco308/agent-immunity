@@ -8,7 +8,9 @@ This checkout is a **0.3.0 developer preview**. The core uses the Python 3.10+ s
 
 ## Read your first file
 
-Run these commands from a checkout containing [examples](examples). The examples live in the repository and are excluded from distribution packages. Once installed, the example runs locally without a model, network access or client setup.
+**Already installed?** Run `agent-immunity demo` in that environment. The six-call demo works without a checkout.
+
+**For the file example**, get the matching revision of the [source repository](https://github.com/inco308/agent-immunity) and run these commands from its root. Distribution packages omit `examples/`. Once installed, the example runs without a model, network access or client setup.
 
 **Windows PowerShell**
 
@@ -46,7 +48,7 @@ agent-immunity demo
 Expect `pass`, one registered tool and two hidden tools. The demo forwards two calls and denies four. A catalog check compares declarations and cannot verify server behavior.
 
 1. Save a `tools/list` snapshot. See the [upgrade guide](docs/upgrade-checklist.md) for capture, probe and drill. Install the optional SDK for capture with `python -m pip install ".[interop]"`.
-2. [Select tools for a draft policy](docs/init.md). Try `agent-immunity init --catalog examples/catalog.json --tool read_file --output examples/draft.json`. The draft requires explicit grants before use. Edit it or use `--interactive` to review grants.
+2. [Choose a policy workflow](docs/init.md). For a draft to edit by hand, run `agent-immunity init --catalog examples/catalog.json --tool read_file --output examples/draft.json`. Grant permissions before use. For guided setup, run `agent-immunity init --interactive --catalog examples/catalog.json --tool read_file --output examples/interactive-read.json`. Both commands create a new file from the snapshot and refuse to overwrite existing files.
 3. [Check the new policy](docs/doctor.md) and use `agent-immunity config` to [generate a client entry offline](docs/mcp_integration.md#从已授权的策略生成客户端配置). Only a passing check produces JSON. All server arguments appear in the output, so keep credentials out of them. Remove direct connections that bypass the proxy. Keep policy and startup files outside writable roots.
 
 Before changing a deployed policy, use `agent-immunity-drill --candidate-policy` to [compare both policies against an upgrade](docs/upgrade-checklist.md#用候选策略复查升级). The report separates upstream changes from changes your clients will see.

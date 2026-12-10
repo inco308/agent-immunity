@@ -29,10 +29,11 @@
 import argparse
 from functools import lru_cache
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import sys
 
 from . import doctor
+from .core.policy import strict_json
 
 EXIT_CODES = {"pass": 0, "review": 2, "error": 1}
 # 合同变严会被 doctor 直接判错；这里列出的是 doctor 不会报错、
@@ -143,26 +144,34 @@ def _ignored(path, patterns):
 def load_observation_document(path):
     """读取 agent-immunity-probe 产出的完整观测文档。"""
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+        data = strict_json(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError) as exc:
         raise ValueError(f"观测文件无法读取: {Path(path).name}") from exc
-    if not isinstance(data, dict) or data.get("schema_version") != 1:
+    if not isinstance(data, dict) or type(data.get("schema_version")) is not int or data["schema_version"] != 1:
         raise ValueError("观测文件必须是 schema_version=1 的对象")
     calls = data.get("calls")
-    if not isinstance(calls, list):
-        raise ValueError("观测文件缺少 calls 列表")
+    if not isinstance(calls, list) or not calls:
+        raise ValueError("观测文件需要非空 calls 列表")
     effects = data.get("effects", [])
     if not isinstance(effects, list) or any(not isinstance(item, dict) for item in effects):
         raise ValueError("观测文件的 effects 必须是对象列表")
+    if any("truncated" not in entry for entry in effects):
+        raise ValueError("观测文件缺少快照完整性标记 truncated，请重新采集")
     return data
 
 
 def load_observations(path):
     """按调用 id 索引观测记录。"""
+    return _index_calls(load_observation_document(path)["calls"])
+
+
+def _index_calls(calls):
     indexed = {}
-    for entry in load_observation_document(path)["calls"]:
+    for entry in calls:
         if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
             raise ValueError("观测文件的每个调用都需要字符串 id")
+        if not entry["id"].strip() or entry["id"] in indexed:
+            raise ValueError("观测调用 id 必须非空且唯一")
         indexed[entry["id"]] = entry
     return indexed
 
@@ -214,7 +223,7 @@ def observation_changes(old_calls, new_calls, ignore=()):
                 break
             old_value = _value_at(old_json, path)
             new_value = _value_at(new_json, path)
-            if old_value is not _MISSING and new_value is not _MISSING and old_value != new_value:
+            if old_value is not _MISSING and new_value is not _MISSING and not _json_equal(old_value, new_value):
                 add("VALUE_CHANGED", call_id, path,
                     before=_preview(old_value), after=_preview(new_value))
     return changes
@@ -229,10 +238,10 @@ def _preview(value, limit=120):
 def load_expectations(path):
     """读取断言文件：ignore 路径列表与 expect 断言列表。"""
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+        data = strict_json(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError) as exc:
         raise ValueError(f"断言文件无法读取: {Path(path).name}") from exc
-    if not isinstance(data, dict) or data.get("version") != 1:
+    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1:
         raise ValueError("断言文件必须是 version=1 的对象")
     unknown = set(data) - {"version", "ignore", "expect", "forbid_effects", "note"}
     if unknown:
@@ -251,34 +260,63 @@ def load_expectations(path):
             raise ValueError(f"expect 第 {index + 1} 项含不支持的字段: {', '.join(sorted(extra))}")
         if not isinstance(item.get("id"), str) or not item["id"]:
             raise ValueError(f"expect 第 {index + 1} 项缺少字符串 id")
-        if "contains" in item:
-            if not isinstance(item["contains"], str):
-                raise ValueError(f"expect 第 {index + 1} 项的 contains 必须是字符串")
-        elif "decision" in item:
-            if not isinstance(item["decision"], str) or not item["decision"]:
-                raise ValueError(f"expect 第 {index + 1} 项的 decision 必须是非空字符串")
-        elif not isinstance(item.get("path"), str) or "equals" not in item:
+        if not {"contains", "decision", "equals"}.intersection(item):
             raise ValueError(f"expect 第 {index + 1} 项需要 path 与 equals、contains 或 decision")
+        for key in ("contains", "decision"):
+            if key in item and (not isinstance(item[key], str) or not item[key]):
+                raise ValueError(f"expect 第 {index + 1} 项的 {key} 必须是非空字符串")
+        if ("path" in item) != ("equals" in item) or ("path" in item and not isinstance(item["path"], str)):
+            raise ValueError(f"expect 第 {index + 1} 项需要同时指定字符串 path 和 equals")
     forbid = data.get("forbid_effects", [])
     if not isinstance(forbid, list) or any(not isinstance(item, str) or not item for item in forbid):
         raise ValueError("forbid_effects 必须是非空字符串列表")
     return {"ignore": ignore, "expect": expect, "forbid_effects": forbid}
 
 
+def _relative_effect_path(value):
+    """统一解释两种平台的快照分隔符，不依据当前机器的文件系统解析。"""
+    path = PurePosixPath(value.replace("\\", "/"))
+    if not path.parts or path.is_absolute() or PureWindowsPath(value).drive or ".." in path.parts:
+        raise ValueError("副作用路径须相对监控目录，不能指向根目录或包含父目录跳转")
+    return path
+
+
 def check_forbidden_effects(effects, forbidden):
     """副作用验收：被禁止的路径不得出现在任何一次快照差异里。"""
+    if forbidden and not effects:
+        return [{"reason": "禁止路径断言缺少文件快照，请用 --watch 重新采集观测"}]
     failures = []
+    prefixes = [_relative_effect_path(item) for item in forbidden]
     for entry in effects:
+        if (not isinstance(entry.get("root"), str) or not entry["root"]
+                or type(entry.get("truncated", False)) is not bool
+                or any(not isinstance(entry.get(k), list)
+                       or any(not isinstance(p, str) or not p for p in entry[k])
+                       for k in ("created", "modified", "removed"))):
+            failures.append({"reason": "文件快照缺少有效的监控目录或变更列表"})
+            continue
         if entry.get("truncated"):
             failures.append({"reason": "文件快照被截断，无法据此证明没有副作用",
                              "root": entry.get("root")})
             continue
         for kind in ("created", "modified", "removed"):
             for path in entry.get(kind) or []:
-                if any(path == item or path.startswith(item.rstrip("/") + "/") for item in forbidden):
+                normalized = _relative_effect_path(path)
+                if any(normalized.is_relative_to(item) for item in prefixes):
                     failures.append({"root": entry.get("root"), "path": path,
                                      "kind": kind, "reason": "被禁止的路径发生了变化"})
     return failures
+
+
+def _json_equal(left, right):
+    """JSON 数值可跨整数和浮点比较，但布尔值不能等同于 0 或 1。"""
+    if isinstance(left, bool) or isinstance(right, bool):
+        return left is right
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(_json_equal(left[k], right[k]) for k in left)
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(_json_equal(x, y) for x, y in zip(left, right, strict=True))
+    return left == right
 
 
 def check_expectations(calls, expectations):
@@ -290,11 +328,8 @@ def check_expectations(calls, expectations):
         if record is None:
             failures.append({"call": call_id, "reason": "观测里没有这个调用"})
             continue
-        if "contains" in item:
-            if item["contains"] not in (record.get("text") or ""):
-                failures.append({"call": call_id, "reason": "返回文本不含期望片段",
-                                 "expected": item["contains"]})
-            continue
+        if "contains" in item and (not isinstance(record.get("text"), str) or item["contains"] not in record["text"]):
+            failures.append({"call": call_id, "reason": "返回文本不含期望片段", "expected": item["contains"]})
         if "decision" in item:
             actual_decision = record.get("decision")
             if actual_decision is None:
@@ -303,12 +338,13 @@ def check_expectations(calls, expectations):
             elif actual_decision != item["decision"]:
                 failures.append({"call": call_id, "reason": "判定码不符",
                                  "expected": item["decision"], "actual": actual_decision})
+        if "equals" not in item:
             continue
         actual = _value_at(record.get("json"), item["path"])
         if actual is _MISSING:
             failures.append({"call": call_id, "path": item["path"], "reason": "返回里没有该路径"})
-        elif actual != item["equals"]:
-            failures.append({"call": call_id, "path": item["path"],
+        elif not _json_equal(actual, item["equals"]):
+            failures.append({"call": call_id, "path": item["path"], "reason": "返回值与期望不符",
                              "expected": _preview(item["equals"]), "actual": _preview(actual)})
     return failures
 
@@ -335,6 +371,8 @@ def _load_catalog(path, option):
 
 def run(policy_path, old_catalog_path, new_catalog_path,
         old_observations=None, new_observations=None, expectations=None, *, candidate_policy=None):
+    if new_observations is None and (old_observations is not None or expectations is not None):
+        raise ValueError("比较观测或核对断言需要 --new-observations")
     old_catalog = _load_catalog(old_catalog_path, "--old-catalog")
     new_catalog = _load_catalog(new_catalog_path, "--new-catalog")
     changes = catalog_drift(old_catalog, new_catalog)
@@ -363,8 +401,8 @@ def run(policy_path, old_catalog_path, new_catalog_path,
         spec = expectations or {"ignore": [], "expect": []}
         # 只给新版观测时做单版本断言（例如升级后核对"该被拒的确实被拒了"）。
         before = load_observations(old_observations) if old_observations is not None else {}
-        after = load_observations(new_observations)
         document = load_observation_document(new_observations)
+        after = _index_calls(document["calls"])
         # 没有升级前观测时只做单版本断言，不比较调用集合。
         observation_changes_list = (observation_changes(before, after, spec["ignore"])
                                     if old_observations is not None else [])

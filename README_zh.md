@@ -8,7 +8,9 @@
 
 ## 跑通第一次读取
 
-从含有 [examples](examples) 的仓库根目录运行。示例文件随仓库提供，安装包只提供运行时。安装完成后的示例无需模型、网络或客户端配置。
+**已安装软件包**时，在该环境直接运行 `agent-immunity demo` 即可体验六次调用，无需下载源码。
+
+**要运行文件读取示例**，请从[源码仓库](https://github.com/inco308/agent-immunity)获取对应版本，在仓库根目录执行下列命令。安装包不含 `examples/`。安装完成后的示例无需模型、网络或客户端配置。
 
 **Windows PowerShell**
 
@@ -45,8 +47,8 @@ agent-immunity demo
 
 体检应显示 `pass`、1 个已注册工具和 2 个隐藏工具。演示应转发 2 次、拒绝 4 次。快照只能核对声明，无法证明上游的实际行为。
 
-1. 保存自己的 `tools/list` 快照。可用 [capture、probe 和 drill](docs/upgrade-checklist.md) 验证可信上游，采集所需的 SDK可通过 `python -m pip install ".[interop]"` 安装。
-2. 按[策略生成指南](docs/init.md)选择工具。例如 `agent-immunity init --catalog examples/catalog.json --tool read_file --output examples/draft.json`。默认草稿缺少权限，不能直接运行。可手工授权或用 `--interactive` 逐项确认。
+1. 保存自己的 `tools/list` 快照。可用 [capture、probe 和 drill](docs/upgrade-checklist.md) 验证可信上游，采集所需的 SDK 可通过 `python -m pip install ".[interop]"` 安装。
+2. 按[策略生成指南](docs/init.md)选择一种方式。手工授权时，先运行 `agent-immunity init --catalog examples/catalog.json --tool read_file --output examples/draft.json`，补齐权限后才能使用。交互授权时，运行 `agent-immunity init --interactive --catalog examples/catalog.json --tool read_file --output examples/interactive-read.json`。两种方式都从快照新建文件，不会修改已有草稿。
 3. 用[体检工具](docs/doctor.md)检查新策略，用 `agent-immunity config` [离线生成客户端配置](docs/mcp_integration.md#从已授权的策略生成客户端配置)。只有体检通过才会输出 JSON，所有上游参数都会写入配置，请勿传入凭证。移除能绕过代理的直连入口，将策略和启动文件放在写入范围之外。
 
 替换已部署的策略前，可用 `agent-immunity-drill --candidate-policy` [对照原策略与候选策略](docs/upgrade-checklist.md#用候选策略复查升级)，分别查看上游变化和客户端可见的输入变化。

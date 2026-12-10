@@ -1,11 +1,12 @@
 # Contributing to Agent Immunity
 
-Thanks for taking a look. Agent Immunity is an experimental explicit-policy checker and MCP stdio
-proxy: a refusal here means the side effect did not happen, so the project stays conservative on
-purpose — in code, in tests, and in what it claims in writing. Issues and pull requests are welcome
-in **Chinese or English**, and maintainer replies may be in either language; the root files are in
-English so outside contributors can read them, while the deep documents under `docs/` stay Chinese
-and will not be translated.
+Agent Immunity is an experimental policy checker and MCP stdio proxy. A pre-dispatch
+denial stops forwarding. A rejected result, a completion-time audit failure or a lost
+connection can follow an actual side effect. Check the target before retrying.
+See [troubleshooting](docs/troubleshooting.md) for the response fields.
+
+Issues and pull requests are welcome in **Chinese or English**. Most detailed guides are in Chinese.
+Both [English](README.md) and [Chinese](README_zh.md) quickstarts cover local setup.
 
 ## Ground rules
 
@@ -30,18 +31,15 @@ python -X utf8 -m unittest discover -s tests -v       # suite only
 powershell -ExecutionPolicy Bypass -File .\verify.ps1  # Windows
 ```
 
-The core runtime is **standard library only** on Python 3.10+ (`dependencies = []`), so the suite
-runs from a bare interpreter with no virtual environment and no install step; a venv is fine while
-you work, but a PR that needs one to pass the core suite will be questioned. Extras stay optional —
-`python -m pip install 'mcp==1.30.0'` (the pinned `interop` extra) adds the official MCP SDK, used only
-to *capture* an upstream `tools/list` catalog.
+The core and its tests use the Python 3.10+ standard library. Use a virtual environment for
+optional integrations. Install `python -m pip install ".[interop]"` for SDK-based catalog capture
+and live probes.
 
-`verify.sh` and `verify.ps1` run the same three steps: unittest discovery, the simulated benchmark
-into `artifacts/benchmark.json`, and a `--help` smoke test of the proxy entry point. The shell
-version resolves the repository root from its own path and honours
-`PYTHON=/path/to/python3.12 ./verify.sh`. Both exit non-zero on the first failing step; a green run
-ends with `OK` from unittest, all four benchmark modes reporting no denied benign calls, and exit
-code 0. Make that pass before every PR. If you touched `interop/`, also run
+Both verification scripts run unit tests, the simulated benchmark, paired cases, multi-step MCP
+workflows and the proxy CLI help check. They stop at the first failed step. The POSIX script
+also accepts `PYTHON=/path/to/python3.12 ./verify.sh`. Check for skipped tests and inspect the
+reports under `artifacts/`. A passing run includes known limitations such as A14 and W11.
+If you touched `interop/`, also run
 `python -X utf8 interop/run_e2e.py` and the interop unit tests, from an environment built out of
 the hash-locked `interop/requirements.lock`.
 

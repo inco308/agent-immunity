@@ -94,7 +94,8 @@ jobs:
           notes_sha256=$(python -X utf8 scripts/check_release_notes.py "$version" --output "$RUNNER_TEMP/release-notes.md")
           echo "notes_sha256=$notes_sha256" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "tag_object=$(git rev-parse "refs/tags/$RELEASE_TAG")" >> "$GITHUB_OUTPUT"
+          tag_object=$(git rev-parse "refs/tags/$RELEASE_TAG")
+          echo "tag_object=$tag_object" | tee -a "$GITHUB_OUTPUT"
       - name: 安装构建前端
         run: python -m pip install build==1.6.1
       - name: 构建源码分发包及其 wheel
@@ -147,7 +148,7 @@ jobs:
       RELEASE_VERSION: ${{ needs.build.outputs.version }}
     steps:
       - name: 确认该版本尚未发布到 PyPI
-        # PyPI 对同一版本只接受一次上传，重跑不会覆盖或替换任何文件。
+        # 本工作流只在版本不存在时上传，已存在的版本需按恢复流程核对文件。
         # 先查一次索引，把"重复上传"变成一条可读说明，而不是上传时才报错。
         run: |
           status=$(curl -sS --connect-timeout 10 --max-time 30 -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/agent-immunity/$RELEASE_VERSION/json")
@@ -187,7 +188,8 @@ jobs:
         run: |
           mkdir upload
           cp dist/agent_immunity-*.whl dist/agent_immunity-*.tar.gz upload/
-      - name: 上传前复核远端附注标签
+      - &verify-tag-object
+        name: 上传前复核远端附注标签
         env:
           GH_TOKEN: ${{ github.token }}
           BUILT_TAG: ${{ needs.build.outputs.tag_object }}
@@ -195,7 +197,7 @@ jobs:
         run: |
           current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object.sha')
           if [[ -z "$BUILT_TAG" || "$current" != "$BUILT_TAG" ]]; then
-            echo "审批期间发行标签已变化，停止上传。" >&2
+            echo "远端附注标签与构建时不一致，停止当前发布步骤。" >&2
             exit 1
           fi
       - name: 发布到 PyPI（受信任发布，无令牌）
@@ -234,8 +236,9 @@ jobs:
           NOTES_SHA256: ${{ needs.build.outputs.notes_sha256 }}
         run: |
           printf '%s  %s\n' "$NOTES_SHA256" "$RUNNER_TEMP/release-notes.md" | sha256sum --check --strict
+      - *verify-tag-object
       - name: 创建 GitHub Release 并附带发行文件
-        # 只附带 wheel、sdist 与 SHA256SUMS；工作流令牌仅在本步作为环境变量使用，
+        # 只附带 wheel、sdist 与 SHA256SUMS。标签复核与创建步骤分别设置 GH_TOKEN，
         # 不会被 git 配置持久化，也不会回显。
         env:
           GH_TOKEN: ${{ github.token }}

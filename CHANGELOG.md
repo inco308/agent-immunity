@@ -20,6 +20,7 @@
 
 ### 新增
 
+- 修正升级演练中缺少监控证据、重复调用 ID 和组合断言可能误判通过的问题。发布到 GitHub Release 前再次核对构建时的附注标签对象。
 - [升级演练](docs/upgrade-checklist.md)支持 `--candidate-policy`，分别报告旧策略和候选策略的兼容性、授权差异与客户端输入变化。修复布尔字段声明导致的异常，并检查额外参数约束变化。
 - [运行时排障](docs/troubleshooting.md)新增 `agent-immunity explain CODE` 和 `agent-immunity-check --tool NAME`，区分启动失败、初始化前断连、策略隐藏和快照缺失。
 - `agent-immunity config` 可根据策略、快照和上游命令离线生成客户端启动片段。体检和草稿生成会区分文件不存在、误传目录及读取权限问题，体检文本新增隐藏工具数。

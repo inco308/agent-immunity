@@ -37,7 +37,7 @@ agent_immunity/__init__.py     __version__ = "0.3.0"
 导入包之前，工作流会核对触发引用、附注标签和检出提交，拒绝同名分支、轻量标签和不匹配的提交。
 目标提交必须已进入 `origin/main` 的历史。工作流按完整提交 SHA 查询 `ci.yml` 在 `main` 上的最新
 `push` 运行。只有该运行已完成且成功才继续。PR 或标签触发的通过记录不能替代主线结果。
-查询失败、记录缺失、正在运行或最近重跑失败时，请先检查主线 CI。上传到 PyPI 前还会核对远端附注标签对象与构建时一致，创建 GitHub Release 前再次检查提交。
+查询失败、记录缺失、正在运行或最近重跑失败时，请先检查主线 CI。上传到 PyPI 和创建 GitHub Release 前均会核对远端附注标签对象与构建时一致。即使新建标签仍指向同一提交，标签对象变化也会中止当前步骤。检查与发布并非原子操作，仍需保护发行标签。
 
 手动重跑时，工作流来源和输入必须指定同一标签。使用 GitHub CLI 可明确指定两者。
 
@@ -130,7 +130,7 @@ Environment name    pypi
 | --- | --- | --- | --- |
 | `build` | ubuntu，Python 3.12 | `contents: read`、`actions: read`、`id-token: write`、`attestations: write` | 检出标签（`fetch-depth: 0`，不持久化凭据）→ 核对主线历史和 CI → 核对标签/版本/变更记录 → `python -m build --outdir dist` → `scripts/check_dist.py dist` → 生成来源证明 → 上传 `dist` 和独立的 `release-notes` 产物 |
 | `publish-pypi` | ubuntu | `contents: read`、`id-token: write` | 查索引确认版本尚未存在 → 下载 `dist` → 核对清单和包摘要 → 只把 wheel 与 sdist 放进上传目录 → 复核远端标签 → 受信任发布到 PyPI |
-| `github-release` | ubuntu | `contents: write` | 检出标签 → 下载 `dist` 和 `release-notes` 并分别核验摘要 → `gh release create` 附带三个文件 |
+| `github-release` | ubuntu | `contents: write` | 检出标签 → 下载 `dist` 和 `release-notes` 并分别核验摘要 → 复核远端附注标签对象 → `gh release create` 附带三个文件 |
 
 几点可以直接对上代码：
 
@@ -141,20 +141,22 @@ Environment name    pypi
   元数据检查，目录里混入非发行文件会被判成无效发行。
 - **发行串行化**：`concurrency: group: release` 且 `cancel-in-progress: false`，两次发行不会交叉，已开始的
   运行也不会被新排队取消，避免"构建成功、发布被打断"。
-- **最小权限**：工作流级只有 `contents: read`，写权限逐作业追加；`github-release` 的令牌只作为 `GH_TOKEN`
-  环境变量用于最后一步，配合 `persist-credentials: false`，不会被写进 git 配置，也不会回显。
+- 写权限逐作业追加。`github-release` 在复核远端标签和创建 Release 的步骤分别设置 `GH_TOKEN`，检出时使用 `persist-credentials: false`。
 
 ## 失败与回滚
 
 先分清两种失败：**上传前**和**上传后**。分界线就是 PyPI 是否已经收到该版本。
 
-### PyPI 拒绝重复版本
+### 核对 PyPI 上的版本与文件
 
-同一版本号在 PyPI 上只接受一次上传，重跑不会覆盖、不会替换，也不会删除已有文件。`publish-pypi` 的第一步
-会先查询 PyPI 的版本接口。仅 HTTP 404 允许继续，200 表示版本已存在，其他状态、超时或网络错误都会停止上传。
+本工作流不向已有版本追加文件。`publish-pypi` 的第一步会先查询 PyPI 的版本接口。仅 HTTP 404 允许继续，200 表示版本已存在，其他状态、超时或网络错误都会停止上传。
 
 - **上传前失败**时，若只是审批、服务或网络问题，确认版本仍然不存在后可以重跑同一标签。如果需要改源码或发行说明，请走下节的修订流程，不能把修改后的文件塞进旧标签的运行。
-- **上传后失败**时，避免重新上传相同版本。若只缺 GitHub Release，下载原运行的 `dist` 和 `release-notes` 两份产物。进入 `dist` 执行 `sha256sum -c SHA256SUMS`。另在发行标签对应的干净检出中执行 `python -X utf8 scripts/check_release_notes.py 0.3.0`，将输出与下载的 `release-notes.md` 文件摘要对照。全部相同后再按下例补齐页面。
+- **上传后失败**时，避免重新上传相同版本。若只缺 GitHub Release，下载原运行的 `dist` 和 `release-notes` 两份产物，完成以下核对后再补齐页面。
+
+  1. 在产物父目录执行 `(cd dist && sha256sum --check --strict SHA256SUMS)`。对照 [PyPI 版本记录](https://pypi.org/pypi/agent-immunity/0.3.0/json) 的 `urls`，逐个核对 wheel 和源码包的文件名及 `digests.sha256`。若仅上传了其中一个文件、摘要不符或无法确认，停止补发并调查原运行。
+  2. 在发行标签对应的干净检出中执行 `python -X utf8 scripts/check_release_notes.py 0.3.0`，将输出与下载的 `release-notes.md` 文件摘要对照。
+  3. 在创建页面前执行 `gh api repos/inco308/agent-immunity/git/ref/tags/v0.3.0 --jq '.object.sha'`，核对结果与原构建版本检查步骤日志中的 `tag_object` 一致。缺少证据或对象发生变化时停止操作。
 
   ```text
   gh release create v0.3.0 \
