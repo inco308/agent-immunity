@@ -384,6 +384,7 @@ class StdioProxy:
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--policy", required=True, help="受信本地 JSON 策略")
+    parser.add_argument("--expected-policy-sha256", help="核对生效策略摘要，不符时不启动上游")
     parser.add_argument("--timeout", type=float, default=30, help="每次上游请求超时秒数")
     parser.add_argument("--output-timeout", type=float, default=5,
                         help="向客户端写出一帧的时限秒数，默认 5；超时即结束会话并回收上游")
@@ -399,6 +400,10 @@ def main():
         parser.error("需要上游命令，timeout 与 output-timeout 必须介于 0 和 300 秒")
     try:
         policy = Policy.load(args.policy)
+        if args.expected_policy_sha256 is not None:
+            from .evidence import policy_digest
+            if policy_digest(policy) != args.expected_policy_sha256:
+                parser.error("生效策略与预期摘要不符，请核对策略和工作区")
     except UnsupportedPolicyVersion:
         # 必须先于 PolicyError：版本不明的策略不能按 v1 解释，也不该报成"字段无效"。
         parser.error(f"POLICY_VERSION_UNSUPPORTED  {UNSUPPORTED_VERSION_HINT}")

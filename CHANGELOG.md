@@ -20,6 +20,7 @@
 
 ### 新增
 
+- [升级验收](docs/upgrade-checklist.md)支持 `probe --record-evidence` 和 `drill --require-evidence`，核对采集时的生效策略与会话可见工具目录。采集输出不能覆盖策略或调用清单。
 - [升级演练](docs/upgrade-checklist.md)新增顶层参数枚举变化提示。`agent-immunity-probe --watch-content` 可选用 SHA-256 补充元数据比较，扫描不完整时演练判错。
 - 修正升级演练中缺少监控证据、重复调用 ID 和组合断言可能误判通过的问题。发布到 GitHub Release 前再次核对构建时的附注标签对象。
 - [升级演练](docs/upgrade-checklist.md)支持 `--candidate-policy`，分别报告旧策略和候选策略的兼容性、授权差异与客户端输入变化。修复布尔字段声明导致的异常，并检查额外参数约束变化。

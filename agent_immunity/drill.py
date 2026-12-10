@@ -35,6 +35,7 @@ import sys
 
 from . import doctor
 from .core.policy import strict_json
+from .evidence import check_evidence
 
 EXIT_CODES = {"pass": 0, "review": 2, "error": 1}
 # 合同变严会被 doctor 直接判错；这里列出的是 doctor 不会报错、
@@ -238,6 +239,8 @@ def _index_calls(calls):
             raise ValueError("观测文件的每个调用都需要字符串 id")
         if not entry["id"].strip() or entry["id"] in indexed:
             raise ValueError("观测调用 id 必须非空且唯一")
+        if not isinstance(entry.get("shape", {}), dict):
+            raise ValueError("观测调用的 shape 必须是对象")
         indexed[entry["id"]] = entry
     return indexed
 
@@ -437,7 +440,10 @@ def _load_catalog(path, option):
 
 
 def run(policy_path, old_catalog_path, new_catalog_path,
-        old_observations=None, new_observations=None, expectations=None, *, candidate_policy=None):
+        old_observations=None, new_observations=None, expectations=None, *, candidate_policy=None,
+        require_evidence=False):
+    if require_evidence and new_observations is None:
+        raise ValueError("--require-evidence 必须同时提供 --new-observations")
     if new_observations is None and (old_observations is not None or expectations is not None):
         raise ValueError("比较观测或核对断言需要 --new-observations")
     old_catalog = _load_catalog(old_catalog_path, "--old-catalog")
@@ -445,10 +451,11 @@ def run(policy_path, old_catalog_path, new_catalog_path,
     changes = catalog_drift(old_catalog, new_catalog)
     # 缓存只活到本次演练结束，后续演练仍会读取用户最新的策略。
     load = lru_cache(maxsize=3)(doctor.Policy.load)
-    baseline, _, _ = doctor._check(policy_path, old_catalog_path, catalog=old_catalog, loader=load)
+    baseline, current, _ = doctor._check(policy_path, old_catalog_path, catalog=old_catalog, loader=load)
     upgraded, _, _ = doctor._check(policy_path, new_catalog_path, catalog=new_catalog, loader=load)
     candidate = None
     policy_changes = None
+    proposed = current
     if candidate_policy is not None:
         candidate, proposed, original = doctor._check(
             candidate_policy, new_catalog_path, baseline_path=policy_path, catalog=new_catalog,
@@ -467,13 +474,37 @@ def run(policy_path, old_catalog_path, new_catalog_path,
     if new_observations is not None:
         spec = expectations or {"ignore": [], "expect": []}
         # 只给新版观测时做单版本断言（例如升级后核对"该被拒的确实被拒了"）。
-        before = load_observations(old_observations) if old_observations is not None else {}
+        before = {}
+        evidence = {}
+        if old_observations is not None:
+            previous = load_observation_document(old_observations)
+            before = _index_calls(previous["calls"])
+            evidence["old"] = check_evidence(previous, old_catalog, current)
         document = load_observation_document(new_observations)
         after = _index_calls(document["calls"])
-        # 没有升级前观测时只做单版本断言，不比较调用集合。
-        observation_changes_list = (observation_changes(before, after, spec["ignore"])
-                                    if old_observations is not None else [])
-        failures = check_expectations(after, spec["expect"])
+        evidence["new"] = check_evidence(document, new_catalog, proposed)
+        upstream = document.get("upstream")
+        proxied = isinstance(upstream, dict) and upstream.get("proxied") is True
+        # 仅在记录有效时比较输出。工具、参数和调用顺序均会影响有状态的策略判定。
+        observation_changes_list = []
+        if old_observations is not None and all(item["status"] != "invalid" for item in evidence.values()):
+            observation_changes_list = observation_changes(before, after, spec["ignore"])
+            if all(item["status"] == "matched" for item in evidence.values()):
+                if list(before) != list(after):
+                    failures.append({"reason": "两份观测的调用集合或执行顺序不同"})
+                for key in sorted(before.keys() & after.keys()):
+                    if (before[key]["tool"] != after[key]["tool"]
+                            or not _json_equal(before[key]["arguments"], after[key]["arguments"])):
+                        failures.append({"call": key, "reason": "相同调用 ID 对应的工具或参数不同"})
+        failures.extend(check_expectations(after, spec["expect"]))
+        if not proxied and any("decision" in item for item in spec["expect"]):
+            failures.append({"reason": "观测未经过代理，不能验证策略判定码"})
+        for side, result in evidence.items():
+            label = "旧观测" if side == "old" else "新观测"
+            if result["status"] in ("invalid", "mismatch") or (require_evidence and result["status"] == "missing"):
+                failures.append({"reason": label + "：" + result["reason"]})
+            elif require_evidence and result.get("scope") != "proxy_visible":
+                failures.append({"reason": label + "必须来自使用对应策略的代理会话"})
         effect_failures = check_forbidden_effects(document.get("effects", []),
                                                   spec.get("forbid_effects", []))
         failures = failures + effect_failures
@@ -483,7 +514,8 @@ def run(policy_path, old_catalog_path, new_catalog_path,
             "expectation_failures": failures,
             "ignored_paths": spec["ignore"],
             "effects": document.get("effects", []),
-            "proxied": bool((document.get("upstream") or {}).get("proxied")),
+            "proxied": proxied,
+            "evidence": evidence,
         }
         changes = changes + observation_changes_list
         # 判定从拒绝变成放行是安全回退，必须判错而不是只提示复核。
@@ -515,6 +547,14 @@ def run(policy_path, old_catalog_path, new_catalog_path,
         not_measured.append("旧客户端的所有调用是否仍可用")
     if observation_report is not None:
         report["observations"] = observation_report
+        for side, result in observation_report["evidence"].items():
+            label = "旧观测" if side == "old" else "新观测"
+            if result["status"] != "matched":
+                not_measured.append(label + "与策略、目录的一致性未确认")
+            elif result["scope"] == "direct":
+                not_measured.append(label + "的策略执行情况（直连）")
+            else:
+                not_measured.append(label + "中代理隐藏或改写前的上游目录")
     return report
 
 
@@ -544,6 +584,7 @@ def main(argv=None):
     parser.add_argument("--new-catalog", required=True, type=Path, help="升级后的 tools/list 快照")
     parser.add_argument("--old-observations", type=Path, help="升级前的调用观测（agent-immunity-probe）")
     parser.add_argument("--new-observations", type=Path, help="升级后的调用观测（agent-immunity-probe）")
+    parser.add_argument("--require-evidence", action="store_true", help="要求每份观测与对应生效策略和代理可见目录匹配")
     parser.add_argument("--expect", type=Path, help="业务断言与忽略路径")
     parser.add_argument("--output", type=Path, help="把完整报告写入该文件")
     parser.add_argument("--json", action="store_true", help="输出适合 CI 使用的 JSON")
@@ -559,7 +600,8 @@ def main(argv=None):
         parser.error(str(error))
     try:
         report = run(args.policy, args.old_catalog, args.new_catalog,
-                     args.old_observations, args.new_observations, expectations, candidate_policy=args.candidate_policy)
+                     args.old_observations, args.new_observations, expectations, candidate_policy=args.candidate_policy,
+                     require_evidence=args.require_evidence)
     except ValueError as error:
         parser.error(str(error))
     payload = json.dumps(report, ensure_ascii=True, sort_keys=True)
@@ -600,6 +642,10 @@ def main(argv=None):
             print(f"  观测调用 {len(observations['calls'])} 个，"
                   f"忽略路径 {len(observations['ignored_paths'])} 条，"
                   f"断言失败 {len(observations['expectation_failures'])} 条")
+            for side, result in observations["evidence"].items():
+                label = "旧观测" if side == "old" else "新观测"
+                scope = {"direct": "直连目录", "proxy_visible": "代理可见目录与策略"}.get(result.get("scope"), "")
+                print(f"  {label}证据 {result['status']} {scope}".rstrip())
             for failure in observations["expectation_failures"]:
                 # 副作用类失败没有 call，用 root/kind 定位。
                 subject = " ".join(str(failure[key]) for key in ("call", "root", "path", "kind")

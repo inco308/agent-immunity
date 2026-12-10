@@ -98,7 +98,7 @@ agent-immunity-drill --policy tests/fixtures/upgrade/policy.json --candidate-pol
 
 候选模式下，旧基线错误、候选错误或业务断言失败仍会阻止通过。原策略对新快照不兼容但候选已修复时，至少要求复核。即使快照不变，客户端输入声明改变也需复核。工具不会改写或部署策略。`--output` 可以更新已有报告，但不得指向本次输入文件。没有提供候选时沿用原有两次体检。
 
-确认授权、业务结果和副作用后再切换配置，保留原策略和旧上游用于回滚。演练只比较提供的文件，无法证明观测采自指定策略，也无法证明所有旧调用仍然可用。
+确认授权、业务结果和副作用后再切换配置，保留原策略和旧上游用于回滚。第 6 步可以核对观测与策略、目录是否一致。验收范围仍限于实际运行的调用。
 
 ### 6. 业务验收（不能省略）
 
@@ -149,6 +149,30 @@ agent-immunity-drill \
 `ignore` 只对路径生效（前缀匹配也生效），用来排除时间戳、随机 id 之类每次都会变的值。断言不写"哪些字段必须存在"，只写"必须成立的值"，这样上游新增字段不会把断言弄坏——新增字段由字段差异单独报出来。
 
 人工仍要确认的是**语义**：字段没变、断言也通过，不代表业务含义没变（例如时区名从 IANA 改成别名、排序规则变化）。
+
+#### 核对观测使用的策略和目录
+
+准备切换候选策略时，建议改用下面的命令。两次采集都要使用同一份调用清单。代理会在策略的 `workspace` 中启动上游，请给上游脚本使用绝对路径。
+
+```text
+agent-immunity-probe --record-evidence --policy original.json --calls calls.json --output artifacts/old.json -- <升级前上游命令>
+agent-immunity-probe --record-evidence --policy candidate.json --calls calls.json --output artifacts/new.json -- <升级后上游命令>
+agent-immunity-drill --require-evidence --policy original.json --candidate-policy candidate.json --old-catalog artifacts/catalog-before.json --new-catalog artifacts/catalog-after.json --old-observations artifacts/old.json --new-observations artifacts/new.json --expect expectations.json --json
+```
+
+`--record-evidence` 在同一会话内先握手、列完工具，再执行调用。握手和分页共享时限。代理启动前核对实际加载的策略摘要，若策略在两次加载之间变了，代理会停止。摘要覆盖解析后的工作区和授权目录，因此把策略复制到另一台机器、改变相对路径的解析位置后可能需要重新采集。
+
+`--require-evidence` 要求提供新版观测，并逐份检查所提供的代理观测。旧观测对应原策略和旧目录，新观测对应候选策略和新目录。未指定候选时两侧均使用原策略。两份证据均匹配时，演练还核对调用 ID、顺序、工具名和参数。改用别的输入做迁移测试时，请另做单版本断言。
+
+| `observations.evidence.old` 或 `new` 的状态 | 如何处理 |
+| --- | --- |
+| `matched` | 查看 `scope`。`proxy_visible` 核对生效策略与代理可见目录；`direct` 只核对直连上游工具名和输入声明，不能满足严格模式或判定码断言 |
+| `missing` | 旧格式默认仍能使用，严格模式下判错。用 `--record-evidence` 重新采集 |
+| `invalid` / `mismatch` | 证据格式异常或与演练输入不符。即使未开启严格模式也判错 |
+
+代理会隐藏工具并重写输入声明，无法从代理观测还原原始目录。要另行核对上游目录，可去掉采集命令中的 `--policy`，使用直连模式记录证据，并单独运行不带 `--require-evidence` 的演练。两个模式都忽略目录中的文档注解，保留数组顺序。
+
+报告保留采集端、SDK、协商协议和上游自报的名称、版本。摘要不带签名，不能证明文件未被篡改、观测时间或上游程序身份。若两版上游对代理公开相同目录且策略不变，旧观测仍可能匹配。发布时应单独保存构建版本、受信运行记录和原始观测，核对实际测试的是目标版本。
 
 ### 7. 副作用验收（可自动化）
 
