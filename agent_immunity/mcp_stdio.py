@@ -1,6 +1,9 @@
 """固定 MCP 2025-06-18 工具子集的 stdio 策略代理。"""
 import argparse
+from contextlib import suppress
+import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -9,6 +12,7 @@ from . import DynamicImmunityEngine, Policy, PolicyError, ToolCall, ToolResult, 
 from .audit import AuditError, AuditLog, audit_target
 from .client_output import ClientOutput, OutputUnavailable
 from .core.policy import UNSUPPORTED_VERSION_HINT, UnsupportedPolicyVersion, canonical, strict_json
+from .core.taint_tracker import TrackingLimit
 
 VERSION = "2025-06-18"
 
@@ -18,9 +22,27 @@ def valid_id(value):
 def error(call_id, code, message):
     return {"jsonrpc": "2.0", "id": call_id, "error": {"code": code, "message": message}}
 
+def _protected_environment(names):
+    """仅读取宿主明确指定的名称。以同一份快照生成保护值和上游环境。"""
+    if type(names) not in (list, tuple):
+        raise TrackingLimit("保护变量列表无效")
+    if not names:
+        return (), None
+    environment = os.environ.copy()
+    values = []
+    for name in names:
+        if type(name) is not str or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise TrackingLimit("保护变量名称无效")
+        key = name.upper() if os.name == "nt" else name
+        if key not in environment:
+            raise TrackingLimit("保护变量未设置或重复")
+        values.append(environment.pop(key))
+    return values, environment
+
+
 class StdioProxy:
     def __init__(self, policy, command, timeout=30, input_stream=None, output_stream=None, audit=None,
-                 output_timeout=5):
+                 output_timeout=5, *, protect_env=()):
         self.policy = policy
         self.command = command
         self.timeout = timeout
@@ -31,7 +53,8 @@ class StdioProxy:
         self.output = output_stream
         self.output_timeout = output_timeout
         self.client_output = None
-        self.engine = DynamicImmunityEngine(policy, audit=audit)
+        values, self._upstream_env = _protected_environment(protect_env)
+        self.engine = DynamicImmunityEngine(policy, audit=audit, protected_values=values)
         self.messages = queue.Queue(maxsize=64)
         self.outgoing = queue.Queue(maxsize=64)
         self.process = None
@@ -262,7 +285,11 @@ class StdioProxy:
     def run(self):
         try:
             self.client_output = ClientOutput(self.output, self.output_timeout)
-            self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=self.policy.workspace, shell=False, bufsize=0, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            self.process = subprocess.Popen(
+                self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                cwd=self.policy.workspace, shell=False, bufsize=0, env=self._upstream_env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
             for source, stream in (("client", self.input), ("upstream", self.process.stdout)):
                 threading.Thread(target=self.reader, args=(source, stream), daemon=True).start()
             threading.Thread(target=self.discard_stderr, daemon=True).start()
@@ -320,18 +347,18 @@ class StdioProxy:
                         self.process.kill()
                         self.process.wait(timeout=2)
                 for stream in (self.process.stdin, self.process.stdout, self.process.stderr):
-                    try:
+                    with suppress(OSError, ValueError):
                         stream.close()
-                    except (OSError, ValueError):
-                        pass
         return self.exit_code
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--policy", required=True, help="受信本地 JSON 策略")
     parser.add_argument("--timeout", type=float, default=30, help="每次上游请求超时秒数")
     parser.add_argument("--output-timeout", type=float, default=5,
                         help="向客户端写出一帧的时限秒数，默认 5；超时即结束会话并回收上游")
+    parser.add_argument("--protect-env", action="append", metavar="NAME", default=[],
+                        help="在 -- 和上游命令之前指定专用环境变量名，装载保护值并从上游环境移除该变量，可重复")
     parser.add_argument("--audit", help="可选：把判定追加写入该 JSONL 文件；不含参数与返回值")
     parser.add_argument("--audit-max-bytes", type=int, default=None, help="审计文件大小上限，默认 8 MiB")
     parser.add_argument("--audit-max-records", type=int, default=None, help="审计记录条数上限，默认 100000")
@@ -349,7 +376,11 @@ def main():
         parser.error(f"无法加载本地策略：{error}")
     except (OSError, ValueError, TypeError, RecursionError):
         parser.error("无法加载有效的本地策略")
-    audit = None
+    try:
+        proxy = StdioProxy(policy, command, args.timeout, output_timeout=args.output_timeout,
+                           protect_env=args.protect_env)
+    except TrackingLimit:
+        parser.error("无法装载 --protect-env，请检查变量名称、取值、重复项及策略容量")
     if args.audit:
         options = {}
         if args.audit_max_bytes is not None:
@@ -358,12 +389,12 @@ def main():
             options["max_records"] = args.audit_max_records
         try:
             audit_target(args.audit, policy)
-            audit = AuditLog(args.audit, **options)
+            proxy.engine.audit = AuditLog(args.audit, **options)
         except (AuditError, ValueError) as error:
             # 启动即失败，避免运行到一半才发现审计不可用。
+            proxy.engine.close()
             parser.error(f"无法启用审计：{error}")
-    return StdioProxy(policy, command, args.timeout, audit=audit,
-                      output_timeout=args.output_timeout).run()
+    return proxy.run()
 
 if __name__ == "__main__":
     raise SystemExit(main())

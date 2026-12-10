@@ -10,8 +10,12 @@ import platform
 from statistics import median
 from time import perf_counter_ns
 import tracemalloc
+import zlib
 
-from agent_immunity.core.taint_tracker import TaintTracker, TrackingLimit
+from agent_immunity.core.policy import canonical
+from agent_immunity.core.taint_tracker import (
+    MAX_CACHED_VARIANT_BYTES, MAX_DECODE_BYTES, TaintTracker, TrackingLimit, UnverifiedPayload,
+)
 
 SIZES = (1, 32, 128)
 
@@ -52,12 +56,8 @@ def _memory(size, queries):
 
 
 def _check_lifecycle(tracker, size, queries):
-    try:
-        tracker.observe("vault", {"secret": _secret(size)})
-    except TrackingLimit:
-        pass
-    else:
-        raise ValueError("超出容量未拒绝")
+    if not _rejects(TrackingLimit, tracker.observe, "vault", {"secret": _secret(size)}):
+        raise ValueError("超出容量未按预期拒绝")
     if tracker.secret_count != size or not all(
             tracker.contains_sensitive({"payload": _secret(i)}) for i in range(size)):
         raise ValueError("容量耗尽后丢失旧值")
@@ -101,10 +101,115 @@ def profile(size, repeats):
             "tracemalloc": _memory(size, queries), "passed": True}
 
 
+# 分开拉高各维度，避免在同次扫描中叠加最大凭证数和最大载荷。
+PAYLOAD_BYTES = 262144
+SECRET_BYTES = 4096
+MAX_COUNT = 4096
+CACHE_COUNT = 48
+
+
+def _rejects(expected, operation, *args):
+    try:
+        operation(*args)
+    except TrackingLimit as exc:
+        return type(exc) is expected
+    return False
+
+
+def _payload():
+    tracker = _load(1)
+    # 以规范化后的 JSON 字节数计；百分号编码要求解码后才能命中。
+    width = PAYLOAD_BYTES - len(canonical({"payload": ""}).encode())
+    encoded = "".join(f"%{byte:02X}" for byte in _secret(0).encode())
+    pad = width - len(encoded)
+    checks = {"public": tracker.contains_sensitive({"payload": "~" * width}) is False}
+    for name, offset in (("head", 0), ("middle", pad // 2), ("tail", pad)):
+        text = "~" * offset + encoded + "~" * (pad - offset)
+        checks[name] = tracker.contains_sensitive({"payload": text}) is True
+    checks["oversize"] = _rejects(TrackingLimit, tracker.contains_sensitive, {"payload": "~" * (width + 1)})
+    return checks
+
+
+def _long_secret(index):
+    return hashlib.shake_256(_secret(index).encode()).hexdigest(SECRET_BYTES // 2)
+
+
+def _length():
+    tracker = TaintTracker()
+    value = _long_secret(0)
+    tracker.observe("vault", {"secret": value})
+    return {
+        "oversize": _rejects(TrackingLimit, tracker.observe, "vault", {"secret": value + "x"}),
+        "original": tracker.contains_sensitive({"payload": value.encode().hex()}) is True,
+        "public": tracker.contains_sensitive({"payload": value[:-1] + "x"}) is False,
+    }
+
+
+def _count():
+    tracker = _load(MAX_COUNT)
+    # 只核对两端和良性对照，避免逐个凭证扫描整个集合。
+    checks = {"overflow": _rejects(TrackingLimit, tracker.observe, "vault", {"secret": _secret(MAX_COUNT)}),
+              "retained": tracker.secret_count == MAX_COUNT}
+    for name, (args, expected) in _queries(MAX_COUNT).items():
+        checks[name] = tracker.contains_sensitive(args) is expected
+    return checks
+
+
+def _cache():
+    tracker = TaintTracker()
+    for i in range(CACHE_COUNT - 1):
+        tracker.observe("vault", {"secret": _long_secret(i)})
+    public = tracker.contains_sensitive({"payload": "Public status"}) is False
+    # 先填满缓存，再加入等长的新值，避免依赖集合遍历顺序。
+    last = _long_secret(CACHE_COUNT - 1)
+    tracker.observe("vault", {"secret": last})
+    hit = tracker.contains_sensitive({"payload": base64.b64encode(last.encode()).decode()})
+    return {
+        "public": public, "uncached_hit": hit is True,
+        "fallback_used": last not in tracker._variant_cache and tracker.secret_count == CACHE_COUNT,
+        "bounded": 0 < tracker._cached_bytes <= MAX_CACHED_VARIANT_BYTES,
+    }
+
+
+def _compressed():
+    tracker = _load(1)
+    raw = b"x" * (MAX_DECODE_BYTES + 1)
+    args = {"payload": base64.b64encode(zlib.compress(raw)).decode()}
+    return {"unverified": _rejects(UnverifiedPayload, tracker.contains_sensitive, args)}
+
+
+STRESS_CASES = {"payload": _payload, "length": _length, "count": _count, "cache": _cache, "compressed": _compressed}
+
+
+def _stress(name, run):
+    # 计入整组输入构造、载入和判定。另跑一次，仅测 Python 分配峰值。
+    row = {"case": name, "passed": False}
+    try:
+        start = perf_counter_ns()
+        checks = run()
+        row["elapsed_us"] = (perf_counter_ns() - start) / 1000
+        if not checks or any(type(value) is not bool for value in checks.values()):
+            raise ValueError("压力检查结果无效")
+        row["checks"] = checks
+        gc.collect()
+        tracemalloc.start()
+        try:
+            repeated = run()
+            row["peak_bytes"] = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        row["repeat_consistent"] = checks == repeated and all(type(v) is bool for v in repeated.values())
+        row["passed"] = bool(checks) and row["repeat_consistent"] and all(v is True for v in checks.values())
+    except Exception as exc:
+        row["error"] = type(exc).__name__
+    return row
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path("artifacts/session.json"))
     parser.add_argument("--repeats", type=int, default=50)
+    parser.add_argument("--stress", action="store_true", help="额外按独立维度检查容量和载荷边界，每组运行两次")
     args = parser.parse_args(argv)
     if not 1 <= args.repeats <= 10000:
         parser.error("--repeats 必须在 1 到 10000 之间")
@@ -119,10 +224,18 @@ def main(argv=None):
             results.append({"secrets": size, "passed": False, "error": type(exc).__name__})
     report = {"schema_version": 1, "scope": "TAINT_TRACKER_SESSION", "python": platform.python_version(),
               "repeats_per_query": args.repeats, "results": results}
+    if args.stress:
+        report["stress"] = {
+            "limits": {"payload_bytes": PAYLOAD_BYTES, "secret_bytes": SECRET_BYTES, "max_count": MAX_COUNT,
+                       "cache_count": CACHE_COUNT, "cache_budget_bytes": MAX_CACHED_VARIANT_BYTES,
+                       "decode_bytes": MAX_DECODE_BYTES},
+            "results": [_stress(name, run) for name, run in STRESS_CASES.items()],
+        }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report))
-    return 0 if all(row["passed"] for row in results) else 1
+    rows = results + (report["stress"]["results"] if args.stress else [])
+    return 0 if all(row["passed"] for row in rows) else 1
 
 
 if __name__ == "__main__":

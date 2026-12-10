@@ -170,6 +170,24 @@ python -m scripts.profile_session --repeats 75 --output artifacts/session.json
 
 首次检查包含缓存建立成本。这里只测 `TaintTracker.contains_sensitive`，不含策略校验、MCP 通信或模型推理。结果受硬件、系统负载和输入影响。变体文本的 1 MiB 预算及超出后的行为见[架构说明](architecture.md)。
 
+### 可选压力检查
+
+```sh
+python -m scripts.profile_session --stress --output artifacts/stress.json
+```
+
+加上 `--stress` 后，脚本在常规测量之外分五组检查边界。各组独立运行，不把所有上限叠加到一次调用中。
+
+| 组 | 输入与预期行为 |
+| --- | --- |
+| `payload` | 规范 JSON 恰好 262144 字节，分别识别开头、中间、末尾的百分号编码凭证，放行普通对照。再多 1 字节应触发 `TrackingLimit` |
+| `length` | 记录 4096 字节的凭证，拒绝新增 4097 字节的值，仍能识别原值的十六进制表示并放行相近公开值 |
+| `count` | 载入 4096 个短值，拒绝第 4097 个，核对数量、最早和最近的凭证及普通对照 |
+| `cache` | 载入 48 个各 4096 字节的值，变体缓存不超过 1 MiB，未缓存的最后一个值仍能通过 Base64 表示命中 |
+| `compressed` | zlib 解压后为 65537 字节，超过 65536 字节上限，必须触发 `UnverifiedPayload` |
+
+`stress.results` 中每组单独跑两次。`elapsed_us` 是第一次整组构造输入、载入和判定的总耗时，`peak_bytes` 是第二次用 `tracemalloc` 观测的 Python 分配峰值。`--repeats` 只影响常规查询。核对 `checks` 与 `repeat_consistent`，任一检查失败、两次行为不一致或出现意外异常都会使脚本非零退出。时间和内存没有通过阈值，也不能由此推算并发吞吐量或进程内存上限。
+
 ## 本机多步 stdio 流程
 
 从仓库根目录运行以下命令，报告范围为 `SCRIPTED_STDIO_LOOPBACK`。

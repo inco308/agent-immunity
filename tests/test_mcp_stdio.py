@@ -18,13 +18,18 @@ from tests.support import DATA, FIXTURES, policy, policy_data, temporary_directo
 REPO = Path(__file__).resolve().parents[1]
 
 class Client:
-    def __init__(self, root, policy, mode="normal", timeout=3, handshake=True, server=None):
+    def __init__(self, root, policy, mode="normal", timeout=3, handshake=True, server=None, *,
+                 proxy_args=(), extra_env=None):
         self.root = root
         policy_path = root / "policy.json"
         policy_path.write_text(json.dumps(policy), encoding="utf-8")
         env = dict(os.environ, PYTHONIOENCODING="utf-8")
+        env.update(extra_env or {})
         upstream = [sys.executable, "-u", str(server)] if server else [sys.executable, "-u", str(FIXTURES / "mcp_server.py"), "--root", str(root), "--mode", mode]
-        self.process = subprocess.Popen([sys.executable, "-X", "utf8", "-m", "agent_immunity.mcp_stdio", "--policy", str(policy_path), "--timeout", str(timeout), "--", *upstream], cwd=REPO, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        command = [sys.executable, "-X", "utf8", "-m", "agent_immunity.mcp_stdio",
+                   "--policy", str(policy_path), "--timeout", str(timeout), *proxy_args, "--", *upstream]
+        self.process = subprocess.Popen(command, cwd=REPO, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE, env=env)
         self.responses = queue.Queue()
         self.next_id = 0
         def read():
@@ -65,10 +70,10 @@ class Client:
             self.process.stdin.close()
             try:
                 self.process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
+            except subprocess.TimeoutExpired as exc:
                 self.process.kill()
                 self.process.wait(timeout=3)
-                raise AssertionError("代理未能及时退出")
+                raise AssertionError("代理未能及时退出") from exc
         for stream in (self.process.stdin, self.process.stdout, self.process.stderr):
             if not stream.closed:
                 stream.close()

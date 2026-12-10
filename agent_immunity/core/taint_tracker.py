@@ -287,12 +287,33 @@ def candidate_texts(arguments):
     return texts
 
 class TaintTracker:
-    def __init__(self, max_secrets=128, max_bytes=262144) -> None:
+    def __init__(self, max_secrets=128, max_bytes=262144, *, protected_values=()) -> None:
         self.max_secrets = max_secrets
         self.max_bytes = max_bytes
-        self._secrets: set[str] = set()
+        self._secrets = self._initial_values(protected_values)
         self._variant_cache: dict[str, tuple[set[str], bool]] = {}
         self._cached_bytes = 0
+
+    def _initial_values(self, supplied) -> set[str]:
+        """只接受宿主给出的整值，不解析字段、推断来源或推进状态。"""
+        message = "启动保护值无效或超出策略容量"
+        if type(supplied) not in (list, tuple) or len(supplied) > self.max_secrets:
+            raise TrackingLimit(message)
+        result = set()
+        total = 0
+        for value in supplied:
+            if (type(value) is not str or not value or len(value) > 4096 or value != value.strip()
+                    or "\x00" in value or is_redaction_marker(value)):
+                raise TrackingLimit(message)
+            try:
+                size = len(value.encode("utf-8"))
+            except UnicodeError:
+                raise TrackingLimit(message) from None
+            total += size
+            if size > 4096 or total > self.max_bytes:
+                raise TrackingLimit(message)
+            result.add(value)
+        return result
 
     def _check_size(self, output):
         if len(canonical(output).encode("utf-8")) > self.max_bytes:

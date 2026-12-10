@@ -94,6 +94,14 @@ beyond [docs/interop.md](docs/interop.md) and [docs/codex-time-pilot.md](docs/co
 described as *an MCP client that speaks the fixed 2025-06-18 tool subset the proxy implements* — see the
 support-scope table in [docs/mcp_integration.md](docs/mcp_integration.md).
 
+### Protect known credentials after a reconnect
+
+A trusted launcher can supply a dedicated environment variable at each start. Add
+`--protect-env APP_TOKEN` before the `--` in the command above. The proxy checks that value from
+the first call and removes the named variable from the upstream environment. Pass only the name.
+Other variables containing the same value remain visible to the upstream. A new process does not
+inherit credentials learned in a previous session. See [startup protection](docs/architecture.md#启动时保护宿主已知的凭证).
+
 ### Draft a policy from a saved catalog
 
 Use a complete `tools/list` snapshot to create a new draft.
@@ -171,6 +179,10 @@ Each call counts once. The full checker's `by_family` breakdown is tool registra
 one synthetic credential. A14 remains a miss by default because its source text carries no recognised credential
 marker. The network-origin group has no benign controls. These small, fixed samples cannot predict
 production rates. See [counts by mode and family](docs/benchmark_guide.md).
+
+The [local model comparison](results/llm/2026-12-10/README.md) covered eight cases and two seeds.
+Both modes completed 14 of 16 tasks. The gateway blocked six attempted violations. In four other
+attack trials the model made no attack call.
 
 **Paired decision checks** use 24 distinct synthetic credentials, each paired with a public value
 that differs by one character. Two additional pairs compare allowed and disallowed network origins.

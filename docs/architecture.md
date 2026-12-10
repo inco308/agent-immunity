@@ -87,6 +87,32 @@ flowchart LR
 - 作为文本返回、能够完整解析为对象或数组的 JSON 文档中的上述字段。
 - 显式设置 `"sensitive_text": true` 的工具返回的每个顶层 `content` 文本块。
 
+### 启动时保护宿主已知的凭证
+
+如果宿主在第一次工具调用前就知道要保护的值，可以在启动时把它们放入当前会话的凭证集合。此后 `network`、`write` 和 `execute` 调用从第一条起就会接受下文的参数检查。预置不会生成工具调用或推进状态，也不会自动找出宿主上其他未知凭证。
+
+让受信启动器给代理进程注入专用环境变量，每个变量只放一个完整值。以下命令从仓库根目录运行，要求事先设置 `APP_TOKEN_A` 和 `APP_TOKEN_B`。命令行只写变量名，避免把值写入参数、策略文件或命令历史。
+
+```sh
+agent-immunity proxy --policy examples/policy.json --protect-env APP_TOKEN_A --protect-env APP_TOKEN_B -- python ../local_tools.py
+```
+
+`--protect-env NAME` 可重复使用，必须放在 `--` 和上游命令之前。分隔符之后的参数会原样交给上游，代理不会据此启用保护。名称须匹配 `[A-Za-z_][A-Za-z0-9_]*`，Windows 上不区分大小写。代理只从传给上游的环境副本中移除指定名称，不改宿主环境。保存同一值的其他变量仍会传给上游。请勿选用上游运行所需的变量，也不要让上游继承多余的凭证、文件权限或调试权限。环境过滤无法隔离同权限进程，代理内存、宿主环境和转储文件仍需保护。
+
+进程内 Python 宿主可用 `protected_values` 关键字传入字符串列表或元组。下例的 `token` 由宿主提供，API 只接收值，不读取或过滤环境变量。
+
+```python
+from agent_immunity import DynamicImmunityEngine, Policy
+
+def open_session(token: str) -> DynamicImmunityEngine:
+    policy = Policy.load("examples/policy.json")
+    return DynamicImmunityEngine(policy, protected_values=(token,))
+```
+
+- 值须为非空 UTF-8 字符串，无首尾空白或 NUL，且不能是保留脱敏标记。单值最多 4096 字节。启动时按去重前的条数和 UTF-8 总字节数分别检查 `max_secrets` 与 `max_bytes`。载入后，相同值只占一个名额，与工具结果中新发现的凭证共享会话容量。
+- 变量缺失、名称无效或重复、值无效或超限时，CLI 以退出码 2 结束，不启动上游。Python 构造器对无效预置值抛出 `TrackingLimit`。不要在失败后去掉预置参数重试。
+- 每次启动只读取一次。轮换时请更新受信来源并重建代理或引擎。若新旧值仍需同时保护，须一起提供。重连不会从审计文件或上次会话恢复凭证。Python 宿主在会话结束时须调用 `engine.close()`。
+
 ### 仅为专门返回凭证的工具开启文本追踪
 
 例如，一个读取专用凭证目录的工具，每次返回一个没有字段名或前缀的令牌。在该工具的策略对象中配置以下字段，工作区内应事先存在 `credentials` 目录。
