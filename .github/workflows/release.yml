@@ -31,38 +31,53 @@ jobs:
       contents: read
       id-token: write
       attestations: write
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
       version: ${{ steps.meta.outputs.version }}
+      tag_object: ${{ steps.meta.outputs.tag_object }}
     steps:
+      - name: 确认工作流从发行标签启动
+        run: |
+          if [[ "$RELEASE_TAG" != v* || "$GITHUB_REF" != "refs/tags/$RELEASE_TAG" ]]; then
+            echo "请从相同的 v* 标签重跑，不能从分支指定另一个发行标签。" >&2
+            exit 1
+          fi
       - uses: actions/checkout@v7
         with:
           # 检出标签本身而不是分支；完整历史便于人工核对标签指向，凭据不落盘。
-          ref: ${{ env.RELEASE_TAG }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           fetch-depth: 0
           persist-credentials: false
+      - name: 核对主线提交与 CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          sha=$(git rev-parse HEAD)
+          tag="refs/tags/$RELEASE_TAG"
+          if [[ "$(git cat-file -t "$tag")" != tag || "$(git rev-parse "$tag^{commit}")" != "$sha" || "$sha" != "$GITHUB_SHA" ]]; then
+            echo "附注标签、触发提交与检出内容必须一致。" >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo "提交 $sha 尚未进入 main，停止发行。" >&2
+            exit 1
+          fi
+          # 查询同一提交最近的主线运行，不让旧成功记录掩盖失败或进行中的复测。
+          result=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$sha&per_page=1" \
+            --jq '.workflow_runs[0] | [.head_branch, .event, .head_sha, .status, .conclusion] | join(" ")')
+          if [[ "$result" != "main push $sha completed success" ]]; then
+            echo "未查到 $sha 在 main 推送后成功完成的 verify，请核对最新 CI 结果再重跑。" >&2
+            exit 1
+          fi
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: 核对标签、包版本与变更记录一致
         id: meta
         run: |
-          # workflow_dispatch 的输入是任意字符串，checkout 的 ref 也接受分支名：
-          # 存在同名分支时，名为 v0.3.0 的分支内容会被发布到 PyPI。
-          git fetch --tags --force --quiet
-          if ! git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
-            echo "refs/tags/$RELEASE_TAG 不存在：发行只能由 v* 标签触发，同名分支不能代替标签。" >&2
-            exit 1
-          fi
-          if [ "$(git cat-file -t "refs/tags/$RELEASE_TAG")" != "tag" ]; then
-            echo "$RELEASE_TAG 是轻量标签；发行标签必须是附注标签（git tag -a），轻量标签无法携带签名与说明。" >&2
-            exit 1
-          fi
-          if [ "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" != "$(git rev-parse HEAD)" ]; then
-            echo "检出的提交不是 $RELEASE_TAG 标签指向的提交（可能存在同名分支），发行中止。" >&2
-            exit 1
-          fi
           version=$(python -X utf8 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
           installed=$(python -X utf8 -c 'import agent_immunity; print(agent_immunity.__version__)')
           if [ "$installed" != "$version" ]; then
@@ -78,6 +93,7 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag_object=$(git rev-parse "refs/tags/$RELEASE_TAG")" >> "$GITHUB_OUTPUT"
       - name: 安装构建前端
         run: python -m pip install build==1.6.1
       - name: 构建源码分发包及其 wheel
@@ -103,13 +119,14 @@ jobs:
             dist/SHA256SUMS
           if-no-files-found: error
   publish-pypi:
-    # 只读下载构建产物 + 用 OIDC 换取一次性上传令牌，因此只需要 id-token: write。
+    # 只读复核标签，用 OIDC 换取一次性上传令牌。
     # 不存 PyPI 令牌是刻意的：受信任发布把凭据绑定在 owner/repo/workflow/environment
     # 四元组上，仓库泄漏也换不到上传权限。
     # 首次发行前，维护者必须在 PyPI 上为本仓库登记受信任发布者（见 docs/releasing.md）：
     # owner=inco308、repository=agent-immunity、workflow=release.yml、environment=pypi。
     needs: build
     permissions:
+      contents: read
       id-token: write
     environment:
       name: pypi
@@ -123,10 +140,13 @@ jobs:
         # PyPI 对同一版本只接受一次上传，重跑不会覆盖或替换任何文件。
         # 先查一次索引，把"重复上传"变成一条可读说明，而不是上传时才报错。
         run: |
-          status=$(curl -s -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/agent-immunity/$RELEASE_VERSION/json")
+          status=$(curl -sS --connect-timeout 10 --max-time 30 -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/agent-immunity/$RELEASE_VERSION/json")
           if [ "$status" = "200" ]; then
             echo "PyPI 上已有 agent-immunity $RELEASE_VERSION，重跑不会重新发布同一版本。" >&2
             echo "若上传已成功而后续作业失败，请按 docs/releasing.md 的「失败与回滚」手动补 Release。" >&2
+            exit 1
+          elif [ "$status" != "404" ]; then
+            echo "PyPI 版本查询异常（HTTP $status），无法确认版本可用，停止上传。" >&2
             exit 1
           fi
       # download-artifact 的 v7 系列只有 v7.0.0，这里用当前稳定版 v8.0.2，
@@ -141,6 +161,17 @@ jobs:
         run: |
           mkdir -p upload
           cp dist/agent_immunity-*.whl dist/agent_immunity-*.tar.gz upload/
+      - name: 上传前复核远端附注标签
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILT_TAG: ${{ needs.build.outputs.tag_object }}
+        shell: bash
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object.sha')
+          if [[ -z "$BUILT_TAG" || "$current" != "$BUILT_TAG" ]]; then
+            echo "审批期间发行标签已变化，停止上传。" >&2
+            exit 1
+          fi
       - name: 发布到 PyPI（受信任发布，无令牌）
         uses: pypa/gh-action-pypi-publish@v1.14.3
         with:
@@ -157,8 +188,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
+      - name: 复核标签仍指向构建提交
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: 载入构建产物
         uses: actions/download-artifact@v8.0.2
         with:
