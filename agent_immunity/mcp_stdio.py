@@ -75,6 +75,7 @@ class StdioProxy:
         self.phase = "NEW"
         self.running = True
         self.exit_code = 0
+        self.diagnostic = ""
 
     def emit(self, message):
         frame = (canonical(message) + "\n").encode("utf-8")
@@ -155,6 +156,9 @@ class StdioProxy:
                 reply["error"]["message"] += "。工具调用结果未知，请先核对实际状态，勿自动重试。"
                 reply["error"]["data"] = {"agent_immunity": {"outcome": "unknown", "automatic_retry": False}}
             self.emit(reply)
+        else:
+            # 没有可答复的请求时，不伪造 JSON-RPC 帧。只保留本地生成的固定提示。
+            self.diagnostic = f"{code}  {message}"
 
     def dispatch(self, message, call=None):
         self.pending = {"id": message["id"], "method": message["method"], "deadline": time.monotonic() + self.timeout}
@@ -260,17 +264,17 @@ class StdioProxy:
         method = pending["method"]
         if method == "initialize":
             if result.get("protocolVersion") != VERSION or not isinstance(result.get("capabilities"), dict) or not isinstance(result["capabilities"].get("tools"), dict) or not isinstance(result.get("serverInfo"), dict) or not all(isinstance(result["serverInfo"].get(k), str) for k in ("name", "version")):
-                raise ValueError("上游不支持所需工具协议")
+                return self.fail(-32603, f"上游握手不兼容，请核对 MCP {VERSION}、capabilities.tools 和 serverInfo")
             result = {"protocolVersion": VERSION, "serverInfo": result["serverInfo"], "capabilities": {"tools": {"listChanged": True}}}
             self.phase = "INITIALIZED"
         elif method == "tools/list":
             if not isinstance(result.get("tools"), list) or ("nextCursor" in result and not isinstance(result["nextCursor"], str)):
-                raise ValueError("无效工具列表")
+                return self.fail(-32603, "上游 tools/list 响应无效，请核对 tools 数组和 nextCursor 类型")
             listed = []
             names = set()
             for tool in result["tools"]:
                 if not isinstance(tool, dict) or not isinstance(tool.get("name"), str) or tool["name"] in names:
-                    raise ValueError("无效或重复工具描述")
+                    return self.fail(-32603, "上游 tools/list 包含无效或重复的工具名，请检查本页工具声明")
                 names.add(tool["name"])
                 spec = self.policy.tools.get(tool["name"])
                 if spec:
@@ -282,7 +286,7 @@ class StdioProxy:
         elif method == "tools/call":
             content = result.get("content")
             if not isinstance(content, list) or any(not isinstance(item, dict) or item.get("type") != "text" or not isinstance(item.get("text"), str) for item in content) or type(result.get("isError", False)) is not bool or ("structuredContent" in result and not isinstance(result["structuredContent"], dict)) or ("_meta" in result and not isinstance(result["_meta"], dict)):
-                raise ValueError("仅支持文本和结构化 JSON 工具结果")
+                return self.fail(-32603, "上游 tools/call 结果格式无效，请核对文本内容、结构化 JSON 和元数据")
             if "_meta" in result:
                 # 保留普通上游元数据，但代理决策命名空间只能由本代理产生。
                 result["_meta"] = {key: value for key, value in result["_meta"].items() if key != "agent_immunity"}
@@ -317,7 +321,10 @@ class StdioProxy:
                     continue
                 if data is None:
                     if source == "upstream":
-                        self.fail(-32003, "上游通信结束")
+                        if self.phase == "READY":
+                            self.fail(-32003, "上游通信结束，请核对上游进程状态和连接生命周期")
+                        else:
+                            self.fail(-32003, "完成 MCP 初始化前上游通信结束，请核对启动命令、脚本路径和策略工作目录")
                     else:
                         self.running = False
                     continue
@@ -330,7 +337,7 @@ class StdioProxy:
                     if source == "client":
                         self.emit(error(None, -32700, "JSON 解析失败"))
                     else:
-                        self.fail(-32603, "上游输出不是有效 JSON")
+                        self.fail(-32603, "上游输出不是有效 JSON，请将日志写到标准错误并逐行输出 UTF-8 JSON-RPC")
                     continue
                 try:
                     if source == "client":
@@ -344,8 +351,18 @@ class StdioProxy:
             self.running = False
             self.exit_code = 1
             self.pending = None
-        except (OSError, BrokenPipeError):
-            print("无法启动或维持上游进程通信", file=sys.stderr)
+        except OSError as exc:
+            # 系统异常可能携带命令、路径或参数，不输出原文。
+            if self.client_output is None:
+                self.diagnostic = "CLIENT_OUTPUT_INIT_FAILED  请检查客户端标准输出管道和可用文件句柄"
+            elif self.process is not None:
+                self.diagnostic = "-32603  通信中断，请核对连接与操作状态，勿自动重试"
+            elif isinstance(exc, FileNotFoundError):
+                self.diagnostic = "UPSTREAM_NOT_FOUND  请核对上游程序的绝对路径及策略工作目录"
+            elif isinstance(exc, PermissionError):
+                self.diagnostic = "UPSTREAM_ACCESS_DENIED  请核对上游程序的执行权限和工作目录访问权限"
+            else:
+                self.diagnostic = "UPSTREAM_START_FAILED  请核对平台、可执行文件格式及脚本解释器"
             self.exit_code = 1
         finally:
             if self.client_output is not None:
@@ -407,7 +424,12 @@ def main():
             # 启动即失败，避免运行到一半才发现审计不可用。
             proxy.engine.close()
             parser.error(f"无法启用审计：{error}")
-    return proxy.run()
+    status = proxy.run()
+    if proxy.diagnostic:
+        # 在回收上游后最多写一次，正常断开和已有协议答复的失败均保持安静。
+        with suppress(OSError, ValueError):
+            print(proxy.diagnostic, file=sys.stderr)
+    return status
 
 if __name__ == "__main__":
     raise SystemExit(main())

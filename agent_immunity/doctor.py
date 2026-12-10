@@ -32,6 +32,8 @@ MESSAGES = {
     "POLICY_WRITABLE": "策略文件落在此工具声明的写入根目录内。请将策略移到受保护的目录。",
     "EXEC_ARGUMENTS_INVALID": "请核对 allowed_arguments 中每组参数的必填项、类型、路径和网络目标。至少一组未通过本地检查。",
     "CATALOG_INVALID": "目录必须是完整的 UTF-8 tools/list 快照，工具名唯一，且没有后续分页。",
+    "TOOL_HIDDEN": "快照包含所查工具，但本地策略未登记。请核对工具名和预期授权范围。",
+    "TOOL_NOT_LISTED": "快照未列出所查工具。请核对工具名、上游版本和快照来源。",
     "TOOL_MISSING": "策略登记的工具没有出现在这份上游目录中。",
     "REQUIRED_MISMATCH": "上游要求一个本地输入描述没有要求的字段。",
     "FIELD_NOT_ACCEPTED": "本地公开了上游明确禁止的参数。",
@@ -241,11 +243,16 @@ def deployment_issues(policy, path, supplied):
                     break
 
 
-def check(policy_path, catalog_path=None, *, baseline_path=None):
+def check(policy_path, catalog_path=None, *, baseline_path=None, tool=None):
     report = {
         "schema_version": 1, "scope": "policy" if catalog_path is None else "policy_and_catalog",
         "status": "pass", "registered_tools": 0, "hidden_tools": None, "findings": [],
     }
+
+    if tool is not None:
+        if catalog_path is None or not isinstance(tool, str) or not tool.strip():
+            raise ValueError("查询工具可见性需要 --catalog 和非空的 --tool 名称")
+        report["tool_visibility"] = "unknown"
 
     comparing = baseline_path is not None
     if comparing:
@@ -331,6 +338,18 @@ def check(policy_path, catalog_path=None, *, baseline_path=None):
             record("CATALOG_INVALID")
             return report
         report["hidden_tools"] = len(catalog.keys() - policy.tools.keys())
+        if tool is not None:
+            # 只比较名称是否在两边出现。继续核对全部工具，保留独立的契约和基线诊断。
+            if tool not in catalog:
+                report["tool_visibility"] = "missing"
+                if tool not in policy.tools:
+                    record("TOOL_NOT_LISTED")
+                # 已登记的缺失工具会在下方统一报告 TOOL_MISSING。
+            elif tool not in policy.tools:
+                report["tool_visibility"] = "hidden"
+                record("TOOL_HIDDEN")
+            else:
+                report["tool_visibility"] = "visible"
         for name, spec in sorted(policy.tools.items()):
             if name not in catalog:
                 record("TOOL_MISSING", name)
@@ -347,16 +366,23 @@ def main(argv=None):
     parser.add_argument("--policy", required=True, type=Path, help="本地策略文件")
     parser.add_argument("--baseline", type=Path, help="已验收的旧策略，用于核对授权放宽和可能失去的检查")
     parser.add_argument("--catalog", type=Path, help="从原始上游采集的完整 tools/list 快照")
+    parser.add_argument("--tool", metavar="NAME", help="按完整快照与策略精确核对工具名，需同时提供 --catalog")
     parser.add_argument("--json", action="store_true", help="输出适合 CI 使用的 JSON")
     args = parser.parse_args(argv)
-    report = check(args.policy, args.catalog, baseline_path=args.baseline)
+    if args.tool is not None and (args.catalog is None or not args.tool.strip()):
+        parser.error("查询工具可见性需要 --catalog 和非空的 --tool 名称")
+    report = check(args.policy, args.catalog, baseline_path=args.baseline, tool=args.tool)
     if args.json:
         print(json.dumps(report, ensure_ascii=True, sort_keys=True))
     else:
         summary = f"{report['status'].upper()}  检查范围 {report['scope']}，策略登记工具数 {report['registered_tools']}"
         if report["hidden_tools"] is not None:
             summary += f"，隐藏工具数 {report['hidden_tools']}"
+        if "tool_visibility" in report:
+            summary += f"，所查工具可见性 {report['tool_visibility']}"
         print(summary)
+        if report.get("tool_visibility") == "visible":
+            print("快照与策略均包含该工具。如客户端仍看不到，请核对连接的服务、分页和工具列表刷新情况。")
         if "comparison" in report:
             if report["comparison"]["status"] == "not_compared":
                 print("两份策略未能完成对比。")

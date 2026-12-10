@@ -122,10 +122,15 @@ def smoke_install(package, work):
          "--tool", "get_time"], input=b".\ncompute\nYES\n")
     if json.loads((work / "policy.json").read_bytes()) != draft:
         raise ValueError(f"{package.name} 的交互授权结果与手工配置不一致")
-    checked = run([checker, "--policy", "policy.json", "--catalog", "catalog.json", "--json"], stdout=subprocess.PIPE)
+    checked = run([checker, "--policy", "policy.json", "--catalog", "catalog.json", "--tool", "get_time",
+                   "--json"], stdout=subprocess.PIPE)
     report = json.loads(checked.stdout)
-    if report["status"] != "pass" or report["registered_tools"] != 1 or report["hidden_tools"] != 1:
+    if (report["status"] != "pass" or report["registered_tools"] != 1 or report["hidden_tools"] != 1
+            or report["tool_visibility"] != "visible"):
         raise ValueError(f"{package.name} 安装后的策略体检失败")
+    explained = run([proxy, "explain", "-32001"], stdout=subprocess.PIPE)
+    if "勿自动重试" not in explained.stdout.decode("utf-8"):
+        raise ValueError(f"{package.name} 安装后的超时诊断缺失")
     # 从仓库外的工作目录运行首页示例，核对安装后的解释器与绝对路径。
     example = REPO / "examples" / "quickstart.py"
     fragment = json.loads(run([python, "-I", example, "--config"], stdout=subprocess.PIPE).stdout)

@@ -20,6 +20,7 @@
 
 ### 新增
 
+- [运行时排障](docs/troubleshooting.md)新增 `agent-immunity explain CODE` 和 `agent-immunity-check --tool NAME`，区分启动失败、初始化前断连、策略隐藏和快照缺失。
 - `agent-immunity config` 可根据策略、快照和上游命令离线生成客户端启动片段。体检和草稿生成会区分文件不存在、误传目录及读取权限问题，体检文本新增隐藏工具数。
 - [只读接入示例](examples/quickstart.py)会通过本机代理读取样本文件，也可离线生成客户端启动配置。发行包检查会在两个全新环境分别运行该示例。
 

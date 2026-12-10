@@ -8,6 +8,23 @@
 python -m agent_immunity.doctor --policy examples/policy.json
 ```
 
+## 查询指定工具为何不可见
+
+```sh
+agent-immunity-check --policy examples/readonly.json --catalog examples/catalog.json --tool read_file --json
+```
+
+`--tool` 要求提供 `--catalog` 和非空的工具名，按名称精确匹配。仅在使用此选项时，JSON 报告新增 `tool_visibility`。仍会检查整份策略、快照以及可选的基线。
+
+| 值 | 判断依据 | 处理 |
+| --- | --- | --- |
+| `visible` | 策略和快照都有该名称 | 保留总体检状态。检查其他诊断、客户端连接、分页及工具列表刷新情况 |
+| `hidden` | 只有快照列出 | `TOOL_HIDDEN`，退出 1。核对预期授权，策略有意隐藏时无需放宽 |
+| `missing` | 快照未列出 | 已登记时为 `TOOL_MISSING`，未登记时为 `TOOL_NOT_LISTED`。退出 1，核对拼写、服务版本和快照来源 |
+| `unknown` | 策略或快照无法加载 | 保留原输入错误，先修复对应文件 |
+
+该检查不会连接实时上游。名称匹配无法证明工具能调用或请求会被放行。其他故障见[运行时排障](troubleshooting.md)。
+
 ## 升级前核对候选策略放宽了哪些授权
 
 从可信的部署记录取得已验收的策略作为 `--baseline`，把准备上线的策略作为 `--policy`。在能访问两份策略所声明目录的宿主上运行以下命令。检查器只读本地文件，分别以各策略文件的位置解析其工作区，再以工作区解析工具的目录。
@@ -86,7 +103,7 @@ python -m agent_immunity.doctor --policy examples/policy.json --catalog artifact
 | 1 | `error` | 修正无效输入、策略落在声明的可写根内、无法匹配的执行白名单条目、缺少登记工具或输入描述冲突。`POLICY_INVALID` 的 `message` 会指出具体字段或工具（例如"工具 convert_time 含不支持的字段: typo_field"），但**不回显配置取值**——版本号、参数类型、路径、限额和命令行都只报字段名，请对照策略文件自行核对。 |
 | 2 | `review` | 审阅候选策略相对基线放宽的授权、保留工具却撤回读写、执行或联网能力声明的变更，以及上游超出自动检查范围的 schema 约束。有任何检查错误时优先返回 1。CLI 参数错误也遵循 argparse 的退出码 2。 |
 
-例如，上游接受 number 时，本地只公开 integer 属于合理收窄。上游明确禁止额外属性时，本地多公开一个字段会给出 `FIELD_NOT_ACCEPTED`。上游增加必填字段会给出 `REQUIRED_MISMATCH`。枚举、嵌套对象限制、引用或组合条件会给出 `SCHEMA_REVIEW`。上游另行公开但本地未登记的工具只计入 `hidden_tools`。有限规则检查的是**本地公开输入描述**与上游声明的关系，执行白名单的取值限制另行校验。
+例如，上游接受 number 时，本地只公开 integer 属于合理收窄。上游明确禁止额外属性时，本地多公开一个字段会给出 `FIELD_NOT_ACCEPTED`。上游增加必填字段会给出 `REQUIRED_MISMATCH`。枚举、嵌套对象限制、引用或组合条件会给出 `SCHEMA_REVIEW`。默认情况下，上游另行公开但本地未登记的工具只计入 `hidden_tools`。显式用 `--tool` 查询其中某个工具时，还会报告 `TOOL_HIDDEN` 并退出 1。有限规则检查的是**本地公开输入描述**与上游声明的关系，执行白名单的取值限制另行校验。
 
 报告含本地登记的工具名、字段名和固定诊断码。它不包含参数实值、完整命令或整份目录。通过检查后仍需要验证工具实际使用哪些文件、地址或子进程，以及运行账户能做什么。采集完到实际调用之间的上游变化，需要在升级时重新检查。[上游升级前的验收清单](upgrade-checklist.md)把这项检查连同业务验收与副作用验收固定成步骤，并给出 `agent-immunity-drill`（仓库内为 `python -m agent_immunity.drill`）：它把升级前后的两份目录放在一起比较，因此能报出 doctor 单独运行时不报的变化（例如上游放松必填字段）。
 

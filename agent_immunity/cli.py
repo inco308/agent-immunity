@@ -1,4 +1,4 @@
-"""`agent-immunity` 命令入口：分发到演示、策略生成、客户端配置或 stdio 代理。
+"""`agent-immunity` 命令入口：分发到演示、策略生成、客户端配置、排障或 stdio 代理。
 
 没写子命令时按 0.2 及更早版本的用法处理（`agent-immunity --policy ... -- 上游命令`），
 因此已有客户端配置无需改动。
@@ -13,12 +13,14 @@ commands:
   demo    零依赖演示：经真实代理发出六次调用，验证拒绝没有产生副作用
   init    离线生成未授权草稿，或用 --interactive 逐项授权
   config  离线体检后输出 MCP 客户端的 command 和 args
+  explain 离线查询代理错误码与处理建议
   proxy   启动 MCP stdio 策略代理（未写子命令时的默认行为）
 
 examples:
   agent-immunity demo
   agent-immunity init --catalog catalog.json --tool get_current_time --output draft.json
   agent-immunity config --help
+  agent-immunity explain ARGUMENTS_DENIED
   agent-immunity proxy --policy examples/policy.json -- python ../local_tools.py
   agent-immunity --policy examples/policy.json -- python ../local_tools.py
 
@@ -28,8 +30,8 @@ examples:
 
 def main(argv=None):
     arguments = list(sys.argv[1:] if argv is None else argv)
-    # 仅在命令行输出帮助或草稿提示时固定编码，避免西文管道在文件写完后报错。
-    if (argv is None and arguments and arguments[0] in ("init", "config", "-h", "--help")
+    # 仅对非协议命令固定输出编码，避免西文管道在文件写完后报错。
+    if (argv is None and arguments and arguments[0] in ("init", "config", "explain", "-h", "--help")
             and isinstance(sys.stdout, io.TextIOWrapper)):
         sys.stdout.reconfigure(encoding="utf-8")
     if not arguments:
@@ -42,6 +44,9 @@ def main(argv=None):
     if command == "demo":
         from .demo import main as demo_main
         return _with_argv(arguments[1:], demo_main)
+    if command == "explain":
+        from .explain import main as explain_main
+        return explain_main(arguments[1:])
     if command == "config":
         from .client_config import main as config_main
         return config_main(arguments[1:])

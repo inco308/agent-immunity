@@ -51,6 +51,8 @@ agent-immunity demo
 
 ## 如何解读拒绝
 
+用 `agent-immunity explain ARGUMENTS_DENIED` 查询拒绝原因。找不到工具时，可在前面的体检命令中加上 `--tool read_file`，区分策略隐藏与快照缺失。详见[运行时排障](docs/troubleshooting.md)。
+
 - **调用前**的策略拒绝会阻止转发。`RESULT_REJECTED`、完成阶段的 `AUDIT_UNAVAILABLE` 或连接中断可能发生在上游已经执行之后。涉及写入等副作用时，先核对实际状态，避免自动重试。
 - **凭证检查有范围限制**。默认会话重启后会忘记已观察的值，上游默认继承环境。每次启动可在 `--` 前指定 `--protect-env APP_TOKEN`，从专用环境变量预置已知值，并从上游环境中移除该变量。不要把凭证写入命令行。详见[识别边界](docs/architecture.md)。
 - **可选审计**会记录工具名等元数据。限制日志访问权限，日志不具备防篡改保证。见[审计指南](docs/audit.md)。

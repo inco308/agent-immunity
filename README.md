@@ -51,6 +51,8 @@ Expect `pass`, one registered tool and two hidden tools. The demo forwards two c
 
 ## Interpreting a denial
 
+Run `agent-immunity explain ARGUMENTS_DENIED` for local guidance. If a tool is missing, add `--tool read_file` to the catalog check above to see whether the policy hides it or the snapshot lacks it. See [troubleshooting](docs/troubleshooting.md).
+
 - A **pre-dispatch policy denial** stops the call before forwarding. With `RESULT_REJECTED`, a completion-time `AUDIT_UNAVAILABLE` or a dropped connection, the server may already have acted. Check the actual state before retrying a write or any other side effect.
 - **Credential checks are bounded.** Restarting loses observed values. Servers inherit the environment by default. On each start, put `--protect-env APP_TOKEN` before `--` to preload a known value from a dedicated variable and omit that variable from the server environment. Keep secrets off the command line. See [coverage and limits](docs/architecture.md).
 - **Optional audit logs** contain metadata such as tool names. Restrict access. The logs have no tamper protection. See the [audit guide](docs/audit.md).
