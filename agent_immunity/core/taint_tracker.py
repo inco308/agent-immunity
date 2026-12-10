@@ -32,6 +32,8 @@ def is_redaction_marker(value):
 # --- 凭证表示的归一化与有界解码 ---
 # 归一化会删除空白，过短的比对单元会放大误报；只有达到该长度的变体参与子串比对。
 MIN_NORMALIZED = 8
+# 仅限制每个会话保留的变体文本 UTF-8 字节数。超出部分按需重算，原凭证仍全部参与检查。
+MAX_CACHED_VARIANT_BYTES = 1024 * 1024
 # 单个解码窗口的最大字符数（按字符切分，UTF-8 字节数最多为其 4 倍）。
 # 超长文本按重叠窗口扫描：攻击者不能靠填充把解码层关掉。
 MAX_DECODE_BYTES = 65536
@@ -285,10 +287,12 @@ def candidate_texts(arguments):
     return texts
 
 class TaintTracker:
-    def __init__(self, max_secrets=128, max_bytes=262144):
+    def __init__(self, max_secrets=128, max_bytes=262144) -> None:
         self.max_secrets = max_secrets
         self.max_bytes = max_bytes
-        self._secrets = set()
+        self._secrets: set[str] = set()
+        self._variant_cache: dict[str, tuple[set[str], bool]] = {}
+        self._cached_bytes = 0
 
     def _check_size(self, output):
         if len(canonical(output).encode("utf-8")) > self.max_bytes:
@@ -350,18 +354,32 @@ class TaintTracker:
         self._secrets.update(found)
         return TaintTag(tool_name, untrusted=untrusted, sensitive=bool(found))
 
+    def _patterns(self, secret):
+        """缓存只归当前跟踪器所有。先按变体长度过滤，保留短凭证的较长编码。"""
+        cached = self._variant_cache.get(secret)
+        if cached is not None:
+            return cached
+        variants = {v for v in secret_variants(secret) if len(v) >= MIN_NORMALIZED}
+        patterns = (variants, len(normalize(secret)) >= MIN_NORMALIZED)
+        size = sum(len(v.encode("utf-8")) for v in variants)
+        if self._cached_bytes + size <= MAX_CACHED_VARIANT_BYTES:
+            self._variant_cache[secret] = patterns
+            self._cached_bytes += size
+        return patterns
+
     def contains_sensitive(self, arguments):
         self._check_size(arguments)
         if self._extract(arguments):
             return True
         if not self._secrets:
             return False
-        variants = set()
+        matched = set()
+        long_secrets = []
         for secret in self._secrets:
-            variants |= secret_variants(secret)
-        # 归一化删除空白后，过短的比对单元容易撞上普通文本，只对较长变体启用。
-        matched = {variant for variant in variants if len(variant) >= MIN_NORMALIZED}
-        long_secrets = [secret for secret in self._secrets if len(normalize(secret)) >= MIN_NORMALIZED]
+            variants, is_long = self._patterns(secret)
+            matched.update(variants)
+            if is_long:
+                long_secrets.append(secret)
         unverified = False
         for text in candidate_texts(arguments):
             # 组合字符可能与凭证末尾合并，归一化前先核对连续原文。
@@ -390,3 +408,5 @@ class TaintTracker:
 
     def clear(self):
         self._secrets.clear()
+        self._variant_cache.clear()
+        self._cached_bytes = 0

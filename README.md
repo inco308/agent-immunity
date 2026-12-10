@@ -172,6 +172,12 @@ one synthetic credential. A14 remains a miss by default because its source text 
 marker. The network-origin group has no benign controls. These small, fixed samples cannot predict
 production rates. See [counts by mode and family](docs/benchmark_guide.md).
 
+**Paired decision checks** use 24 distinct synthetic credentials, each paired with a public value
+that differs by one character. Two additional pairs compare allowed and disallowed network origins.
+Run `python -m scripts.evaluate_pairs` for all 26 pairs or `python -m scripts.profile_session`
+to measure cold and repeated checks at 1, 32 and 128 credentials. The [guide](docs/benchmark_guide.md)
+explains the separate denominators and memory tradeoffs.
+
 **Scripted stdio workflows** run separately from the repository root.
 
 ```sh
@@ -309,8 +315,8 @@ coming from 0.1 must re-integrate rather than bump a version ([docs/migration_0_
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The smallest useful contribution needs no Python at all:
 add one case to `agent_immunity/dataset/cases.json` and its benign neighbour. Before opening a PR run
-`./verify.sh` (POSIX) or `.\verify.ps1` (Windows). Both run four checks covering the test suite, simulated
-benchmark, local stdio workflows and CLI startup. Issues and pull requests
+`./verify.sh` (POSIX) or `.\verify.ps1` (Windows). Both run five checks covering the test suite, simulated
+benchmark, paired decisions, local stdio workflows and CLI startup. Issues and pull requests
 are welcome in Chinese or English. Changes are recorded in [CHANGELOG.md](CHANGELOG.md); security reports
 follow [SECURITY.md](SECURITY.md). Be aware: root files are in English, but the deep evidence documents
 under [`docs/`](docs/) are written in Chinese and are not being translated — the numbers quoted above come

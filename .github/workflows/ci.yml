@@ -28,13 +28,18 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./verify.ps1
-      - name: 保存两类评测报告
+      - name: 检查长会话凭证保留与清空并记录性能
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: python -X utf8 -m scripts.profile_session --output artifacts/session.json
+      - name: 保存评测报告
         if: always() && matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: evaluation-reports
           path: |
             artifacts/benchmark.json
+            artifacts/pairs.json
+            artifacts/session.json
             artifacts/workflows.json
           if-no-files-found: warn
       - name: 安装构建前端

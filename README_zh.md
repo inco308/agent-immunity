@@ -149,6 +149,10 @@ flowchart LR
 2/2、凭证流转 16/17。A08–A24 共用一个虚构凭证，A14 的来源文本缺少可识别的凭证标记，默认策略仍然漏检。
 网络来源组没有良性对照。这批固定样本无法预测生产流量的表现。详见[各模式分组计数](docs/benchmark_guide.md)。
 
+**成对对照**使用 24 个不同的虚构凭证，每个都配有只差一个字符的公开值，另有两对网络目标对照。
+运行 `python -m scripts.evaluate_pairs` 核验全部 26 对，或用 `python -m scripts.profile_session` 测量
+1、32、128 条凭证下的首次检查、重复检查和内存开销。计分方式和适用范围见[评测指南](docs/benchmark_guide.md)。
+
 **本机多步 stdio 流程**可在仓库根目录单独运行。
 
 ```sh
@@ -256,7 +260,7 @@ Base64 与十六进制的各个起始对齐，因此把参数填充过某个阈�
 
 先读 [CONTRIBUTING.md](CONTRIBUTING.md)。最小的有用贡献不需要写 Python：往 `agent_immunity/dataset/cases.json` 里
 加一条用例和它对应的良性对照即可。提交 PR 前先跑 `./verify.sh`（POSIX）或 `.\verify.ps1`（Windows）。
-这两个入口均依次运行测试、模拟基准、本机 stdio 流程和 CLI 入口检查四步。Issue 与 PR 用中文或英文都可以。变更记录见 [CHANGELOG.md](CHANGELOG.md)；安全问题按 [SECURITY.md](SECURITY.md)
+这两个入口均依次运行测试、模拟基准、成对对照、本机 stdio 流程和 CLI 入口检查五步。Issue 与 PR 用中文或英文都可以。变更记录见 [CHANGELOG.md](CHANGELOG.md)；安全问题按 [SECURITY.md](SECURITY.md)
 报告。动手之前请注意：仓库根目录的贡献者文件是英文，而 [`docs/`](docs/) 下的深度证据文档是中文且不会翻译——上面引用的
 数字以那里为准。
 
