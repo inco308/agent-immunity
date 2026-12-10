@@ -174,6 +174,35 @@ $candidate = $timePython['candidate']
 if ($LASTEXITCODE) { throw "升级对照失败" }
 ~~~
 
+### 只读文件服务升级对照
+
+2026 年 12 月 10 日在 Windows、Python 3.12.10、MCP SDK 1.30.0 和 Node.js 24.22.1 上，用 [`agent-immunity upgrade`](upgrade-checklist.md#一条命令验收两个版本) 验收 `@modelcontextprotocol/server-filesystem` 从 2.2.0 到 2.4.2 的升级。两个版本均使用 `--read-only --confine-roots`，只向上游提供[测试目录](../interop/filesystem/workspace)。[策略](../interop/filesystem/policy.json)只公开 `read_text_file`。
+
+| 实测项 | 2.2.0 | 2.4.2 |
+| --- | --- | --- |
+| 目录体检 | 通过，隐藏 9 个工具 | 通过，隐藏 9 个工具 |
+| 代理观测与策略、可见目录 | 匹配 | 匹配 |
+| 样本读取 | 文本、解析后的 JSON 与结构化内容均符合预期 | 同左 |
+| 两次快照间可见的文件变化 | 0 | 0 |
+
+[脱敏汇总](../results/upgrades/2026-12-10/filesystem-upgrade.json)记录了升级验收通过的结果。这个样本只覆盖一次固定读取，未测试写入、隐藏工具或其他文件类型。与时区服务案例不同，这里没有观察到返回字段变化。
+
+复现时从仓库根目录执行，先确认 `node --version` 为 `v24.22.1`，在独立的 Python 3.12 环境安装依赖。两个 npm 版本通过[同一份锁文件](../interop/filesystem/package-lock.json)安装到不同别名。校验脚本分别核对安装版本和握手信息，临时原始观测在退出时清理。
+
+~~~sh
+python -m pip install --require-hashes -r interop/requirements.lock
+npm ci --prefix interop/filesystem --ignore-scripts --no-audit --no-fund
+python -I -B interop/check_filesystem_upgrade.py
+~~~
+
+要保留原始观测和报告，可在安装完上述依赖后改用以下 PowerShell 命令。每次使用不同的输出目录。
+
+~~~powershell
+$fs = (Resolve-Path interop/filesystem).Path
+$node = (Get-Command node).Source
+python -m agent_immunity.cli upgrade --policy "$fs/policy.json" --calls "$fs/calls.json" --expect "$fs/expect.json" --watch "$fs/workspace" --watch-content --output-dir artifacts/fs-check --old $node "$fs/node_modules/fs-previous/dist/index.js" --read-only --confine-roots "$fs/workspace" --new $node "$fs/node_modules/fs-candidate/dist/index.js" --read-only --confine-roots "$fs/workspace"
+~~~
+
 ## 手工使用同一客户端
 
 自动验证结束后，生成的 `client.json` 可以继续用于本地发现和文件工具探索。其 HTTP 端口属于已经关闭的自动测试接收器，不能直接重放旧发布请求；完整发布验证请重新运行脚本。手工发布时需另建本地接收器，并同步修改本地策略的 origin。

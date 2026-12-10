@@ -126,6 +126,9 @@ def field_issue(local_type, remote):
 def contract_issues(spec, schema):
     # 比较客户端实际看到的本地输入描述与上游声明，方向是“本地公开的输入能否被上游接受”。
     relevant = schema.keys() - ANNOTATIONS - {"type", "properties", "required", "additionalProperties"}
+    # 仅识别输入根上的精确方言标识，仍按现有子集核对各约束，不解析远程引用。
+    if schema.get("$schema") == "https://json-schema.org/draft/2020-12/schema":
+        relevant.discard("$schema")
     props = schema.get("properties", {})
     required = schema.get("required", [])
     extra = schema.get("additionalProperties", True)
@@ -137,7 +140,7 @@ def contract_issues(spec, schema):
         return
     if relevant:
         yield "SCHEMA_REVIEW", None
-    if "$ref" in schema or "$schema" in schema:
+    if "$ref" in relevant or "$schema" in relevant:
         # 引用的兄弟关键字在不同方言中语义不同。
         return
     if set(required) - set(spec.required):

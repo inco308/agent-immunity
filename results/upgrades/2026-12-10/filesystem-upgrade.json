@@ -1,0 +1,21 @@
+{
+  "scope": "FILESYSTEM_UPGRADE",
+  "status": "pass",
+  "old": {
+    "server_version": "2.2.0",
+    "hidden_tools": 9,
+    "evidence": "matched",
+    "sample_read": true,
+    "file_changes": 0
+  },
+  "new": {
+    "server_version": "2.4.2",
+    "hidden_tools": 9,
+    "evidence": "matched",
+    "sample_read": true,
+    "file_changes": 0
+  },
+  "node": "24.22.1",
+  "mcp_sdk": "1.30.0",
+  "protocol_version": "2025-06-18"
+}

@@ -8,6 +8,8 @@
 python -m agent_immunity.doctor --policy examples/policy.json
 ```
 
+工具输入根节点声明 `"$schema": "https://json-schema.org/draft/2020-12/schema"` 时，体检继续核对已支持的类型和必填条件。其他方言、嵌套方言标识、引用和超出支持范围的约束仍需人工复核。体检不会下载远程 schema。
+
 ## 查询指定工具为何不可见
 
 ```sh

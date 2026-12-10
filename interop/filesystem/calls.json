@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "calls": [
+    {
+      "id": "read-sample",
+      "tool": "read_text_file",
+      "arguments": {
+        "path": "sample.json"
+      }
+    }
+  ]
+}

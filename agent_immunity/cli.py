@@ -13,6 +13,7 @@ commands:
   demo    零依赖演示：经真实代理发出六次调用，验证拒绝没有产生副作用
   init    离线生成未授权草稿，或用 --interactive 逐项授权
   config  离线体检后输出 MCP 客户端的 command 和 args
+  upgrade 对两个受信上游执行固定调用并严格核对升级结果
   explain 离线查询代理错误码与处理建议
   proxy   启动 MCP stdio 策略代理（未写子命令时的默认行为）
 
@@ -20,6 +21,7 @@ examples:
   agent-immunity demo
   agent-immunity init --catalog catalog.json --tool get_current_time --output draft.json
   agent-immunity config --help
+  agent-immunity upgrade --help
   agent-immunity explain ARGUMENTS_DENIED
   agent-immunity proxy --policy examples/policy.json -- python ../local_tools.py
   agent-immunity --policy examples/policy.json -- python ../local_tools.py
@@ -31,7 +33,7 @@ examples:
 def main(argv=None):
     arguments = list(sys.argv[1:] if argv is None else argv)
     # 仅对非协议命令固定输出编码，避免西文管道在文件写完后报错。
-    if (argv is None and arguments and arguments[0] in ("init", "config", "explain", "-h", "--help")
+    if (argv is None and arguments and arguments[0] in ("init", "config", "explain", "upgrade", "-h", "--help")
             and isinstance(sys.stdout, io.TextIOWrapper)):
         sys.stdout.reconfigure(encoding="utf-8")
     if not arguments:
@@ -44,6 +46,9 @@ def main(argv=None):
     if command == "demo":
         from .demo import main as demo_main
         return _with_argv(arguments[1:], demo_main)
+    if command == "upgrade":
+        from .upgrade import main as upgrade_main
+        return upgrade_main(arguments[1:])
     if command == "explain":
         from .explain import main as explain_main
         return explain_main(arguments[1:])

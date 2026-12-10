@@ -164,6 +164,7 @@ def smoke_install(package, work):
     if demo.returncode != 0 or b"PASS \xe2\x80\x94" not in demo.stdout:
         raise ValueError(f"{package.name} 的 demo 未通过（退出码 {demo.returncode}）")
     # 采集/探测/演练入口本身不依赖 SDK，--help 必须可用；真正的采集由 interop 作业覆盖。
+    run([proxy, "upgrade", "--help"])
     for script in ("agent-immunity-demo", "agent-immunity-capture", "agent-immunity-probe", "agent-immunity-drill"):
         run([scripts / (script + ".exe" if windows else script), "--help"])
 

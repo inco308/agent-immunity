@@ -116,6 +116,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm ci --prefix interop --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm ci --prefix interop/filesystem --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: 只读文件服务的双版本升级验收
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          python -I -B interop/check_filesystem_upgrade.py > artifacts/filesystem-upgrade.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: 真实客户端与 SDK 上游端到端验证
         run: python -X utf8 interop/run_e2e.py
       - name: 上游目录采集与预部署检查
@@ -135,6 +143,7 @@ jobs:
         with:
           name: interop-${{ matrix.os }}
           path: |
+            artifacts/filesystem-upgrade.json
             artifacts/interop/report.json
             artifacts/interop/status-report.md
           if-no-files-found: warn

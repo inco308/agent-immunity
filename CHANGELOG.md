@@ -20,6 +20,7 @@
 
 ### 新增
 
+- `agent-immunity upgrade` 可[一次验收两个受信上游](docs/upgrade-checklist.md#一条命令验收两个版本)，对照实际调用清单并核验两侧证据。调用清单拒绝重复 JSON 键和无效标识。体检现在会继续检查声明标准 2020-12 根方言的工具参数。
 - [观测断言](docs/upgrade-checklist.md)新增 `exists`，可核对字段是否存在。补充[时区服务升级、回退及错用旧观测的对照](docs/interop.md#同目录的升级与回退对照)。
 - [升级验收](docs/upgrade-checklist.md)支持 `probe --record-evidence` 和 `drill --require-evidence`，核对采集时的生效策略与会话可见工具目录。采集输出不能覆盖策略或调用清单。
 - [升级演练](docs/upgrade-checklist.md)新增顶层参数枚举变化提示。`agent-immunity-probe --watch-content` 可选用 SHA-256 补充元数据比较，扫描不完整时演练判错。

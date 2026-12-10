@@ -422,6 +422,29 @@ def _json_equal(left, right):
     return left == right
 
 
+def _check_plan(calls, planned, expectations, label):
+    """独立核对每侧与原调用清单，防止两份观测以相同方式漏跑或失败。"""
+    failures = []
+    if list(calls) != [item["id"] for item in planned]:
+        failures.append({"reason": label + "的调用集合或顺序与清单不符"})
+    for item in planned:
+        key = item["id"]
+        record = calls.get(key)
+        if record is None:
+            continue
+        if (record.get("tool") != item["tool"]
+                or not _json_equal(record.get("arguments"), item.get("arguments", {}))):
+            failures.append({"call": key, "reason": label + "的工具或参数与清单不符"})
+        decision = record.get("decision")
+        if decision == "PASS":
+            if record.get("is_error") is not False:
+                failures.append({"call": key, "reason": label + "中代理已放行，但上游调用未成功"})
+        elif (not isinstance(decision, str) or not decision.strip() or record.get("is_error") is not True
+              or not any(check["id"] == key and check.get("decision") == decision for check in expectations)):
+            failures.append({"call": key, "reason": label + "缺少有效判定或未按预期拒绝"})
+    return failures
+
+
 def check_expectations(calls, expectations):
     """逐条核对断言；失败项直接判错，不做猜测。"""
     failures = []
@@ -481,7 +504,9 @@ def _load_catalog(path, option):
 
 def run(policy_path, old_catalog_path, new_catalog_path,
         old_observations=None, new_observations=None, expectations=None, *, candidate_policy=None,
-        require_evidence=False):
+        require_evidence=False, planned_calls=None):
+    if planned_calls is not None and (old_observations is None or new_observations is None):
+        raise ValueError("核对调用清单需要新旧两份观测")
     if require_evidence and new_observations is None:
         raise ValueError("--require-evidence 必须同时提供 --new-observations")
     if new_observations is None and (old_observations is not None or expectations is not None):
@@ -520,9 +545,15 @@ def run(policy_path, old_catalog_path, new_catalog_path,
             previous = load_observation_document(old_observations)
             before = _index_calls(previous["calls"])
             evidence["old"] = check_evidence(previous, old_catalog, current)
+            if planned_calls is not None:
+                failures.extend(_check_plan(before, planned_calls, spec["expect"], "旧观测"))
+                for failure in check_forbidden_effects(previous.get("effects", []), []):
+                    failures.append({**failure, "reason": "旧观测：" + failure["reason"]})
         document = load_observation_document(new_observations)
         after = _index_calls(document["calls"])
         evidence["new"] = check_evidence(document, new_catalog, proposed)
+        if planned_calls is not None:
+            failures.extend(_check_plan(after, planned_calls, spec["expect"], "新观测"))
         upstream = document.get("upstream")
         proxied = isinstance(upstream, dict) and upstream.get("proxied") is True
         # 仅在记录有效时比较输出。工具、参数和调用顺序均会影响有状态的策略判定。
@@ -644,14 +675,19 @@ def main(argv=None):
                      require_evidence=args.require_evidence)
     except ValueError as error:
         parser.error(str(error))
-    payload = json.dumps(report, ensure_ascii=True, sort_keys=True)
     if args.output:
         try:
-            _write_report(args, payload)
+            _write_report(args, json.dumps(report, ensure_ascii=True, sort_keys=True))
         except ValueError as error:
             parser.error(str(error))
-    if args.json:
-        print(payload)
+    print_report(report, as_json=args.json)
+    return EXIT_CODES[report["status"]]
+
+
+def print_report(report, as_json=False):
+    """让离线演练和实际升级验收使用同一份展示逻辑。"""
+    if as_json:
+        print(json.dumps(report, ensure_ascii=True, sort_keys=True))
     else:
         total = len(report["changes"]) + len(report.get("policy_changes") or [])
         print(f"{report['status'].upper()}  升级漂移演练；变化条目 {total}")
@@ -692,7 +728,6 @@ def main(argv=None):
                                    if failure.get(key))
                 print(f"  ! 失败 {subject}：{failure['reason']}".replace("  ", " "))
         print("  未测量：" + "、".join(report["not_measured"]))
-    return EXIT_CODES[report["status"]]
 
 
 if __name__ == "__main__":

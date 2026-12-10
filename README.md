@@ -51,6 +51,8 @@ Expect `pass`, one registered tool and two hidden tools. The demo forwards two c
 2. [Choose a policy workflow](docs/init.md). For a draft to edit by hand, run `agent-immunity init --catalog examples/catalog.json --tool read_file --output examples/draft.json`. Grant permissions before use. For guided setup, run `agent-immunity init --interactive --catalog examples/catalog.json --tool read_file --output examples/interactive-read.json`. Both commands create a new file from the snapshot and refuse to overwrite existing files.
 3. [Check the new policy](docs/doctor.md) and use `agent-immunity config` to [generate a client entry offline](docs/mcp_integration.md#从已授权的策略生成客户端配置). Only a passing check produces JSON. All server arguments appear in the output, so keep credentials out of them. Remove direct connections that bypass the proxy. Keep policy and startup files outside writable roots.
 
+Run `agent-immunity upgrade --help` to [test two trusted servers in one command](docs/upgrade-checklist.md#一条命令验收两个版本). Install `.[interop]` first. This starts each server twice and executes your call list once per version. Use disposable test data and keep the output directory private.
+
 Before changing a deployed policy, use `agent-immunity-drill --candidate-policy` to [compare both policies against an upgrade](docs/upgrade-checklist.md#用候选策略复查升级). The report separates upstream changes from changes your clients will see.
 
 ## Interpreting a denial

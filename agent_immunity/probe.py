@@ -39,6 +39,7 @@ import time
 
 from . import Policy, __version__
 from .capture import collect_pages, write_atomic
+from .core.policy import canonical, strict_json
 from .evidence import catalog_digest, policy_digest
 
 MAX_CALLS = 64
@@ -56,10 +57,12 @@ class ProbeError(ValueError):
 def load_calls(path):
     """读取调用清单；字段固定，避免把任意配置带进上游。"""
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+        data = strict_json(Path(path).read_text(encoding="utf-8"))
+        # 解析器允许溢出浮点数与孤立代理字符，必须先确认可按协议发送。
+        canonical(data).encode("utf-8")
+    except (OSError, ValueError, RecursionError) as exc:
         raise ProbeError(f"调用清单无法读取: {Path(path).name}") from exc
-    if not isinstance(data, dict) or data.get("version") != 1:
+    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1:
         raise ProbeError("调用清单必须是 version=1 的对象")
     calls = data.get("calls")
     if not isinstance(calls, list) or not 1 <= len(calls) <= MAX_CALLS:
@@ -72,9 +75,9 @@ def load_calls(path):
         if unknown:
             raise ProbeError(f"第 {index + 1} 项含不支持的字段: {', '.join(sorted(unknown))}")
         name, tool = call.get("id"), call.get("tool")
-        if not isinstance(name, str) or not name or name in seen:
+        if not isinstance(name, str) or not name.strip() or name in seen:
             raise ProbeError(f"第 {index + 1} 项的 id 必须是非空且唯一的字符串")
-        if not isinstance(tool, str) or not tool:
+        if not isinstance(tool, str) or not tool.strip():
             raise ProbeError(f"调用 {name} 的 tool 必须是非空字符串")
         arguments = call.get("arguments", {})
         if not isinstance(arguments, dict):

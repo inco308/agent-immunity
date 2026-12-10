@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "workspace": "workspace",
+  "tools": {
+    "read_text_file": {
+      "capabilities": [
+        "read"
+      ],
+      "parameters": {
+        "path": "string"
+      },
+      "path_fields": [
+        "path"
+      ],
+      "roots": [
+        "."
+      ],
+      "output_untrusted": true
+    }
+  }
+}

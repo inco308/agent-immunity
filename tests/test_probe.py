@@ -41,6 +41,18 @@ class CallListTests(unittest.TestCase):
             with self.subTest(payload=payload), self.assertRaises(probe.ProbeError):
                 self.load(payload)
 
+    def test_ambiguous_or_unsendable_calls_fail_before_dispatch(self):
+        path = self.root / "calls.json"
+        for text in (
+            '{"version":true,"calls":[{"id":"x","tool":"t"}]}',
+            '{"version":1,"calls":[{"id":" ","tool":"t"}]}',
+            '{"version":1,"calls":[{"id":"x","tool":"t","tool":"other"}]}',
+            '{"version":1,"calls":[{"id":"x","tool":"t","arguments":{"n":1e999}}]}',
+        ):
+            path.write_text(text, encoding="utf-8")
+            with self.subTest(text=text), self.assertRaises(probe.ProbeError):
+                probe.load_calls(path)
+
     def test_missing_file_is_a_probe_error(self):
         with self.assertRaises(probe.ProbeError):
             probe.load_calls(self.root / "absent.json")
