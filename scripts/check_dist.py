@@ -68,25 +68,41 @@ def smoke_install(package, work):
         return subprocess.run(command, cwd=work, env=env, check=True, timeout=180, **options)
 
     run([python, "-m", "pip", "install", "--disable-pip-version-check", "--no-cache-dir", "--no-deps", package])
-    run([python, "-I", "-c", "import sys, agent_immunity; from pathlib import Path; "
-         "assert Path(agent_immunity.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())"])
-    run([scripts / ("agent-immunity-check.exe" if windows else "agent-immunity-check"), "--help"])
+    run([python, "-I", "-c", ("import sys, agent_immunity; from pathlib import Path; "
+          "assert Path(agent_immunity.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())")])
+    checker = scripts / ("agent-immunity-check.exe" if windows else "agent-immunity-check")
+    proxy = scripts / ("agent-immunity.exe" if windows else "agent-immunity")
+    run([checker, "--help"])
     run([python, "-I", "-X", "utf8", "-m", "agent_immunity.doctor", "--help"])
     run([python, "-I", "-X", "utf8", "-m", "agent_immunity.benchmark.run_evaluation", "--output", "benchmark.json", "--repeats", "2"])
-    # 收到协议响应能同时验证代理入口、策略装载及子进程启动。
-    (work / "policy.json").write_text(json.dumps({"version": 1, "workspace": ".", "tools": {}}), encoding="utf-8")
-    checked = run([scripts / ("agent-immunity-check.exe" if windows else "agent-immunity-check"),
-                   "--policy", "policy.json", "--json"], stdout=subprocess.PIPE)
-    if json.loads(checked.stdout)["status"] != "pass":
+    # 从本地目录生成草稿，只给选中的工具手动授权，再核对上游契约。
+    catalog = {"tools": [
+        {"name": "get_time", "inputSchema": {
+            "type": "object", "properties": {"timezone": {"type": "string"}, "seconds": {"type": "boolean"}},
+            "required": ["timezone"], "additionalProperties": False}},
+        {"name": "other", "inputSchema": {"type": "object"}},
+    ]}
+    (work / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
+    run([proxy, "init", "--catalog", "catalog.json", "--output", "draft.json", "--tool", "get_time"])
+    draft = json.loads((work / "draft.json").read_text(encoding="utf-8"))
+    tool = draft["tools"]["get_time"]
+    if (set(draft["tools"]) != {"get_time"} or tool["capabilities"] != [] or tool["output_untrusted"] is not True
+            or tool["parameters"] != {"timezone": "string", "seconds": "boolean"} or tool["required"] != ["timezone"]):
+        raise ValueError(f"{package.name} 的策略草稿未保留工具选择、未授权状态或输入契约")
+    tool["capabilities"] = ["compute"]
+    (work / "policy.json").write_text(json.dumps(draft), encoding="utf-8")
+    checked = run([checker, "--policy", "policy.json", "--catalog", "catalog.json", "--json"], stdout=subprocess.PIPE)
+    report = json.loads(checked.stdout)
+    if report["status"] != "pass" or report["registered_tools"] != 1 or report["hidden_tools"] != 1:
         raise ValueError(f"{package.name} 安装后的策略体检失败")
-    proxy = scripts / ("agent-immunity.exe" if windows else "agent-immunity")
+    # 收到协议响应能同时验证代理入口、策略装载及子进程启动。
     reply = run([proxy, "--policy", "policy.json", "--", python, "-I", "-c", "import sys; sys.stdin.buffer.read()"],
                 input=b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n', stdout=subprocess.PIPE)
     if json.loads(reply.stdout) != {"jsonrpc": "2.0", "id": 1, "result": {}}:
         raise ValueError(f"{package.name} 未返回预期的 ping 响应")
     # README 卖的 5 秒证明此前是发行冒烟里唯一不验证的东西。它经真实代理发出六次调用，
     # 退出码即判定，因此这里必须真的跑一遍，而不只是 --help。
-    demo = subprocess.run([proxy, "demo"], cwd=work, env=env, stdout=subprocess.PIPE, timeout=180)
+    demo = subprocess.run([proxy, "demo"], cwd=work, env=env, stdout=subprocess.PIPE, timeout=180, check=False)
     if demo.returncode != 0 or b"PASS \xe2\x80\x94" not in demo.stdout:
         raise ValueError(f"{package.name} 的 demo 未通过（退出码 {demo.returncode}）")
     # 采集/探测/演练入口本身不依赖 SDK，--help 必须可用；真正的采集由 interop 作业覆盖。
@@ -119,7 +135,7 @@ def main():
         outside = Path(tmp).resolve()
         if outside.is_relative_to(REPO):
             raise ValueError("请将系统临时目录设置在源码仓库之外")
-        for package, label in zip(packages, ("wheel", "sdist")):
+        for package, label in zip(packages, ("wheel", "sdist"), strict=True):
             smoke_install(package, outside / label)
     sums.write_bytes(expected.encode("ascii"))
     print(expected, end="")

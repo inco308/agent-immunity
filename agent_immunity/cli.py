@@ -1,8 +1,9 @@
-"""`agent-immunity` 命令入口：分发到演示或 stdio 代理。
+"""`agent-immunity` 命令入口：分发到演示、策略草稿生成或 stdio 代理。
 
 没写子命令时按 0.2 及更早版本的用法处理（`agent-immunity --policy ... -- 上游命令`），
 因此已有客户端配置无需改动。
 """
+import io
 import sys
 
 USAGE = """\
@@ -10,10 +11,12 @@ usage: agent-immunity <command> [options]
 
 commands:
   demo   零依赖演示：经真实代理发出六次调用，验证拒绝没有产生副作用
+  init   从本地工具目录生成未授权的策略草稿，不启动上游
   proxy  启动 MCP stdio 策略代理（未写子命令时的默认行为）
 
 examples:
   agent-immunity demo
+  agent-immunity init --catalog catalog.json --tool get_current_time --output draft.json
   agent-immunity proxy --policy examples/policy.json -- python ../local_tools.py
   agent-immunity --policy examples/policy.json -- python ../local_tools.py
 
@@ -23,6 +26,10 @@ examples:
 
 def main(argv=None):
     arguments = list(sys.argv[1:] if argv is None else argv)
+    # 仅在命令行输出帮助或草稿提示时固定编码，避免西文管道在文件写完后报错。
+    if (argv is None and arguments and arguments[0] in ("init", "-h", "--help")
+            and isinstance(sys.stdout, io.TextIOWrapper)):
+        sys.stdout.reconfigure(encoding="utf-8")
     if not arguments:
         sys.stderr.write(USAGE)
         return 2
@@ -33,6 +40,9 @@ def main(argv=None):
     if command == "demo":
         from .demo import main as demo_main
         return _with_argv(arguments[1:], demo_main)
+    if command == "init":
+        from .scaffold import main as init_main
+        return init_main(arguments[1:])
     if command == "proxy":
         arguments = arguments[1:]
         if not arguments:

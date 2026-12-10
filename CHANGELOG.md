@@ -24,6 +24,7 @@
 
 ### 新增
 
+- [离线生成策略草稿](docs/init.md)。`agent-immunity init --catalog catalog.json --output draft.json` 提取工具名、简单参数类型与必填项。可重复使用 `--tool` 选择工具。草稿不会自动授权，命令不会覆盖现有文件。
 - 部署前策略体检 `agent-immunity-check`（仓库内为 `python -m agent_immunity.doctor`）：离线比较本地策略公开的输入形状与上游 `tools/list` 目录，报告只含工具名、字段名和固定诊断码，**不回显参数取值、命令与路径**。退出码 0/1/2 分别对应通过、输入错误、需要人工审阅。[说明](docs/doctor.md)
 - 上游目录采集 `agent-immunity-capture`：随 wheel 一起安装，采集实现移入 `agent_immunity/capture.py`，`interop.capture_catalog` 保留为兼容入口。采集需要官方 MCP SDK（可选 extra `agent-immunity[interop]`，当前锁 `mcp==1.30.0`）；缺少 SDK 时给出安装提示并以退出码 2 结束，而不是抛 `ImportError`。核心运行时依赖仍为空。
 - 上游升级漂移演练 `agent-immunity-drill` 与[升级前验收清单](docs/upgrade-checklist.md)：把升级前后的两份目录放在一起比较，能报出体检单独运行时不报的变化（例如上游放松必填字段），支持 `--expect` 断言。

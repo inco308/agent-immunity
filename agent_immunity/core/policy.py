@@ -13,6 +13,7 @@ class PolicyError(ValueError):
     pass
 
 POLICY_FORMAT_VERSION = 1
+MAX_POLICY_BYTES = 1024 * 1024
 UNSUPPORTED_VERSION_HINT = (
     f"当前网关支持策略格式 version={POLICY_FORMAT_VERSION}。请恢复最近通过验收的配套策略，"
     "或使用支持目标策略格式的网关，再运行策略体检。"
@@ -55,7 +56,7 @@ def resolved(path, strict=False):
             except FileNotFoundError:
                 parent = current.parent
                 if parent == current:
-                    raise PolicyError("路径不存在可解析的根目录")
+                    raise PolicyError("路径不存在可解析的根目录") from None
                 missing.append(current.name)
                 current = parent
             else:
@@ -139,7 +140,7 @@ class Policy:
         # 调用方只应处理 PolicyError：文件不存在、不可读、JSON 非法都在这里转换。
         try:
             path = resolved(Path(path))
-            if path.stat().st_size > 1048576:
+            if path.stat().st_size > MAX_POLICY_BYTES:
                 raise PolicyError("策略文件过大")
             text = path.read_text(encoding="utf-8")
         except PolicyError:

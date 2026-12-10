@@ -94,6 +94,30 @@ beyond [docs/interop.md](docs/interop.md) and [docs/codex-time-pilot.md](docs/co
 described as *an MCP client that speaks the fixed 2025-06-18 tool subset the proxy implements* — see the
 support-scope table in [docs/mcp_integration.md](docs/mcp_integration.md).
 
+### Draft a policy from a saved catalog
+
+Use a complete `tools/list` snapshot to create a new draft.
+
+```text
+agent-immunity init --catalog catalog.json --output draft.json
+```
+
+By default, `init` includes every tool. Add `--tool NAME` once per tool to include only those names.
+It accepts simple top-level parameter types, stops on unsupported complex constraints and never
+overwrites an existing file.
+
+**The draft cannot be loaded yet.** Each tool starts with `"capabilities": []` and
+`"output_untrusted": true`. The workspace `"."` is the directory containing the draft.
+Verify what each tool actually does, remove tools you do not need and manually grant the minimum
+capabilities with the appropriate restrictions. Then check the edited policy against the snapshot.
+
+```text
+agent-immunity-check --policy draft.json --catalog catalog.json
+```
+
+Both commands run offline. They read local files without starting the server or verifying its
+runtime behaviour. See the [worked example](docs/init.md).
+
 ## How it works
 
 - The client speaks JSON-RPC over stdio to the proxy; the proxy speaks it to the upstream it started.

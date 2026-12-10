@@ -82,6 +82,27 @@ agent-immunity --policy /abs/policy.json -- python /abs/upstream_server.py
 *一个支持代理所实现的固定 2025-06-18 工具子集的 MCP 客户端*——具体范围以
 [docs/mcp_integration.md](docs/mcp_integration.md) 的支持范围表为准。
 
+### 从已保存的工具目录生成策略草稿
+
+如果已有完整的 `tools/list` 快照，可以用以下命令新建草稿。
+
+```text
+agent-immunity init --catalog catalog.json --output draft.json
+```
+
+`init` 默认包含全部工具。要只保留指定工具，可为每个工具分别添加一次 `--tool NAME`。
+命令支持简单的顶层参数类型，遇到不支持的复杂约束会报错停止，也不会覆盖已有文件。
+
+**草稿还不能直接加载。** 每个工具的初始设置为 `"capabilities": []` 和 `"output_untrusted": true`。
+工作区 `"."` 指向草稿所在目录。请核实每个工具的真实行为，删除不需要的工具，手动授予最小必要权限并配置相应限制。
+编辑完成后，运行以下命令核对策略与快照。
+
+```text
+agent-immunity-check --policy draft.json --catalog catalog.json
+```
+
+两条命令均离线运行，只读取本地输入，不会启动上游服务，也无法验证工具的实际运行行为。详见[完整示例](docs/init.md)。
+
 ## 工作原理
 
 - 客户端通过 stdio 与代理讲 JSON-RPC；代理再与它启动的上游讲同一套协议。
