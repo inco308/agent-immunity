@@ -132,6 +132,7 @@ artifacts/interop-venv/Scripts/python.exe -X utf8 interop/run_e2e.py --node "D:/
 在仓库根目录执行下列 PowerShell 命令，每次使用新建环境。首次安装需要下载锁定的 wheel，运行检查时只使用本地 stdio。
 
 ~~~powershell
+$timePython = @{}
 foreach ($slot in 'previous', 'candidate') {
     $envDir = Join-Path $env:TEMP ("time-" + [guid]::NewGuid())
     py -3.12 -m venv $envDir
@@ -141,10 +142,37 @@ foreach ($slot in 'previous', 'candidate') {
     if ($LASTEXITCODE) { throw "安装失败 $slot" }
     & $python -I interop/check_time_compat.py
     if ($LASTEXITCODE) { throw "验收失败 $slot" }
+    $timePython[$slot] = $python
 }
 ~~~
 
 每次运行输出一行 JSON，`scope` 为 `TIME_STDIO`。成功时 `status=pass`，可分别复核 `direct`、`generated` 和 `pilot`。失败时记录阶段和异常类型并返回非零退出码。直连协议为观测值，代理协议固定核对 `2025-06-18`。该检查使用仓库源码，未验证发行包、宿主注册、模型行为或其他上游版本。拒绝证据来自代理响应，未独立采集第三方进程的收件日志。
+
+### 同目录的升级与回退对照
+
+2026 年 12 月 10 日在 Windows 上，使用上述两个独立环境与同一份试点策略，按旧版、旧版复测、新版、切回旧版的顺序分别启动新进程。每轮先直连采集目录，再经代理运行同一条 `convert_time` 调用。四份去除注解后的上游目录快照逐字节相同，代理可见目录和生效策略的摘要也一致。两版上游握手均报告 `mcp-time 1.30.0`，实际安装包分别为 `2025.8.4`、`2025.9.25`。
+
+下表对应[本地结果](../results/upgrades/2026-12-10/time-upgrade.json)。顶层 `pass` 表示六组结果均符合实验预期，含故意触发的错误。
+
+| 对照 | 演练退出码 | 得到的证据 |
+| --- | --- | --- |
+| 旧版与新版只比较目录 | 0 | 两次体检通过，无输入变化 |
+| 旧版与独立旧版复测 | 0 | 业务断言通过，两个星期字段均不存在 |
+| 旧版与新版实际调用 | 2 | 新增 `source.day_of_week` 和 `target.day_of_week`，需复核；东京 18:00、时差 +9 小时仍正确 |
+| 切回旧版后与基线比较 | 0 | 重新采集的返回与旧版一致，星期字段消失 |
+| 新目录配旧版复测观测，只查通用业务值和判定码 | 0 | 严格证据匹配仍无法发现错用 |
+| 保持上一行输入，额外要求两个星期字段 | 1 | 两个字段均确认缺失，报告给出具体路径 |
+
+后两组只改变断言。遇到同目录、同版本自报的升级，可先从升级差异中选出新客户端确实依赖的字段，加入[字段断言](upgrade-checklist.md)。字段通过仍不能证明安装包身份，实验另用 Python 包元数据检查版本。回退仅切换本地上游解释器并重新连接。未测量维护者排障用时，也未比较其他产品。
+
+在仓库根目录完成上面的 PowerShell 循环后，继续运行[对照脚本](../interop/check_time_upgrade.py)。脚本用旧版环境的 Python 启动采集端和仓库源码代理，分别指定两个上游解释器。输出只保留汇总，临时观测随运行结束清理。
+
+~~~powershell
+$previous = $timePython['previous']
+$candidate = $timePython['candidate']
+& $previous -I -B interop/check_time_upgrade.py --previous $previous --candidate $candidate
+if ($LASTEXITCODE) { throw "升级对照失败" }
+~~~
 
 ## 手工使用同一客户端
 

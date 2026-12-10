@@ -10,8 +10,8 @@
         --old-catalog before.json --new-catalog after.json --json
 
 目录只描述输入。要覆盖输出变化，另用 agent-immunity-probe 采两份观测，
-再用 --old-observations/--new-observations 交给本工具比较，可用 --expect
-把"必须保持不变的值"写成断言：
+再用 --old-observations/--new-observations 交给本工具比较。断言文件 --expect
+可用 equals 核对取值，用 exists 核对字段是否存在：
 
     agent-immunity-probe --calls calls.json --output obs-before.json -- <升级前上游>
     agent-immunity-probe --calls calls.json --output obs-after.json  -- <升级后上游>
@@ -191,17 +191,45 @@ def catalog_drift(old, new):
     return changes
 
 
+def _array_index(part):
+    """只接收可表示的十进制数组下标，避免无界整数转换或把非法下标当作字段缺失。"""
+    if (len(part) > len(str(sys.maxsize)) or not part.isascii() or not part.isdigit()
+            or (len(part) > 1 and part.startswith("0"))):
+        return None
+    index = int(part)
+    return index if index <= sys.maxsize else None
+
+
 def _value_at(document, path):
     """按点号路径取值；数组用下标。取不到时返回 _MISSING。"""
     current = document
     for part in path.split("."):
         if isinstance(current, dict) and part in current:
             current = current[part]
-        elif isinstance(current, list) and part.isdigit() and int(part) < len(current):
-            current = current[int(part)]
+        elif isinstance(current, list):
+            index = _array_index(part)
+            if index is None or index >= len(current):
+                return _MISSING
+            current = current[index]
         else:
             return _MISSING
     return current
+
+
+def _field_present(record, path):
+    """只有成功调用且父容器可定位时才能判断末端是否存在。"""
+    if record.get("is_error") is not False or record.get("decision", "PASS") != "PASS":
+        return None
+    prefix, _, leaf = path.rpartition(".")
+    document = record.get("json")
+    parent = _value_at(document, prefix) if prefix else document
+    if isinstance(parent, dict):
+        return leaf in parent
+    if isinstance(parent, list):
+        index = _array_index(leaf)
+        if index is not None:
+            return index < len(parent)
+    return None
 
 
 def _ignored(path, patterns):
@@ -324,17 +352,22 @@ def load_expectations(path):
     for index, item in enumerate(expect):
         if not isinstance(item, dict):
             raise ValueError(f"expect 第 {index + 1} 项必须是对象")
-        extra = set(item) - {"id", "path", "equals", "contains", "decision", "note"}
+        extra = set(item) - {"id", "path", "equals", "exists", "contains", "decision", "note"}
         if extra:
             raise ValueError(f"expect 第 {index + 1} 项含不支持的字段: {', '.join(sorted(extra))}")
         if not isinstance(item.get("id"), str) or not item["id"]:
             raise ValueError(f"expect 第 {index + 1} 项缺少字符串 id")
-        if not {"contains", "decision", "equals"}.intersection(item):
-            raise ValueError(f"expect 第 {index + 1} 项需要 path 与 equals、contains 或 decision")
+        if not {"contains", "decision", "equals", "exists"}.intersection(item):
+            raise ValueError(f"expect 第 {index + 1} 项需要 path 与 equals 或 exists，也可以使用 contains 或 decision")
         for key in ("contains", "decision"):
             if key in item and (not isinstance(item[key], str) or not item[key]):
                 raise ValueError(f"expect 第 {index + 1} 项的 {key} 必须是非空字符串")
-        if ("path" in item) != ("equals" in item) or ("path" in item and not isinstance(item["path"], str)):
+        if "exists" in item:
+            if type(item["exists"]) is not bool or "equals" in item:
+                raise ValueError(f"expect 第 {index + 1} 项的 exists 必须是布尔值，且不能与 equals 同时使用")
+            if not isinstance(item.get("path"), str) or not all(item["path"].split(".")):
+                raise ValueError(f"expect 第 {index + 1} 项的 exists 需要非空 path，各段不能为空")
+        elif ("path" in item) != ("equals" in item) or ("path" in item and not isinstance(item["path"], str)):
             raise ValueError(f"expect 第 {index + 1} 项需要同时指定字符串 path 和 equals")
     forbid = data.get("forbid_effects", [])
     if not isinstance(forbid, list) or any(not isinstance(item, str) or not item for item in forbid):
@@ -408,6 +441,13 @@ def check_expectations(calls, expectations):
             elif actual_decision != item["decision"]:
                 failures.append({"call": call_id, "reason": "判定码不符",
                                  "expected": item["decision"], "actual": actual_decision})
+        if "exists" in item:
+            present = _field_present(record, item["path"])
+            if present is not item["exists"]:
+                reason = ("无法判断字段是否存在，请核对调用结果、父路径和数组下标" if present is None
+                          else "字段存在性与期望不符")
+                failures.append({"call": call_id, "path": item["path"], "reason": reason,
+                                 "expected": item["exists"], "actual": present})
         if "equals" not in item:
             continue
         actual = _value_at(record.get("json"), item["path"])

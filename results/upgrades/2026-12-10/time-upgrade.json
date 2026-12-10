@@ -1,0 +1,67 @@
+{
+  "scope": "TIME_UPGRADE",
+  "status": "pass",
+  "python": "3.12.10",
+  "platform": "win32",
+  "mcp_sdk": "1.30.0",
+  "installed": {
+    "previous": "2025.8.4",
+    "candidate": "2025.9.25"
+  },
+  "capture_sha256": "9975ea814b803e2aed8d1f5bce368a7b07f03ed926f74d96c989d675b69413e2",
+  "session": {
+    "server_name": "mcp-time",
+    "server_version": "1.30.0",
+    "agent_immunity": "0.3.0",
+    "protocol_version": "2025-06-18",
+    "catalog_sha256": "146f0e70179e4fa200d11ed698ebe0348dada6a4d5380e612af92c356a30f8c7"
+  },
+  "checks": {
+    "catalog_only": {
+      "exit_code": 0,
+      "status": "pass",
+      "changes": []
+    },
+    "repeat": {
+      "exit_code": 0,
+      "status": "pass",
+      "changes": [],
+      "evidence": "matched",
+      "failed_paths": []
+    },
+    "upgrade": {
+      "exit_code": 2,
+      "status": "review",
+      "changes": [
+        "source.day_of_week",
+        "target.day_of_week"
+      ],
+      "evidence": "matched",
+      "failed_paths": []
+    },
+    "rollback": {
+      "exit_code": 0,
+      "status": "pass",
+      "changes": [],
+      "evidence": "matched",
+      "failed_paths": []
+    },
+    "stale_common": {
+      "exit_code": 0,
+      "status": "pass",
+      "changes": [],
+      "evidence": "matched",
+      "failed_paths": []
+    },
+    "stale_required_fields": {
+      "exit_code": 1,
+      "status": "error",
+      "changes": [],
+      "evidence": "matched",
+      "failed_paths": [
+        "source.day_of_week",
+        "target.day_of_week"
+      ]
+    }
+  }
+}

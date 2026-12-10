@@ -41,6 +41,10 @@ jobs:
               with Path(f"artifacts/time-{role}.json").open("wb") as out:
                   subprocess.run([env[role], "-I", "-B", "interop/check_time_compat.py"],
                                  stdout=out, timeout=180, check=True)
+          with Path("artifacts/time-upgrade.json").open("wb") as out:
+              subprocess.run([env["previous"], "-I", "-B", "interop/check_time_upgrade.py",
+                              "--previous", env["previous"], "--candidate", env["candidate"]],
+                             stdout=out, timeout=240, check=True)
       - name: 保存时区工具兼容性结果
         if: always()
         uses: actions/upload-artifact@v7.0.2

@@ -20,6 +20,7 @@
 
 ### 新增
 
+- [观测断言](docs/upgrade-checklist.md)新增 `exists`，可核对字段是否存在。补充[时区服务升级、回退及错用旧观测的对照](docs/interop.md#同目录的升级与回退对照)。
 - [升级验收](docs/upgrade-checklist.md)支持 `probe --record-evidence` 和 `drill --require-evidence`，核对采集时的生效策略与会话可见工具目录。采集输出不能覆盖策略或调用清单。
 - [升级演练](docs/upgrade-checklist.md)新增顶层参数枚举变化提示。`agent-immunity-probe --watch-content` 可选用 SHA-256 补充元数据比较，扫描不完整时演练判错。
 - 修正升级演练中缺少监控证据、重复调用 ID 和组合断言可能误判通过的问题。发布到 GitHub Release 前再次核对构建时的附注标签对象。
