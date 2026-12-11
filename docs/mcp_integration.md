@@ -114,7 +114,7 @@ agent-immunity config --policy examples/readonly.json --catalog examples/catalog
 `tools/call` 已进入上游发送队列、代理尚未取得有效工具结果时，如果会话因断线、超时、取消或协议错误终止，代理会在输出通道仍可用时尝试在原请求 ID 和原错误码旁添加以下字段。
 
 ```json
-{"jsonrpc":"2.0","id":4,"error":{"code":-32003,"message":"上游通信结束。工具调用结果未知，请先核对实际状态，勿自动重试。","data":{"agent_immunity":{"outcome":"unknown","automatic_retry":false}}}}
+{"jsonrpc":"2.0","id":4,"error":{"code":-32003,"message":"Upstream communication ended. Check the server process and connection. The tool call outcome is unknown. Check the actual operation status. Do not retry automatically.","data":{"agent_immunity":{"outcome":"unknown","automatic_retry":false}}}}
 ```
 
 遇到该标记，应保留业务操作编号，重新连接后先通过受信的只读查询核对实际状态。查到已完成就复用其结果，无法核实时将操作保留为待确认。上游若提供有文档的幂等键，可依照该工具的契约决定是否再次提交。JSON-RPC 请求 ID 只用于关联协议响应，跨会话去重需要业务方支持。
@@ -123,14 +123,14 @@ agent-immunity config --policy examples/readonly.json --catalog examples/catalog
 
 ## 拒绝与异常
 
-策略拒绝返回工具层错误结果，而不是把它伪装成执行成功：
+网关以英文返回策略拒绝和协议错误。策略拒绝的工具结果带有 `isError: true` 和决定码。需要中文说明时，可运行 `agent-immunity --lang zh explain UNKNOWN_TOOL`。下例是一项调用前拒绝。
 
 ```json
 {
   "jsonrpc": "2.0",
   "id": 4,
   "result": {
-    "content": [{"type": "text", "text": "工具未在本地策略登记"}],
+    "content": [{"type": "text", "text": "Tool not registered in the local policy. The call was not forwarded."}],
     "isError": true,
     "_meta": {
       "agent_immunity": {

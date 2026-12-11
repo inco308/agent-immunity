@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+- Gateway-generated MCP refusals and protocol errors now use English in both terminal languages. Clients can read the existing decision codes and outcome fields. Chinese troubleshooting guidance is available through `agent-immunity --lang zh explain CODE`.
+
 - The operator CLI now defaults to English. Prefix a command with `--lang zh` for Chinese help, authorization prompts and diagnostics. The switch preserves decision codes, exit codes, upstream arguments and MCP responses.
 
 - Issues, PRs and reviews are welcome in English or Chinese. Before merge, the author or a maintainer supplies an English PR title and summary. New commit subjects use English. See the [migration inventory](docs/english-first-inventory.md).

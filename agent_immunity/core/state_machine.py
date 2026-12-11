@@ -1,4 +1,4 @@
-"""显式策略状态；自然语言描述不参与授权。"""
+"""Track explicit policy transitions. Natural-language descriptions do not authorize calls."""
 class SessionState:
     def __init__(self, transitions):
         self.transitions = transitions

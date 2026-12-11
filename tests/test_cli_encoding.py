@@ -114,8 +114,24 @@ class CliEncodingTests(unittest.TestCase):
                     read = client.call("read_file", {"path": "note.txt"})["result"]
                     self.assertEqual(read["content"], [{"type": "text", "text": body}])
                     denied = client.call("unregistered", {})["result"]
-                    self.assertEqual(denied["_meta"]["agent_immunity"]["code"], "UNKNOWN_TOOL")
-                    replies.append(denied)
+                    self.assertEqual(denied, {
+                        "isError": True,
+                        "content": [{"type": "text", "text":
+                                     "Tool not registered in the local policy. The call was not forwarded."}],
+                        "_meta": {"agent_immunity": {"decision": "DENY", "code": "UNKNOWN_TOOL"}},
+                    })
+                    invalid = client.call("read_file", {})["result"]
+                    self.assertEqual(invalid, {
+                        "isError": True,
+                        "content": [{"type": "text", "text": "The arguments failed a type, size, path, destination "
+                                     "or execution allowlist check. The call was not forwarded."}],
+                        "_meta": {"agent_immunity": {"decision": "DENY", "code": "ARGUMENTS_DENIED"}},
+                    })
+                    explained = self.run_cli("cli", *prefix, "explain", "ARGUMENTS_DENIED")
+                    self.assertEqual(explained.returncode, 0)
+                    self.assertEqual(explained.stderr, b"")
+                    self.assertIn("白名单" if prefix else "allowlist", explained.stdout.decode("utf-8"))
+                    replies.append((denied, invalid))
                 finally:
                     self.assertEqual(client.close(), 0)
             self.assertEqual(replies[0], replies[1])

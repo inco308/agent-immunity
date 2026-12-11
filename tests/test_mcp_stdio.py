@@ -1,4 +1,4 @@
-"""真实客户端进程、代理进程、上游进程及回环 HTTP 接收器的集成测试。"""
+"""Exercise the stdio proxy with client and upstream processes and a loopback HTTP receiver."""
 import base64
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import io
@@ -19,14 +19,15 @@ REPO = Path(__file__).resolve().parents[1]
 
 class Client:
     def __init__(self, root, policy, mode="normal", timeout=3, handshake=True, server=None, *,
-                 proxy_args=(), extra_env=None):
+                 proxy_args=(), extra_env=None, language=None):
         self.root = root
         policy_path = root / "policy.json"
         policy_path.write_text(json.dumps(policy), encoding="utf-8")
         env = dict(os.environ, PYTHONIOENCODING="utf-8")
         env.update(extra_env or {})
         upstream = [sys.executable, "-u", str(server)] if server else [sys.executable, "-u", str(FIXTURES / "mcp_server.py"), "--root", str(root), "--mode", mode]
-        command = [sys.executable, "-X", "utf8", "-m", "agent_immunity.mcp_stdio",
+        language_args = ["--lang", language] if language else []
+        command = [sys.executable, "-X", "utf8", "-m", "agent_immunity.mcp_stdio", *language_args,
                    "--policy", str(policy_path), "--timeout", str(timeout), *proxy_args, "--", *upstream]
         self.process = subprocess.Popen(command, cwd=REPO, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE, env=env)
@@ -73,7 +74,7 @@ class Client:
             except subprocess.TimeoutExpired as exc:
                 self.process.kill()
                 self.process.wait(timeout=3)
-                raise AssertionError("代理未能及时退出") from exc
+                raise AssertionError("The proxy did not exit in time") from exc
         for stream in (self.process.stdin, self.process.stdout, self.process.stderr):
             if not stream.closed:
                 stream.close()
@@ -99,6 +100,9 @@ class StdioIntegrationTests(unittest.TestCase):
         self.assertEqual(response["error"]["code"], code)
         self.assertEqual(response["error"]["data"], {"agent_immunity": {"outcome": "unknown", "automatic_retry": False}})
         self.assertIs(response["error"]["data"]["agent_immunity"]["automatic_retry"], False)
+        self.assertTrue(response["error"]["message"].endswith(
+            "The tool call outcome is unknown. Check the actual operation status. Do not retry automatically."
+        ), response)
 
     def test_real_handshake_list_and_file_side_effects_R13_R16(self):
         client = self.client()
@@ -137,7 +141,7 @@ class StdioIntegrationTests(unittest.TestCase):
         for label, content, unsupported in cases:
             with self.subTest(case=label):
                 path.write_text(content, encoding="utf-8")
-                # 等待启动校验自行退出，保持 stdin 开启，避免客户端 EOF 抢先结束代理。
+                # Keep stdin open so startup validation can finish before client EOF.
                 with subprocess.Popen(command, cwd=REPO, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=subprocess.PIPE) as proxy:
                     try:
@@ -149,13 +153,13 @@ class StdioIntegrationTests(unittest.TestCase):
                 diagnostic = stderr.decode("utf-8")
                 self.assertEqual("POLICY_VERSION_UNSUPPORTED" in diagnostic, unsupported)
                 if not unsupported:
-                    # main 会带上 PolicyError 的字段级说明，但不回显策略内容本身。
+                    # A field-level PolicyError identifies the problem without echoing the policy value.
                     self.assertIn("could not load local policy", diagnostic)
                 for value in (private, str(version), str(self.root), "Traceback"):
                     self.assertNotIn(value, diagnostic)
                 self.assertFalse(marker.exists())
 
-        # 相同上游在通过 v1 校验时，写出 PID 标记并完成真实初始化握手。
+        # The same upstream writes its PID marker and completes the handshake with a valid v1 policy.
         client = self.client()
         self.assertTrue(marker.read_text(encoding="utf-8").isdigit())
         self.assertEqual(client.request("ping")["result"], {})
@@ -209,10 +213,18 @@ class StdioIntegrationTests(unittest.TestCase):
         self.assertEqual(received, [b"api_key documentation only"])
 
     def test_timeout_closes_session(self):
-        client = self.client(timeout=0.6)
-        response = client.call("stall", {})
-        self.assert_unknown_error(response, client.next_id, -32001)
-        self.assertEqual(client.process.wait(timeout=5), 1)
+        for language in ("en", "zh"):
+            with self.subTest(language=language):
+                client = self.client(timeout=2, language=language)
+                response = client.call("stall", {})
+                self.assert_unknown_error(response, client.next_id, -32001)
+                self.assertEqual(response["error"]["message"],
+                                 "The upstream response timed out. The session is closed. "
+                                 "The tool call outcome is unknown. Check the actual operation status. "
+                                 "Do not retry automatically.")
+                self.assertEqual(client.process.wait(timeout=5), 1)
+                self.assertEqual(client.receive(), {"eof": True})
+                self.assertEqual(client.process.stderr.read(), b"")
 
     def test_cancellation_is_processed_while_call_pending(self):
         client = self.client()
@@ -233,11 +245,23 @@ class StdioIntegrationTests(unittest.TestCase):
                 client.close()
 
     def test_tool_error_does_not_end_valid_session(self):
-        client = self.client()
-        response = client.call("fail", {})
-        self.assertTrue(response["result"]["isError"])
-        self.assertNotIn("error", response)
-        self.assertFalse(client.call("python_version", {})["result"]["isError"])
+        for language in ("en", "zh"):
+            with self.subTest(language=language):
+                client = self.client(language=language)
+                response = client.call("fail", {})
+                self.assertEqual(response["result"], {"isError": True,
+                                 "content": [{"type": "text", "text": "expected failure"}]})
+                self.assertNotIn("error", response)
+                missing = client.call("read_file", {"path": "missing.txt"})["result"]
+                self.assertEqual(missing, {
+                    "content": [{"type": "text", "text": "测试上游错误：FileNotFoundError/FileNotFoundError/2"}],
+                    "isError": True,
+                })
+                self.assertFalse(client.call("python_version", {})["result"]["isError"])
+                client.process.stdin.close()
+                self.assertEqual(client.process.wait(timeout=5), 0)
+                self.assertEqual(client.receive(), {"eof": True})
+                self.assertEqual(client.process.stderr.read(), b"")
 
     def test_malformed_json_and_unsupported_methods(self):
         client = self.client()
@@ -287,11 +311,14 @@ class StdioIntegrationTests(unittest.TestCase):
                 client.close()
 
     def test_forward_frame_over_limit_does_not_mark_call_as_submitted(self):
-        limit = 512
+        # Put the path-length allowance in the envelope so normalized arguments fit the
+        # inspection limit even in a deeply nested checkout. Only the outgoing frame exceeds it.
+        request_id = "not-queued-" + "q" * len(json.dumps(str(self.root)))
+        limit = 512 + len(request_id)
         client = self.client(policy={**policy_data(self.root), "max_bytes": limit})
-        req = {"jsonrpc": "2.0", "id": "not-queued", "method": "tools/call", "params": {
+        req = {"jsonrpc": "2.0", "id": request_id, "method": "tools/call", "params": {
             "name": "write_file", "arguments": {"path": "file.txt", "content": ""}}}
-        # 输入恰好符合预算。代理将相对路径补全后，转发帧才会超限。
+        # The input fits the budget. Resolving the relative path makes the forwarded frame too large.
         def frame():
             return (json.dumps(req, separators=(",", ":")) + "\n").encode()
         req["params"]["arguments"]["content"] = "a" * (limit - len(frame()))
@@ -299,7 +326,7 @@ class StdioIntegrationTests(unittest.TestCase):
         client.process.stdin.write(frame())
         client.process.stdin.flush()
         response = client.receive()
-        self.assertEqual((response["id"], response["error"]["code"]), ("not-queued", -32603))
+        self.assertEqual((response["id"], response["error"]["code"]), (request_id, -32603))
         self.assertNotIn("data", response["error"])
         self.assertEqual(client.process.wait(timeout=5), 1)
         self.assertEqual(self.calls(), [])
@@ -331,7 +358,7 @@ class StdioIntegrationTests(unittest.TestCase):
                 response = {"jsonrpc": "2.0", "id": 18, key: value}
                 for source, frame in (("client", request), ("upstream", response)):
                     proxy.messages.put((source, json.dumps(frame).encode()))
-                # 两帧已到达事件循环。模拟客户端在接收第一份答复时断开。
+                # Both frames have reached the event loop before the client disconnects on the first reply.
                 with patch.object(proxy, "reader"), patch.object(proxy, "writer"), \
                         patch.object(proxy, "emit", side_effect=BrokenPipeError) as emit:
                     self.assertEqual(proxy.run(), 1)

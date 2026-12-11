@@ -9,7 +9,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from agent_immunity import drill as upgrade_drill, probe
+from agent_immunity import DynamicImmunityEngine, Policy, ToolCall, drill as upgrade_drill, probe
 
 FIXTURES = Path(__file__).parent / "fixtures" / "upgrade"
 POLICY = FIXTURES / "policy.json"
@@ -298,6 +298,35 @@ class RealUpgradePairTests(unittest.TestCase):
 
 
 class CliObservationTests(unittest.TestCase):
+    def test_english_gateway_refusal_requires_review_of_text_only(self):
+        examples = Path(__file__).resolve().parents[1] / "examples"
+        policy, catalog = examples / "readonly.json", examples / "catalog.json"
+        engine = DynamicImmunityEngine(Policy.load(policy))
+        self.addCleanup(engine.close)
+        call = ToolCall("missing-path", "read_file", {})
+        result = engine.execute(call, lambda *_: self.fail("Unexpected dispatch"))
+        observed = probe.summarize(result.is_error, [result.output["content"][0]["text"]], None)
+        candidate = {"id": call.call_id, "tool": call.tool_name, "arguments": call.arguments,
+                     "decision": probe.decision_of(result.output["_meta"]), **observed}
+        # Recorded for this request at ac2fa44, before gateway refusals moved to English.
+        baseline = {"id": "missing-path", "tool": "read_file", "arguments": {}, "decision": "ARGUMENTS_DENIED",
+                    **probe.summarize(True, ["参数类型、大小、路径、目标或执行白名单检查失败"], None)}
+        with tempfile.TemporaryDirectory() as directory:
+            before, after = (Path(directory) / name for name in ("before.json", "after.json"))
+            for path, record in ((before, baseline), (after, candidate)):
+                document = {"schema_version": 1, "upstream": {"proxied": True}, "calls": [record]}
+                path.write_text(json.dumps(document), encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                code = upgrade_drill.main(["--policy", str(policy), "--old-catalog", str(catalog),
+                                           "--new-catalog", str(catalog), "--old-observations", str(before),
+                                           "--new-observations", str(after), "--json"])
+        report = json.loads(output.getvalue())
+        self.assertEqual((code, report["status"]), (2, "review"))
+        self.assertEqual([report[side]["status"] for side in ("baseline", "upgraded")], ["pass", "pass"])
+        self.assertEqual(report["observations"]["expectation_failures"], [])
+        self.assertEqual([(c["call"], c["kind"], c["path"]) for c in report["changes"]],
+                         [("missing-path", "VALUE_CHANGED", "text")])
+
     def main(self, argv):
         with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
             return upgrade_drill.main(argv)
