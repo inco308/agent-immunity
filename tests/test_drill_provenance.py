@@ -1,4 +1,4 @@
-"""升级前后观测必须分别对应当时的策略与可见工具。"""
+"""Bind observations to the policy and visible tools in their respective sessions."""
 from contextlib import redirect_stdout
 from io import StringIO
 import json
@@ -44,6 +44,27 @@ class DrillProvenanceTests(unittest.TestCase):
 
     def evaluate(self, data, **kwargs):
         return drill.run(POLICY, CATALOG, CATALOG, new_observations=self.write(data), **kwargs)
+
+    def test_language_changes_diagnostics_but_preserves_observed_values(self):
+        paths = []
+        for side, value in (("old", "样本  甲"), ("new", "样本  乙")):
+            data = document()
+            data["evidence"]["server_name"] = "上游工具"
+            data["calls"][0]["structured"] = {"状态": value}
+            paths.append(self.write(data, side))
+        options = ["--policy", str(POLICY), "--old-catalog", str(CATALOG), "--new-catalog", str(CATALOG),
+                   "--old-observations", str(paths[0]), "--new-observations", str(paths[1]), "--require-evidence", "--json"]
+        for prefix, message in (([], "The value at this result path changed."),
+                                (["--lang", "zh"], "同一字段的取值发生变化。")):
+            with self.subTest(prefix=prefix), redirect_stdout(StringIO()) as output:
+                self.assertEqual(drill.main([*prefix, *options]), 2)
+                report = json.loads(output.getvalue())
+            change, = report["changes"]
+            self.assertEqual(change["message"], message)
+            self.assertEqual((change["kind"], change["source"], change["path"], change["before"], change["after"]),
+                             ("VALUE_CHANGED", "structured", "状态", "样本  甲", "样本  乙"))
+            for binding in report["observations"]["evidence"].values():
+                self.assertEqual((binding["status"], binding["server_name"]), ("matched", "上游工具"))
 
     def test_strict_cli_checks_matching_proxy_and_legacy_document(self):
         data = document()

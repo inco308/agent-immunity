@@ -1,4 +1,4 @@
-"""只替换与上游交互的采集入口，真实执行命令分派、预检和严格观测比对。"""
+"""Stub only upstream collection and exercise actual CLI dispatch, preflight checks and strict observation comparison."""
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
@@ -71,8 +71,9 @@ class UpgradeCliTests(unittest.TestCase):
                 self.after_old_probe()
         return 0
 
-    def invoke(self, *options, stdout=None):
-        args = ["upgrade", "--policy", str(POLICY), "--calls", str(self.calls),
+    def invoke(self, *options, stdout=None, lang=None):
+        prefix = ["--lang", lang] if lang else []
+        args = [*prefix, "upgrade", "--policy", str(POLICY), "--calls", str(self.calls),
                 "--output-dir", str(self.output), *options]
         if self.candidate:
             args.extend(["--candidate-policy", str(self.candidate)])
@@ -132,8 +133,8 @@ class UpgradeCliTests(unittest.TestCase):
 
     def test_policy_errors_identify_the_correct_option_before_launch(self):
         missing = self.root / "missing.json"
-        for key, path, reason in (("--policy", missing, "不存在"), ("--candidate-policy", self.root, "目录"),
-                                  ("--candidate-policy", self.calls, "无效")):
+        for key, path, reason in (("--policy", missing, "File not found"), ("--candidate-policy", self.root, "directory"),
+                                  ("--candidate-policy", self.calls, "Invalid")):
             args = ["upgrade", "--policy", str(path if key == "--policy" else POLICY),
                     "--calls", str(self.calls), "--output-dir", str(self.output)]
             if key == "--candidate-policy":
@@ -161,17 +162,18 @@ class UpgradeCliTests(unittest.TestCase):
             self.assertEqual(Path(options[options.index("--watch") + 1]), root)
             self.assertEqual(float(options[options.index("--timeout") + 1]), 12)
 
-    def snapshot_reports(self, *options):
-        """用离线 CLI 重放一键验收刚生成的两份目录、两份观测；两边都读取公开 JSON 输出。"""
+    def snapshot_reports(self, *options, lang=None):
+        """Replay both captured catalogs and observations through the offline CLI and read each command's public JSON."""
         self.candidate = None
         self.new_version = "2025.8.4"
         watch = self.root / "watch"
         watch.mkdir(exist_ok=True)
         output = StringIO()
-        upgrade_code = self.invoke("--watch", str(watch), "--watch-content", "--json", *options, stdout=output)
+        upgrade_code = self.invoke("--watch", str(watch), "--watch-content", "--json", *options, stdout=output, lang=lang)
         upgrade_report = json.loads(output.getvalue())
         self.assertEqual(upgrade_report, json.loads((self.output / "report.json").read_bytes()))
-        argv = ["--policy", str(POLICY), "--require-evidence", "--json", *options]
+        prefix = ["--lang", lang] if lang else []
+        argv = [*prefix, "--policy", str(POLICY), "--require-evidence", "--json", *options]
         for side in ("old", "new"):
             for kind in ("catalog", "observations"):
                 argv.extend([f"--{side}-{kind}", str(self.output / f"{side}-{kind}.json")])
@@ -180,20 +182,23 @@ class UpgradeCliTests(unittest.TestCase):
         return (("upgrade", upgrade_code, upgrade_report), ("drill", offline_code, json.loads(offline.getvalue())))
 
     def test_snapshot_completeness_for_both_upgrade_commands(self):
-        for old_bad, new_bad in ((False, False), (True, False), (False, True), (True, True)):
-            self.output = self.root / f"observation-{old_bad}-{new_bad}"
-            self.snapshot_overrides = {"old": {"truncated": old_bad}, "new": {"truncated": new_bad}}
-            sides = [label for label, bad in (("旧观测", old_bad), ("新观测", new_bad)) if bad]
-            for name, code, report in self.snapshot_reports():
-                with self.subTest(command=name, old_bad=old_bad, new_bad=new_bad):
-                    self.assertEqual((code, report["status"]), (1, "error") if sides else (0, "pass"))
-                    obs = report["observations"]
-                    self.assertEqual({side: value["status"] for side, value in obs["evidence"].items()},
-                                     {"old": "matched", "new": "matched"})
-                    reasons = [item["reason"] for item in obs["expectation_failures"]]
-                    self.assertEqual(len(reasons), len(sides))
-                    for label in sides:
-                        self.assertTrue(any(label in reason and "截断" in reason for reason in reasons), reasons)
+        for lang, labels, truncated in ((None, ("Old observation: ", "New observation: "), "truncated"),
+                                        ("zh", ("旧观测：", "新观测："), "截断")):
+            for old_bad, new_bad in ((False, False), (True, False), (False, True), (True, True)):
+                self.output = self.root / f"observation-{lang}-{old_bad}-{new_bad}"
+                self.snapshot_overrides = {"old": {"truncated": old_bad}, "new": {"truncated": new_bad}}
+                sides = [label for label, bad in zip(labels, (old_bad, new_bad), strict=True) if bad]
+                for name, code, report in self.snapshot_reports(lang=lang):
+                    with self.subTest(command=name, lang=lang, old_bad=old_bad, new_bad=new_bad):
+                        self.assertEqual((code, report["status"]), (1, "error") if sides else (0, "pass"))
+                        obs = report["observations"]
+                        self.assertEqual({side: value["status"] for side, value in obs["evidence"].items()},
+                                         {"old": "matched", "new": "matched"})
+                        reasons = [item["reason"] for item in obs["expectation_failures"]]
+                        self.assertEqual(len(reasons), len(sides))
+                        for label, reason in zip(sides, reasons, strict=True):
+                            self.assertTrue(reason.startswith(label), reason)
+                            self.assertIn(truncated, reason)
 
     def test_forbidden_effects_still_apply_only_to_candidate(self):
         spec = self.root / "expect.json"

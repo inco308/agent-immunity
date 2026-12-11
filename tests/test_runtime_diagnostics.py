@@ -40,7 +40,7 @@ class RuntimeDiagnosticsTests(unittest.TestCase):
     def test_exit_before_any_request(self):
         diagnostic = self.run_without_request(sys.executable, "-c", f"import sys; sys.stderr.write('{MARKER}')")
         self.assertIn("-32003", diagnostic)
-        self.assertIn("初始化", diagnostic)
+        self.assertIn("initialization", diagnostic)
 
     def test_client_output_failure_precedes_upstream_start(self):
         with temporary_directory() as root:

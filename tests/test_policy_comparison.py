@@ -1,4 +1,4 @@
-"""从命令行验证离线升级对比的方向、输出边界及错误优先级。"""
+"""Check comparison direction, output boundaries and failure precedence through the offline CLI."""
 
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import io
@@ -19,9 +19,9 @@ PRIVATE_DIR = "private_docs_405"
 SCOPE = ("added_tools_capabilities_roots_origins_execute_allowlist_checked_fields_"
          "parameters_state_transitions_and_limits")
 NOT_COMPARED = [
-    "output_untrusted：当前只写入污点标记，不参与任何判定",
-    "工具描述与工具结果内容：策略不解释，代理也不清洗",
-    "策略之外的上游行为：只比较两份策略的声明",
+    "output_untrusted: recorded as a taint tag and not used in policy decisions",
+    "Tool descriptions and results: the policy does not interpret them and the proxy does not sanitize them",
+    "Upstream behavior outside policy declarations: this check compares the two policies only",
 ]
 
 
@@ -134,7 +134,7 @@ class PolicyComparisonTests(unittest.TestCase):
             ("execute", run, {"value": "other"}),
         ):
             with self.subTest(capability=capability):
-                # 工具和参数签名保持不变，只撤回风险能力及对应约束。
+                # Retain the tool and parameter signature while removing risky capabilities and their constraints.
                 new = {"capabilities": ["compute"], "parameters": old["parameters"]}
                 self.write_policy(self.baseline, {"worker": old})
                 self.write_policy(self.candidate, {"worker": new})
@@ -157,7 +157,7 @@ class PolicyComparisonTests(unittest.TestCase):
 
     def test_mixed_capability_changes_separate_additions_from_risky_removals(self):
         old = dict(file_tool("write", "compute", "read"), parameters={"path": "string", "url": "string"})
-        # 保留路径检查，单独核对能力变更；撤回的 compute 不应混入风险能力。
+        # Retain path checks to isolate the capability change. Removing compute alone is not a risky capability change.
         new = dict(network_tool(PRIVATE_URL), parameters=old["parameters"], path_fields=["path"], roots=["."])
         self.write_policy(self.baseline, {"worker": old})
         self.write_policy(self.candidate, {"worker": new})
@@ -195,7 +195,7 @@ class PolicyComparisonTests(unittest.TestCase):
                     self.assertNotIn("capabilities", finding)
 
     def test_added_execute_allowlist_entries_are_reported_as_a_count(self):
-        # 白名单条目是完整参数对象，回显等于回显命令与路径，因此只报条数。
+        # Only counts are public because allowlist entries can contain commands and paths.
         def execute_tool(*values):
             return {"capabilities": ["execute"], "parameters": {"value": "string"},
                     "allowed_arguments": [{"value": value} for value in values]}
@@ -208,7 +208,7 @@ class PolicyComparisonTests(unittest.TestCase):
                          [("POLICY_EXEC_ARGUMENTS_ADDED", "run", ["execute"], 2)])
         code, output = self.invoke(as_json=False)
         self.assertEqual(code, 2)
-        self.assertIn("2 条", output)
+        self.assertIn("2 entries", output)
 
     def test_fields_that_lose_their_check_are_reported_only_while_still_accepted(self):
         base = {"capabilities": ["read", "write", "network"], "roots": ["."],
@@ -220,13 +220,13 @@ class PolicyComparisonTests(unittest.TestCase):
         dropped = {"capabilities": ["read", "write", "network"], "roots": ["."],
                    "parameters": {"path": "string", "url": "string"},
                    "path_fields": ["path"], "url_fields": ["url"], "origins": [PRIVATE_URL],
-                   # sensitive_fields 约束的是工具结果的键，与参数是否还存在无关。
+                   # sensitive_fields applies to result keys regardless of whether the corresponding parameters still exist.
                    "sensitive_fields": ["dest"]}
         for candidate, expected in (
             (loosened, [("POLICY_PATH_FIELDS_REDUCED", "dest", ["read", "write"]),
                         ("POLICY_URL_FIELDS_REDUCED", "callback", ["network"]),
                         ("POLICY_SENSITIVE_FIELDS_REDUCED", "dest", None)]),
-            # 参数已删除，路径和 URL 检查无需单报，但两项必填要求都已消失。
+            # Removing those parameters also removes both requirements; their path and URL checks need no separate findings.
             (dropped, [("POLICY_REQUIRED_REDUCED", "callback", None),
                        ("POLICY_REQUIRED_REDUCED", "dest", None)]),
         ):
@@ -247,12 +247,12 @@ class PolicyComparisonTests(unittest.TestCase):
              {"count": "integer", "mode": "string"}, ["count"], [("POLICY_PARAMETER_ADDED", "mode")]),
             ({"count": "integer"}, ["count"],
              {"count": "number"}, ["count"], [("POLICY_PARAMETER_TYPE_CHANGED", "count")]),
-            # integer 是 number 的子集：本地收窄到 integer 仍是收窄。
+            # Restricting number to integer narrows the accepted set.
             ({"count": "number"}, ["count"],
              {"count": "integer"}, ["count"], []),
             ({"count": "integer", "mode": "string"}, ["count", "mode"],
              {"count": "integer", "mode": "string"}, ["count"], [("POLICY_REQUIRED_REDUCED", "mode")]),
-            # 删除可选参数不会放行原先因缺参被拒的调用。
+            # Removing an optional parameter cannot admit calls previously rejected for omitting it.
             ({"count": "integer", "mode": "string"}, ["count"],
              {"count": "integer"}, ["count"], []),
         ):
@@ -264,7 +264,7 @@ class PolicyComparisonTests(unittest.TestCase):
                 self.assertEqual([(f["code"], f.get("field")) for f in report["findings"]], expected)
 
     def test_deleting_required_parameter_allows_a_previously_rejected_call(self):
-        # 未显式设置 required 时，策略默认要求提供所有参数。
+        # With no explicit required list, all declared parameters are required.
         old = {"capabilities": ["compute"], "parameters": {"count": "integer", "mode": "string"}}
         new = dict(old, parameters={"count": "integer"})
         self.write_policy(self.baseline, {"calc": old})
@@ -288,16 +288,16 @@ class PolicyComparisonTests(unittest.TestCase):
         opened = {"capabilities": ["compute"], "state": "open"}
         both = {"docs": gated, "other": opened}
         cases = (
-            # 基线限制 START→gate；候选整表为空等于放行全部转移。
+            # The baseline restricts START to gate; an empty candidate table allows all transitions.
             (both, {"START": ["gate"]}, both, {}, ["POLICY_TRANSITIONS_EXPANDED"]),
-            # 候选为已有状态新增转移目标。
+            # The candidate adds a transition target for an existing state.
             (both, {"START": ["gate"]}, both, {"START": ["gate", "open"]}, ["POLICY_TRANSITIONS_EXPANDED"]),
-            # 状态名改变后，工具可能从基线不允许的状态被调用。
+            # Remapping a state can admit a call from a state the baseline forbids.
             (both, {"START": ["gate"]}, {"docs": opened, "other": opened}, {"START": ["open"]},
              ["POLICY_STATE_CHANGED", "POLICY_TRANSITIONS_EXPANDED"]),
-            # 基线没有状态表：候选加表或改状态名都只能收紧。
+            # An empty baseline table is unrestricted; adding a table or changing state names cannot expand access.
             (both, {}, {"docs": opened, "other": opened}, {"START": ["open"]}, []),
-            # 候选删掉一个状态的转移目标：收紧。
+            # Removing a transition target narrows access.
             (both, {"START": ["gate"], "gate": ["gate"]}, both, {"START": ["gate"]}, []),
         )
         for old_tools, old_transitions, new_tools, new_transitions, expected in cases:
@@ -321,11 +321,11 @@ class PolicyComparisonTests(unittest.TestCase):
         self.assertEqual((code, report["status"]), (2, "review"))
         self.assertEqual([(f["code"], f["field"]) for f in report["findings"]],
                          [("POLICY_LIMITS_RAISED", "max_bytes"), ("POLICY_LIMITS_RAISED", "max_secrets")])
-        # 降低或保持上限不产生诊断。
+        # The same or lower limit does not generate a finding.
         write(self.candidate, max_bytes=1024, max_secrets=8, max_events=16)
         code, report = self.invoke()
         self.assertEqual((code, report["findings"]), (0, []))
-        # max_events 只决定内存里保留多少条事件，没有任何判定读它；提高它不授予权限。
+        # max_events controls retained history. Decisions do not consult it.
         write(self.candidate, max_events=4096)
         code, report = self.invoke()
         self.assertEqual((code, report["findings"]), (0, []))
@@ -420,12 +420,12 @@ class PolicyComparisonTests(unittest.TestCase):
             return {"capabilities": ["compute"], "sensitive_fields": fields}
 
         for old, new, expected in (
-            # 内置名单始终被跟踪：从策略里删掉不改变运行时行为。
+            # Built-in names remain tracked when removed from the policy.
             (["api_key", "password"], [], []),
-            # 运行时按小写匹配：只改大小写不改变运行时行为。
+            # Names are matched in lowercase, so changing case preserves behavior.
             (["Custom_Tok"], ["custom_tok"], []),
             (["dest"], ["dest"], []),
-            # 真正失去跟踪的名字仍然要报。
+            # Report names that actually lose tracking.
             (["dest"], [], [("POLICY_SENSITIVE_FIELDS_REDUCED", "dest")]),
             (["dest", "api_key"], ["api_key"], [("POLICY_SENSITIVE_FIELDS_REDUCED", "dest")]),
         ):

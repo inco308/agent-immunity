@@ -98,5 +98,5 @@ class EvidenceHashTests(unittest.TestCase):
             mcp_stdio.main()
         self.assertEqual(stopped.exception.code, 2)
         proxy.assert_not_called()
-        self.assertIn("摘要不符", errors.getvalue())
+        self.assertIn("policy digest mismatch", errors.getvalue())
         self.assertNotIn(digest, errors.getvalue())

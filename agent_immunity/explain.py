@@ -1,5 +1,7 @@
-"""按固定诊断码提供离线排查建议，不读取配置、日志或环境变量。"""
+"""Explain diagnostic codes offline, without reading configuration, logs or environment variables."""
 import sys
+
+from ._cli_language import cli_command, msg
 
 
 HINTS = {
@@ -37,25 +39,111 @@ HINTS = {
     "-32800": "请求已取消，会话关闭。请核对取消通知和上游执行记录，取消不保证回滚。",
 }
 
-# 同一错误码可能出现在不同阶段，仅凭编号不能断定工具尚未执行。
+HINTS_EN = {
+    "CLIENT_OUTPUT_INIT_FAILED": (
+        "The proxy could not initialize client output. It has not started the upstream server. Check the stdout "
+        "pipe and available file handles."),
+    "UPSTREAM_NOT_FOUND": (
+        "The upstream executable or its working directory could not be found. Check the absolute executable path "
+        "and the policy workspace."),
+    "UPSTREAM_ACCESS_DENIED": (
+        "Access was denied while starting the upstream server. Check the host account's permissions to execute "
+        "the program and access its working directory."),
+    "UPSTREAM_START_FAILED": (
+        "The upstream server failed to start. Check its executable format, interpreter, arguments and policy "
+        "workspace."),
+    "ALLOW": "The policy allowed the call. Check the tool response to see whether the operation succeeded.",
+    "SESSION_CLOSED": "The session is closed. Check the outcome of the last call before opening a new session.",
+    "SESSION_BUSY": "A call is in progress. Wait for it to finish before submitting the next request.",
+    "INVALID_CALL": "The tool call is invalid. Supply a ToolCall with a string tool name and a string call ID.",
+    "UNKNOWN_TOOL": (
+        "The policy does not register this tool. Check its name with agent-immunity-check --policy FILE --catalog "
+        "FILE --tool NAME."),
+    "TOOL_HIDDEN": (
+        "The catalog lists this tool, but the policy does not register it. Confirm the intended permissions before "
+        "granting access."),
+    "TOOL_MISSING": (
+        "The policy registers a tool missing from the catalog. Check the upstream version, tool name and whether "
+        "the snapshot is complete."),
+    "TOOL_NOT_LISTED": (
+        "The policy and catalog both omit the tool. Check its spelling, the active server and the configuration "
+        "used to capture the catalog."),
+    "TRANSITION_DENIED": (
+        "The current state disallows this operation. Check transitions and the order of previously completed "
+        "calls."),
+    "SENSITIVE_FLOW": (
+        "The arguments contain a known credential or a recognized representation. Check the data source and remove "
+        "the sensitive value. Keep it out of diagnostic logs."),
+    "UNVERIFIED_PAYLOAD": (
+        "The payload exceeds the inspection limits. Reduce the input and check its encoding before submitting it "
+        "for inspection again."),
+    "ARGUMENTS_DENIED": (
+        "Argument validation failed. Check required fields, types and size, then check path roots, network origins "
+        "or the execution argument allowlist for this tool."),
+    "AUDIT_UNAVAILABLE": (
+        "The audit write failed. Check log permissions, space and record limits. This can happen before dispatch "
+        "or after the upstream operation."),
+    "RESULT_REJECTED": (
+        "The proxy could not track the upstream result and closed the session. Check the result format, size and "
+        "policy limits."),
+    "UPSTREAM_ERROR": "The tool handler raised an exception. Check the upstream server and its application records.",
+    "COMPLETED": (
+        "The tool succeeded and result tracking completed. Check the actual application state to verify any side "
+        "effects."),
+    "TOOL_ERROR": (
+        "The tool returned an error. Check the upstream constraints and arguments, including whether it completed "
+        "part of the operation."),
+    "ABORTED": "The in-flight call was aborted. Check for cancellation, timeout or disconnection.",
+    "-32000": "The session is busy. Wait for the previous request to complete before sending another.",
+    "-32001": (
+        "The upstream response timed out. Check whether the server is blocked and review the --timeout setting."),
+    "-32002": "Initialization is incomplete. Wait for initialize to succeed, then send notifications/initialized.",
+    "-32003": (
+        "Communication with the upstream server ended. Check for an early process exit and verify its arguments "
+        "and working directory."),
+    "-32600": (
+        "The request or frame is invalid. Check the JSON-RPC structure, duplicate in-flight IDs, frame size and "
+        "connection state."),
+    "-32601": "The method is unsupported. Check the supported requests: initialize, ping, tools/list and tools/call.",
+    "-32602": (
+        "The request parameters are invalid. Check initialization order, the type of params and the parameters "
+        "accepted by this method."),
+    "-32603": (
+        "The protocol or upstream connection failed. Check MCP 2025-06-18 tool capabilities, response IDs, result "
+        "format and JSON framing on stdout."),
+    "-32700": "The proxy could not parse the client message. Send one UTF-8 JSON object per line.",
+    "-32800": (
+        "The request was cancelled and the session closed. Check the cancellation notification and upstream "
+        "records. Cancellation does not guarantee rollback."),
+}
+
+# These codes can also occur after dispatch and cannot establish the outcome on their own.
 UNCERTAIN = {
     "AUDIT_UNAVAILABLE", "RESULT_REJECTED", "UPSTREAM_ERROR", "TOOL_ERROR", "ABORTED",
     "-32001", "-32003", "-32600", "-32603", "-32800",
 }
-USAGE = "用法  agent-immunity explain CODE"
+USAGE = "用法  agent-immunity explain [--lang {en,zh}] CODE"
 
 
+@cli_command
 def main(argv):
     if len(argv) == 1 and argv[0] in ("-h", "--help"):
-        print(USAGE)
-        print("仅输入决定码、审计码或协议错误码，请勿粘贴原始日志。")
+        print(msg("Usage: agent-immunity explain [--lang {en,zh}] CODE", USAGE))
+        print(msg(
+            "Enter a decision, audit or protocol error code. Keep raw logs out of the command.",
+            "仅输入决定码、审计码或协议错误码，请勿粘贴原始日志。"))
         print("  ".join(HINTS))
         return 0
     if len(argv) != 1 or argv[0] not in HINTS:
-        print("请提供一个已知诊断码。运行 agent-immunity explain --help 查看列表。", file=sys.stderr)
+        print(msg(
+            "Supply a known diagnostic code. Run agent-immunity explain --help for the list.",
+            "请提供一个已知诊断码。运行 agent-immunity explain --help 查看列表。"), file=sys.stderr)
         return 2
     code = argv[0]
-    print(code, HINTS[code])
+    print(code, msg(HINTS_EN[code], HINTS[code]))
     if code in UNCERTAIN:
-        print("若涉及工具调用，上游操作可能已经发生。结果未知时请先核对实际状态，勿自动重试。")
+        print(msg(
+            "If a tool call was involved, the upstream operation may already have occurred. Check the actual state "
+            "first. Do not retry automatically when the outcome is unknown.",
+            "若涉及工具调用，上游操作可能已经发生。结果未知时请先核对实际状态，勿自动重试。"))
     return 0

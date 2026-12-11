@@ -146,9 +146,10 @@ def smoke_install(package, work, *, upgrade_interop=False):
     if (result.returncode != 2 or comparison["status"] != "review"
             or comparison["upgraded"]["status"] != "error" or comparison["candidate"]["status"] != "pass"):
         raise ValueError(f"{package.name} 安装后的候选策略演练结果异常")
-    explained = run([proxy, "explain", "-32001"], stdout=subprocess.PIPE)
-    if "勿自动重试" not in explained.stdout.decode("utf-8"):
-        raise ValueError(f"{package.name} 安装后的超时诊断缺失")
+    for prefix, warning in (([], "Do not retry automatically"), (["--lang", "zh"], "勿自动重试")):
+        explained = run([proxy, *prefix, "explain", "-32001"], stdout=subprocess.PIPE)
+        if warning not in explained.stdout.decode("utf-8"):
+            raise ValueError(f"{package.name}: the installed timeout diagnostic omitted the retry warning")
     # 从仓库外的工作目录运行首页示例，核对安装后的解释器与绝对路径。
     example = REPO / "examples" / "quickstart.py"
     fragment = json.loads(run([python, "-I", example, "--config"], stdout=subprocess.PIPE).stdout)
@@ -168,16 +169,18 @@ def smoke_install(package, work, *, upgrade_interop=False):
     demo = subprocess.run([proxy, "demo"], cwd=work, env=env, stdout=subprocess.PIPE, timeout=180, check=False)
     if demo.returncode != 0 or b"PASS \xe2\x80\x94" not in demo.stdout:
         raise ValueError(f"{package.name} 的 demo 未通过（退出码 {demo.returncode}）")
-    # 模拟 Windows 西文管道。不能靠父进程预先启用 UTF-8 才能打印帮助。
+    # Exercise both languages without relying on the calling shell's encoding.
     western = dict(env, PYTHONUTF8="0", PYTHONIOENCODING="cp1252")
     commands = [[proxy], [proxy, "proxy"], [proxy, "upgrade"], [checker], [drill]]
     for script in ("agent-immunity-demo", "agent-immunity-capture", "agent-immunity-probe"):
         commands.append([scripts / (script + ".exe" if windows else script)])
     for command in commands:
-        help_text = subprocess.run([*command, "--help"], cwd=work, env=western, check=True,
-                                   stdout=subprocess.PIPE, timeout=30).stdout.decode("utf-8")
-        if "--help" not in help_text or help_text.isascii():
-            raise ValueError(f"{package.name} 的 {command[0].name} 缺少 UTF-8 帮助")
+        for flags in ([], ["--lang", "zh"]):
+            help_text = subprocess.run([*command, *flags, "--help"], cwd=work, env=western, check=True,
+                                       stdout=subprocess.PIPE, timeout=30).stdout.decode("utf-8")
+            has_chinese = any("\u4e00" <= char <= "\u9fff" for char in help_text)
+            if "--help" not in help_text or "--lang" not in help_text or has_chinese != bool(flags):
+                raise ValueError(f"{package.name}: incorrect operator language for {command[0].name}")
     if upgrade_interop:
         run([python, "-I", "-m", "pip", "install", "--disable-pip-version-check", "--require-hashes",
              "-r", REPO / "interop/requirements.lock"])

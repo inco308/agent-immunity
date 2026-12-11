@@ -1,8 +1,7 @@
-"""调用观测的比较与业务断言回归。
+"""Regression tests for comparing observations and checking business assertions.
 
-夹具里的观测是真实采集的（mcp-server-time 2025.8.4 / 2025.9.25 / 2026.11.18），
-因此这里固定的不只是代码行为，还有"目录完全一致但输出变了"这个具体案例。
-"""
+Fixtures from mcp-server-time 2025.8.4, 2025.9.25 and 2026.11.18 exercise actual
+output changes even when the two tool catalogs are identical."""
 import contextlib
 import io
 import json
@@ -59,7 +58,7 @@ class ObservationChangeTests(unittest.TestCase):
     def test_text_and_json_are_not_compared_as_values(self):
         before = [observation("c", {"a": "string"}, {"a": "x"})]
         after = [observation("c", {"text": "string"}, None, text="x")]
-        # JSON 与纯文本的差异表现为字段增删，不额外引入格式码。
+        # A text/JSON switch uses field additions and removals without introducing a format code.
         self.assertEqual(self.kinds(self.changes(before, after)),
                          [("FIELD_ADDED", "text"), ("FIELD_REMOVED", "a")])
 
@@ -80,7 +79,7 @@ class ObservationChangeTests(unittest.TestCase):
         self.assertEqual(self.kinds(self.changes(before, after)), [("FIELD_REMOVED", "report.date")])
         self.assertEqual(self.changes(before, after, ["report"]), [])
         self.assertEqual(self.changes(before, after, ["report.date"]), [])
-        # 只忽略精确路径，兄弟字段仍要报出来
+        # Ignored paths do not hide sibling fields.
         other = [observation("c", {"report": "object", "report.id": "number", "report.time": "string"})]
         self.assertEqual(self.kinds(self.changes(before, other, ["report.date"])),
                          [("FIELD_ADDED", "report.time")])
@@ -246,7 +245,7 @@ class ExpectationTests(unittest.TestCase):
 
 
 class RealUpgradePairTests(unittest.TestCase):
-    """真实版本对：目录一致但输出变了。"""
+    """Real upstream releases with identical catalogs and different outputs."""
 
     def run_pair(self, old, new, **options):
         return upgrade_drill.run(
@@ -258,9 +257,9 @@ class RealUpgradePairTests(unittest.TestCase):
         report = self.run_pair("2025.8.4", "2025.9.25")
         self.assertEqual(report["baseline"]["status"], "pass")
         self.assertEqual(report["upgraded"]["status"], "pass")
-        # 目录层面没有任何变化
+        # The tool catalogs are identical.
         self.assertEqual([c for c in report["changes"] if "tool" in c], [])
-        # 观测层面报出新增字段，这正是目录比较看不到的部分
+        # Only the observations can establish that the result gained fields.
         paths = sorted(change["path"] for change in report["changes"] if change["kind"] == "FIELD_ADDED")
         self.assertEqual(paths, ["source.day_of_week", "target.day_of_week"])
         self.assertEqual(report["status"], "review")
@@ -317,7 +316,7 @@ class CliObservationTests(unittest.TestCase):
                 "--new-observations", str(fixture("observations-2025.9.25.json")),
                 "--expect", str(EXPECT)])
         self.assertEqual(code, 2)
-        self.assertIn("断言失败 0 条", stdout.getvalue())
+        self.assertIn("failed assertions 0", stdout.getvalue())
 
     def test_observation_flags_must_be_paired(self):
         with self.assertRaises(SystemExit):
@@ -345,7 +344,7 @@ if __name__ == "__main__":
 
 
 class SideEffectFixtureTests(unittest.TestCase):
-    """第 7 步副作用验收：真实代理会话的夹具 + 一个"泄漏发生了"的反向夹具。"""
+    """Step 7 side-effect acceptance uses a recorded proxy session and a negative-control fixture."""
 
     def run_side(self, observations):
         return upgrade_drill.run(
@@ -360,14 +359,14 @@ class SideEffectFixtureTests(unittest.TestCase):
         self.assertTrue(report["observations"]["proxied"])
         effects = report["observations"]["effects"]
         created = sorted(path for entry in effects for path in entry["created"])
-        # 控制组：允许的写入必须出现在快照里，否则"没发生"无从证明
+        # The snapshot must capture the allowed write for the no-write control to be meaningful.
         self.assertIn("workspace/probe-written.txt", created)
         self.assertNotIn("escaped-by-probe.txt", created)
 
     def test_decisions_match_expected_codes(self):
         report = self.run_side("observations-side.json")
         decisions = {entry["call"]: entry for entry in report["observations"]["changes"]}
-        self.assertEqual(decisions, {})  # 单版本模式没有差异
+        self.assertEqual(decisions, {})  # There is no cross-version diff in single-version mode.
         proxied = upgrade_drill.load_observations(fixture("observations-side.json"))
         self.assertEqual(proxied["escape"]["decision"], "ARGUMENTS_DENIED")
         self.assertEqual(proxied["inside"]["decision"], "PASS")

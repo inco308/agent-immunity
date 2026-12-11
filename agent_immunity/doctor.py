@@ -1,12 +1,14 @@
-"""在启动代理前，离线检查本地策略以及可选的上游 tools/list 快照。"""
-import argparse
+"""Check a local policy and an optional upstream tools/list snapshot before starting the proxy."""
 import json
 from pathlib import Path
 
-from ._cli_encoding import configure_cli_output
+from ._cli_language import CLIParser, cli_command, msg
 from .core.policy import (UNSUPPORTED_VERSION_HINT, Policy, PolicyError, PolicyFieldError,
-                          UnsupportedPolicyVersion, contained, file_roots_expanded, resolved, strict_json)
+                          UnsupportedPolicyVersion, contained, file_roots_expanded, resolved, strict_json, version_hint)
 from .core.taint_tracker import DEFAULT_FIELDS
+
+
+_HELP_ZH = """在启动代理前，离线检查本地策略以及可选的上游 tools/list 快照。"""
 
 
 MESSAGES = {
@@ -40,18 +42,53 @@ MESSAGES = {
     "TYPE_MISMATCH": "本地公开的参数类型超出上游声明的范围。",
     "SCHEMA_REVIEW": "上游含当前无法自动比较的约束，请核对原始 inputSchema。",
 }
+MESSAGES_EN = {
+    "POLICY_INVALID": "Could not load the policy. Check read access, UTF-8 JSON, unique keys, the integer version, policy fields and workspace.",
+    "POLICY_TOOL_ADDED": "The candidate policy adds this tool. Review its declared capabilities.",
+    "POLICY_CAPABILITIES_ADDED": "The candidate adds capabilities to this tool. Review its purpose and authorized scope.",
+    "POLICY_CAPABILITIES_REMOVED": "The candidate retains this tool but removes capabilities. The proxy may skip those checks. Confirm that the upstream no longer performs the corresponding operations.",
+    "POLICY_FILE_ROOTS_EXPANDED": "A checked path field now permits locations outside the original roots. Compare roots and workspace in both policies.",
+    "POLICY_NETWORK_ORIGINS_EXPANDED": "A checked URL field now permits network destinations outside the original scope. Compare origins in both policies.",
+    "POLICY_EXEC_ARGUMENTS_ADDED": "The candidate adds allowlisted arguments to a tool that retains execute access. Compare allowed_arguments locally.",
+    "POLICY_PATH_FIELDS_REDUCED": "This field is still accepted, but the candidate no longer checks it as a path. Review path_fields.",
+    "POLICY_URL_FIELDS_REDUCED": "This field is still accepted, but the candidate no longer checks its network destination. Review url_fields.",
+    "POLICY_SENSITIVE_FIELDS_REDUCED": "The candidate no longer tracks credentials in this result field. Review sensitive_fields.",
+    "POLICY_SENSITIVE_TEXT_DISABLED": "The candidate no longer tracks whole top-level text blocks on every call to this tool. Review sensitive_text and sensitive_text_roots.",
+    "POLICY_SENSITIVE_TEXT_ROOTS_REDUCED": "The candidate narrows whole-text tracking. Review sensitive_text_roots and path_fields.",
+    "POLICY_PARAMETER_ADDED": "The candidate accepts a new parameter for this tool. Calls previously denied for an unauthorized field may now pass.",
+    "POLICY_PARAMETER_TYPE_CHANGED": "The candidate changes this parameter's type and the values it accepts.",
+    "POLICY_REQUIRED_REDUCED": "The candidate no longer requires this parameter. Calls that omit it may now pass.",
+    "POLICY_STATE_CHANGED": "The candidate changes this tool's state mapping. Review state and transitions to identify which checks apply.",
+    "POLICY_TRANSITIONS_EXPANDED": "The candidate permits transitions denied by the baseline. An empty candidate table allows all transitions.",
+    "POLICY_LIMITS_RAISED": "The candidate raises this limit. Review the affected resource constraint.",
+    "POLICY_WRITABLE": "This tool can write to the policy file's location. Move the policy to a protected directory.",
+    "EXEC_ARGUMENTS_INVALID": "At least one allowed_arguments entry fails the local checks. Review required fields, types, paths and network destinations.",
+    "CATALOG_INVALID": "Provide a complete UTF-8 tools/list snapshot with unique tool names and no remaining pages.",
+    "TOOL_HIDDEN": "The snapshot contains the requested tool, but the local policy does not register it. Check the name and intended permissions.",
+    "TOOL_NOT_LISTED": "The requested tool is absent from the snapshot. Check the name, upstream version and snapshot source.",
+    "TOOL_MISSING": "This tool is registered in the policy but missing from the upstream catalog.",
+    "REQUIRED_MISMATCH": "The upstream requires a field that the local input schema makes optional or omits.",
+    "FIELD_NOT_ACCEPTED": "The local schema exposes a parameter the upstream explicitly forbids.",
+    "TYPE_MISMATCH": "The local schema permits parameter types outside the upstream declaration.",
+    "SCHEMA_REVIEW": "The upstream uses constraints that cannot be compared automatically. Review its inputSchema.",
+}
 ANNOTATIONS = {"title", "description", "default", "examples", "$comment", "deprecated", "readOnly", "writeOnly"}
 JSON_TYPES = {"null", "boolean", "object", "array", "number", "integer", "string"}
 EXIT_CODES = {"pass": 0, "error": 1, "review": 2}
 INPUT_ERRORS = (OSError, ValueError, TypeError, RecursionError, OverflowError)
 COMPARISON_SCOPE = ("added_tools_capabilities_roots_origins_execute_allowlist_checked_fields_"
                     "parameters_state_transitions_and_limits")
-# 明确写出没有比较的东西：读者不能把"通过"理解成"这些也没变"。
 NOT_COMPARED = [
     "output_untrusted：当前只写入污点标记，不参与任何判定",
     "工具描述与工具结果内容：策略不解释，代理也不清洗",
     "策略之外的上游行为：只比较两份策略的声明",
 ]
+_NOT_COMPARED_EN = [
+    "output_untrusted: recorded as a taint tag and not used in policy decisions",
+    "Tool descriptions and results: the policy does not interpret them and the proxy does not sanitize them",
+    "Upstream behavior outside policy declarations: this check compares the two policies only",
+]
+
 REVIEW_CODES = frozenset({
     "SCHEMA_REVIEW", "POLICY_TOOL_ADDED", "POLICY_CAPABILITIES_ADDED", "POLICY_CAPABILITIES_REMOVED",
     "POLICY_FILE_ROOTS_EXPANDED", "POLICY_NETWORK_ORIGINS_EXPANDED",
@@ -63,42 +100,57 @@ REVIEW_CODES = frozenset({
 })
 
 
+def message_for(code):
+    """Render a first-party diagnostic code at the point where it is reported."""
+    if code == "POLICY_VERSION_UNSUPPORTED":
+        return version_hint()
+    return msg(MESSAGES_EN[code], MESSAGES[code])
+
+
 def input_file_hint(option, path, error):
-    """仅报告选项和修复方法，不回显本机路径或异常内容。"""
+    """Describe how to correct an input option without printing path or exception values."""
     if isinstance(error, FileNotFoundError):
-        return f"{option} 指定的文件不存在。请核对文件名和当前工作目录。"
+        return msg(
+            f"File not found for {option}. Check the filename and the current working directory.",
+            f"{option} 指定的文件不存在。请核对文件名和当前工作目录。")
     if isinstance(error, NotADirectoryError):
-        return f"{option} 路径中的父目录无效。请核对目录层级。"
+        return msg(
+            f"Invalid parent directory for {option}. Check the directory hierarchy.",
+            f"{option} 路径中的父目录无效。请核对目录层级。")
     if isinstance(error, PermissionError):
-        # Windows 打开目录时通常报告权限错误。
+        # Opening a directory on Windows often raises PermissionError.
         try:
             directory = Path(path).is_dir()
         except OSError:
             directory = False
         if not directory:
-            return f"没有权限读取 {option} 指定的文件。请检查文件和父目录的访问权限。"
+            return msg(
+                f"Permission denied reading the file for {option}. Check the file and its parent directories.",
+                f"没有权限读取 {option} 指定的文件。请检查文件和父目录的访问权限。")
     elif not isinstance(error, IsADirectoryError):
-        return f"无法读取 {option} 指定的文件。请检查文件路径和访问权限。"
-    return f"{option} 指向目录。请指定具体的 JSON 文件。"
+        return msg(
+            f"Could not read the file for {option}. Check its path and permissions.",
+            f"无法读取 {option} 指定的文件。请检查文件路径和访问权限。")
+    return msg(f"{option} points to a directory. Specify a JSON file.", f"{option} 指向目录。请指定具体的 JSON 文件。")
 
 
 def read_catalog(path):
     with path.open("rb") as stream:
         data = stream.read(4 * 1024 * 1024 + 1)
     if len(data) > 4 * 1024 * 1024:
-        raise ValueError("目录过大")
+        raise ValueError(msg("Catalog is too large", "目录过大"))
     result = strict_json(data.decode("utf-8"))
     if not isinstance(result, dict) or "nextCursor" in result or not isinstance(result.get("tools"), list):
-        raise ValueError("不是完整目录")
+        raise ValueError(msg("Incomplete catalog", "不是完整目录"))
     catalog = {}
     for tool in result["tools"]:
         if not isinstance(tool, dict):
-            raise ValueError("无效工具")
+            raise ValueError(msg("Invalid tool entry", "无效工具"))
         name, schema = tool.get("name"), tool.get("inputSchema")
         if not isinstance(name, str) or not name or name in catalog or not isinstance(schema, dict):
-            raise ValueError("无效工具名称或输入描述")
+            raise ValueError(msg("Invalid tool name or input schema", "无效工具名称或输入描述"))
         if schema.get("type") != "object":
-            raise ValueError("工具输入需要对象类型")
+            raise ValueError(msg("Tool input requires an object schema", "工具输入需要对象类型"))
         catalog[name] = schema
     return catalog
 
@@ -124,9 +176,9 @@ def field_issue(local_type, remote):
 
 
 def contract_issues(spec, schema):
-    # 比较客户端实际看到的本地输入描述与上游声明，方向是“本地公开的输入能否被上游接受”。
+    # Check whether the upstream accepts the inputs exposed to clients by the local policy.
     relevant = schema.keys() - ANNOTATIONS - {"type", "properties", "required", "additionalProperties"}
-    # 仅识别输入根上的精确方言标识，仍按现有子集核对各约束，不解析远程引用。
+    # Recognize only the exact root dialect; compare supported constraints without resolving remote references.
     if schema.get("$schema") == "https://json-schema.org/draft/2020-12/schema":
         relevant.discard("$schema")
     props = schema.get("properties", {})
@@ -141,13 +193,13 @@ def contract_issues(spec, schema):
     if relevant:
         yield "SCHEMA_REVIEW", None
     if "$ref" in relevant or "$schema" in relevant:
-        # 引用的兄弟关键字在不同方言中语义不同。
+        # The meaning of keywords alongside a reference depends on the dialect.
         return
     if set(required) - set(spec.required):
         yield "REQUIRED_MISMATCH", None
     for field, local_type in sorted(spec.parameters.items()):
         if field not in props and "patternProperties" in schema:
-            # 模式属性可能已经接纳该字段，此时 additionalProperties 不适用。
+            # A pattern property can accept this field before additionalProperties applies.
             continue
         problem = field_issue(local_type, props.get(field, extra))
         if problem:
@@ -155,9 +207,9 @@ def contract_issues(spec, schema):
 
 
 def tool_expansions(spec, old):
-    """已有工具相对基线的放宽项，产出 (诊断码, 字段名, 能力集合, 条数)。
+    """Yield (diagnostic code, field, capabilities, count) for changes that can relax checks.
 
-    撤回能力声明可能让代理跳过检查。单纯收窄目录或删除白名单条目不产生诊断。
+    Removing capabilities can skip checks. Narrower roots or a shorter allowlist alone do not generate a finding.
     """
     added = spec.capabilities - old.capabilities
     if added:
@@ -166,8 +218,8 @@ def tool_expansions(spec, old):
     if removed:
         yield "POLICY_CAPABILITIES_REMOVED", None, removed, None
     retained = old.capabilities & spec.capabilities
-    # validate_arguments 按字段检查路径和 URL，即使工具只声明 compute 也会执行。
-    # 仅用共同声明的能力补充诊断，避免把字段检查误报为工具具有相应能力。
+    # validate_arguments checks path and URL fields even on compute-only tools.
+    # Attach only shared capabilities to findings so field checks do not imply extra capabilities.
     file_capabilities = retained & {"read", "write"}
     network_capabilities = retained & {"network"}
     old_paths, paths = set(old.path_fields), set(spec.path_fields)
@@ -177,19 +229,19 @@ def tool_expansions(spec, old):
     if old_urls & urls and not spec.origins.issubset(old.origins):
         yield "POLICY_NETWORK_ORIGINS_EXPANDED", None, network_capabilities or None, None
     if "execute" in retained:
-        # 白名单条目是完整参数对象，回显等于回显命令与路径；只报条数。
+        # Allowlist entries contain full argument objects. Report only their count to avoid exposing commands and paths.
         count = len(spec.allowed_arguments - old.allowed_arguments)
         if count:
             yield "POLICY_EXEC_ARGUMENTS_ADDED", None, {"execute"}, count
-    # 字段仍可被传入、却不再受对应检查时，取值交给上游自行决定。
+    # When a field remains accepted but is no longer checked, its handling is left to the upstream.
     for field in sorted(old_paths - paths):
         if field in spec.parameters:
             yield "POLICY_PATH_FIELDS_REDUCED", field, file_capabilities or None, None
     for field in sorted(old_urls - urls):
         if field in spec.parameters:
             yield "POLICY_URL_FIELDS_REDUCED", field, network_capabilities or None, None
-    # sensitive_fields 约束的是工具结果的键；运行时把它小写后与内置名单取并集，
-    # 因此只有既不在候选策略里、也不在内置名单里的名字才算失去跟踪。
+    # The runtime matches result keys against the union of lowercased sensitive_fields and built-in names.
+    # A name loses tracking only if it is absent from both sets.
     tracked = {field.lower() for field in spec.sensitive_fields} | DEFAULT_FIELDS
     lost = {}
     for field in old.sensitive_fields:
@@ -197,30 +249,30 @@ def tool_expansions(spec, old):
     for name, field in sorted(lost.items()):
         if name not in tracked:
             yield "POLICY_SENSITIVE_FIELDS_REDUCED", field, None, None
-    # 整块文本会先去掉首尾空白，按键提取的 text 保留原文，短值匹配并不等价。
-    # 读取路径均为必填。若每个可读目录都在跟踪范围内，任何允许的调用都会触发跟踪。
+    # Whole-text tracking trims whitespace; tracking by key preserves it, which affects short matches.
+    # Read paths are required. Covering every readable root therefore tracks every allowed call.
     roots = spec.sensitive_text_roots
     if not spec.sensitive_text and (not roots or file_roots_expanded(spec.roots, roots)):
         if old.sensitive_text:
             yield "POLICY_SENSITIVE_TEXT_DISABLED", "sensitive_text", None, None
-        # 任一字段命中即触发，丢失一个触发字段即可能漏掉原先跟踪的结果。
+        # A match in any path field triggers tracking; dropping a field can lose an existing trigger.
         elif old.sensitive_text_roots and (
                 old_paths - paths or file_roots_expanded(old.sensitive_text_roots, roots)):
             yield "POLICY_SENSITIVE_TEXT_ROOTS_REDUCED", "sensitive_text_roots", None, None
     for field in sorted(set(spec.parameters) - set(old.parameters)):
         yield "POLICY_PARAMETER_ADDED", field, None, None
     for field in sorted(set(spec.parameters) & set(old.parameters)):
-        # integer 是 number 的子集：本地收窄到 integer 仍是收窄。
+        # Narrowing number to its integer subset does not expand access.
         if spec.parameters[field] != old.parameters[field] and not (
                 old.parameters[field] == "number" and spec.parameters[field] == "integer"):
             yield "POLICY_PARAMETER_TYPE_CHANGED", field, None, None
-    # 即便整个参数已删除，原来因缺少它而被拒的调用也可能通过。
+    # Removing a required parameter entirely can still allow calls that previously omitted it.
     for field in sorted(set(old.required) - set(spec.required)):
         yield "POLICY_REQUIRED_REDUCED", field, None, None
 
 
 def transition_expansions(old, new):
-    """基线拒绝、候选允许的状态转移来源状态；基线整表为空时不限制，候选整表为空等于放行全部。"""
+    """Return states with newly allowed transitions; an empty transitions table imposes no restrictions."""
     if not old:
         return []
     if not new:
@@ -230,9 +282,9 @@ def transition_expansions(old, new):
 
 
 def deployment_issues(policy, path, supplied):
-    """核对最终策略路径与执行参数。供已有策略体检和落盘前校验共用。"""
+    """Check the final policy path and execution arguments during authoring or deployment."""
     for name, spec in sorted(policy.tools.items()):
-        # 工具既可能覆盖目标文件，也可能替换通向该文件的链接。
+        # A tool could overwrite the target file or replace a link leading to it.
         if "write" in spec.capabilities and any(contained(p, root) for root in spec.roots for p in (path, supplied)):
             yield "POLICY_WRITABLE", name
         if "execute" in spec.capabilities:
@@ -251,7 +303,7 @@ def check(policy_path, catalog_path=None, *, baseline_path=None, tool=None):
 
 def _check(policy_path, catalog_path, *, baseline_path=None, tool=None, catalog=None,
            policy_option="--policy", baseline_option="--baseline", loader=None):
-    """演练可传入已解析的完整快照，避免同一份报告再次读取变化中的文件。"""
+    """Accept preloaded catalogs so the same report never rereads a changing snapshot."""
     report = {
         "schema_version": 1, "scope": "policy" if catalog_path is None else "policy_and_catalog",
         "status": "pass", "registered_tools": 0, "hidden_tools": None, "findings": [],
@@ -259,18 +311,20 @@ def _check(policy_path, catalog_path, *, baseline_path=None, tool=None, catalog=
 
     if tool is not None:
         if catalog_path is None or not isinstance(tool, str) or not tool.strip():
-            raise ValueError("查询工具可见性需要 --catalog 和非空的 --tool 名称")
+            raise ValueError(msg(
+                "Tool visibility requires --catalog and a nonempty --tool name",
+                "查询工具可见性需要 --catalog 和非空的 --tool 名称"))
         report["tool_visibility"] = "unknown"
 
     comparing = baseline_path is not None
     if comparing:
         report["comparison"] = {"scope": COMPARISON_SCOPE, "status": "not_compared",
-                                "not_compared": list(NOT_COMPARED)}
+                                "not_compared": [msg(en, zh) for en, zh in zip(_NOT_COMPARED_EN, NOT_COMPARED, strict=True)]}
 
     def record(code, tool=None, field=None, detail=None, *, policy_role=None, capabilities=None, count=None):
         severity = "review" if code in REVIEW_CODES else "error"
-        # detail 只使用加载器给出的诊断，不附带用户的参数、命令或路径值。
-        entry = {"code": code, "severity": severity, "message": detail or MESSAGES[code]}
+        # Loader diagnostics identify a field without echoing argument, command or path values.
+        entry = {"code": code, "severity": severity, "message": detail or message_for(code)}
         if tool is not None:
             entry["tool"] = tool
         if field is not None:
@@ -297,12 +351,12 @@ def _check(policy_path, catalog_path, *, baseline_path=None, tool=None, catalog=
             policy_role = "baseline"
             baseline = load(resolved(Path(baseline_path), strict=True))
     except UnsupportedPolicyVersion:
-        # 版本问题必须先于 PolicyError 判定：它是 PolicyError 的子类。
+        # UnsupportedPolicyVersion is a subclass of PolicyError and must be handled first.
         record("POLICY_VERSION_UNSUPPORTED", field="version", policy_role=policy_role)
     except PolicyFieldError as error:
         record("POLICY_INVALID", error.tool, error.field, str(error), policy_role=policy_role)
     except (PolicyError, OSError) as error:
-        # Policy.load 会把文件读取失败包装成 PolicyError。保留策略字段本身的诊断。
+        # Policy.load wraps file errors; keep the original field diagnostics for other failures.
         cause = error if isinstance(error, OSError) else error.__cause__
         if isinstance(cause, OSError):
             option, source = (baseline_option, baseline_path) if policy_role == "baseline" else (policy_option, policy_path)
@@ -322,7 +376,7 @@ def _check(policy_path, catalog_path, *, baseline_path=None, tool=None, catalog=
                 continue
             for code, field, capabilities, count in tool_expansions(spec, old):
                 record(code, name, field, capabilities=capabilities, count=count)
-        # 基线没有状态表时任何状态名都不影响判定，候选策略只能收紧，不会放宽。
+        # Without a baseline state table, the candidate can only add constraints.
         if baseline.transitions:
             for name, spec in sorted(policy.tools.items()):
                 old = baseline.tools.get(name)
@@ -330,7 +384,7 @@ def _check(policy_path, catalog_path, *, baseline_path=None, tool=None, catalog=
                     record("POLICY_STATE_CHANGED", name)
         for state in transition_expansions(baseline.transitions, policy.transitions):
             record("POLICY_TRANSITIONS_EXPANDED", field=state)
-        # max_events 只决定内存里保留多少条事件，没有任何判定读它；提高它不授予任何权限。
+        # max_events bounds retained history; policy decisions never consult it.
         for key in ("max_bytes", "max_secrets"):
             if getattr(policy, key) > getattr(baseline, key):
                 record("POLICY_LIMITS_RAISED", field=key)
@@ -349,12 +403,12 @@ def _check(policy_path, catalog_path, *, baseline_path=None, tool=None, catalog=
             return report, policy, baseline
         report["hidden_tools"] = len(catalog.keys() - policy.tools.keys())
         if tool is not None:
-            # 只比较名称是否在两边出现。继续核对全部工具，保留独立的契约和基线诊断。
+            # Check visibility by name and continue with the independent contract and baseline checks.
             if tool not in catalog:
                 report["tool_visibility"] = "missing"
                 if tool not in policy.tools:
                     record("TOOL_NOT_LISTED")
-                # 已登记的缺失工具会在下方统一报告 TOOL_MISSING。
+                # The registered-tool pass below reports TOOL_MISSING.
             elif tool not in policy.tools:
                 report["tool_visibility"] = "hidden"
                 record("TOOL_HIDDEN")
@@ -369,47 +423,67 @@ def _check(policy_path, catalog_path, *, baseline_path=None, tool=None, catalog=
     return report, policy, baseline
 
 
+@cli_command
 def main(argv=None):
-    configure_cli_output(argv)
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--policy", required=True, type=Path, help="本地策略文件")
-    parser.add_argument("--baseline", type=Path, help="已验收的旧策略，用于核对授权放宽和可能失去的检查")
-    parser.add_argument("--catalog", type=Path, help="从原始上游采集的完整 tools/list 快照")
-    parser.add_argument("--tool", metavar="NAME", help="按完整快照与策略精确核对工具名，需同时提供 --catalog")
-    parser.add_argument("--json", action="store_true", help="输出适合 CI 使用的 JSON")
+    parser = CLIParser(description=msg(__doc__, _HELP_ZH))
+    parser.add_argument("--policy", required=True, type=Path, help=msg("Local policy file", "本地策略文件"))
+    parser.add_argument("--baseline", type=Path, help=msg(
+        "Accepted baseline policy for comparing permissions and checks",
+        "已验收的旧策略，用于核对授权放宽和可能失去的检查"))
+    parser.add_argument("--catalog", type=Path, help=msg(
+        "Complete tools/list snapshot captured from the upstream",
+        "从原始上游采集的完整 tools/list 快照"))
+    parser.add_argument("--tool", metavar="NAME", help=msg(
+        "Check this exact tool name against the snapshot and policy; requires --catalog",
+        "按完整快照与策略精确核对工具名，需同时提供 --catalog"))
+    parser.add_argument("--json", action="store_true", help=msg("Print the JSON report for CI", "输出适合 CI 使用的 JSON"))
     args = parser.parse_args(argv)
     if args.tool is not None and (args.catalog is None or not args.tool.strip()):
-        parser.error("查询工具可见性需要 --catalog 和非空的 --tool 名称")
+        parser.error(msg(
+            "Tool visibility requires --catalog and a nonempty --tool name",
+            "查询工具可见性需要 --catalog 和非空的 --tool 名称"))
     report = check(args.policy, args.catalog, baseline_path=args.baseline, tool=args.tool)
     if args.json:
         print(json.dumps(report, ensure_ascii=True, sort_keys=True))
     else:
-        summary = f"{report['status'].upper()}  检查范围 {report['scope']}，策略登记工具数 {report['registered_tools']}"
+        summary = msg(
+            f"{report['status'].upper()}  Scope {report['scope']}, registered tools {report['registered_tools']}",
+            f"{report['status'].upper()}  检查范围 {report['scope']}，策略登记工具数 {report['registered_tools']}")
         if report["hidden_tools"] is not None:
-            summary += f"，隐藏工具数 {report['hidden_tools']}"
+            summary += msg(f", hidden tools {report['hidden_tools']}", f"，隐藏工具数 {report['hidden_tools']}")
         if "tool_visibility" in report:
-            summary += f"，所查工具可见性 {report['tool_visibility']}"
+            summary += msg(
+                f", requested tool visibility {report['tool_visibility']}",
+                f"，所查工具可见性 {report['tool_visibility']}")
         print(summary)
         if report.get("tool_visibility") == "visible":
-            print("快照与策略均包含该工具。如客户端仍看不到，请核对连接的服务、分页和工具列表刷新情况。")
+            print(msg(
+                "The tool appears in both the snapshot and the policy. If it is still missing in the client, check the connected server, pagination and tool-list refresh.",
+                "快照与策略均包含该工具。如客户端仍看不到，请核对连接的服务、分页和工具列表刷新情况。"))
         if "comparison" in report:
             if report["comparison"]["status"] == "not_compared":
-                print("两份策略未能完成对比。")
+                print(msg("Could not compare the two policies.", "两份策略未能完成对比。"))
             elif any(item["code"] in REVIEW_CODES for item in report["findings"]):
-                print("发现需要审阅的变更或约束，请核对下方诊断。")
+                print(msg("Some changes or constraints need review. See the findings below.", "发现需要审阅的变更或约束，请核对下方诊断。"))
             else:
-                print("在本次对比范围内未发现需要审阅的策略变更。")
-            print("对比范围包括工具名、声明能力、读写目录、网络目标、执行白名单、受检字段、参数与必填、状态与转移表、"
-                  "max_bytes 和 max_secrets。保留工具但撤回读写、执行或联网能力声明时也需审阅。")
-            print("未比较：" + "；".join(report["comparison"]["not_compared"]))
+                print(msg("No policy changes require review within the compared scope.", "在本次对比范围内未发现需要审阅的策略变更。"))
+            print(msg(
+                "Comparison covers tool names, capabilities, file roots, network destinations, execution allowlists, "
+                "checked fields, parameters and required fields, states, transitions, max_bytes and max_secrets. "
+                "Review retained tools that lose read, write, execute or network capabilities.",
+                "对比范围包括工具名、声明能力、读写目录、网络目标、执行白名单、受检字段、参数与必填、状态与转移表、"
+                  "max_bytes 和 max_secrets。保留工具但撤回读写、执行或联网能力声明时也需审阅。"))
+            print(msg("Not compared: ", "未比较：") + msg("; ", "；").join(report["comparison"]["not_compared"]))
         for issue in report["findings"]:
             location = [json.dumps(issue[k], ensure_ascii=True) for k in ("tool", "field") if k in issue]
             if "policy_role" in issue:
-                location.insert(0, "基准策略" if issue["policy_role"] == "baseline" else "候选策略")
+                role = (msg("baseline policy", "基准策略") if issue["policy_role"] == "baseline"
+                        else msg("candidate policy", "候选策略"))
+                location.insert(0, role)
             if "capabilities" in issue:
                 location.append(", ".join(issue["capabilities"]))
             if "count" in issue:
-                location.append(f"{issue['count']} 条")
+                location.append(msg(f"{issue['count']} entries", f"{issue['count']} 条"))
             print(" ".join([issue["code"], *location, issue["message"]]))
     return EXIT_CODES[report["status"]]
 

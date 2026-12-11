@@ -1,4 +1,4 @@
-"""交互式授权必须经显式确认，并由真实策略校验实际边界。"""
+"""Interactive authorization requires explicit consent and validates the actual policy boundaries."""
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
@@ -56,6 +56,22 @@ class InteractiveTests(unittest.TestCase):
         else:
             self.assertEqual(prompt.call_count, len(answers))
             self.assertEqual(check(self.output, self.catalog)["status"], "pass")
+
+    def test_localized_prompts_keep_the_same_consent_and_result(self):
+        saved = []
+        for options, warning, confirmation in (([], "Verify what the upstream tool actually does", "Type YES"),
+                                               (["--lang", "zh"], "请先核实上游的真实行为", "确认保存请输入 YES")):
+            with self.subTest(options=options):
+                args = ["init", *options, "--interactive", "--catalog", str(self.catalog), "--output", str(self.output)]
+                with patch("builtins.input", side_effect=["workspace", "compute", "YES"]) as prompts, \
+                        redirect_stdout(StringIO()) as out:
+                    self.assertEqual(main(args), 0)
+                self.assertIn(warning, out.getvalue())
+                self.assertEqual(prompts.call_count, 3)
+                self.assertIn(confirmation, prompts.call_args_list[-1].args[0])
+                saved.append(self.output.read_bytes())
+                self.output.unlink()
+        self.assertEqual(saved[0], saved[1])
 
     def test_sensitive_text_requires_explicit_selection_and_confirmation(self):
         self.write_catalog(tool("lookup"), tool("vault", "path"))
@@ -150,6 +166,23 @@ class InteractiveTests(unittest.TestCase):
 
     def test_write_scope_cannot_include_new_policy(self):
         self.invoke("", "write", "value", ".", "YES")
+
+    def test_field_diagnostic_uses_selected_language_and_redacts_root(self):
+        for options, prefix in (([], "Policy not saved"), (["--lang", "zh"], "未保存策略")):
+            with self.subTest(options=options):
+                args = ["init", *options, "--interactive", "--catalog", str(self.catalog), "--output", str(self.output)]
+                with (
+                    patch("builtins.input", side_effect=["workspace", "read", "value", "private-missing"]),
+                    redirect_stdout(StringIO()),
+                    redirect_stderr(StringIO()) as err,
+                ):
+                    self.assertEqual(main(args), 1)
+                self.assertIn(prefix, err.getvalue())
+                self.assertIn("roots", err.getvalue())
+                self.assertNotIn("private-missing", err.getvalue())
+                if not options:
+                    self.assertNotRegex(err.getvalue(), r"[\u4e00-\u9fff]")
+                self.assertFalse(self.output.exists())
 
     def test_existing_policy_is_unchanged(self):
         self.output.write_bytes(b"existing")

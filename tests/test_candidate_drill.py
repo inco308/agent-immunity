@@ -1,4 +1,4 @@
-"""演练候选策略时，保留原策略升级前后两次体检与授权差异。"""
+"""Keep both original-policy checks and report permission differences when comparing a candidate policy."""
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
@@ -34,7 +34,7 @@ class CandidateDrillTests(unittest.TestCase):
         return path
 
     def test_repair_retains_original_incompatibility_for_review(self):
-        # 已有的可选字段变为必填，候选策略只收紧授权，本身无需复核。
+        # The newly required field was already optional. Making it required only narrows the candidate policy.
         original = drill.run(self.policy, self.old, self.new)
         self.assertNotIn("candidate", original)
         self.assertEqual(original["status"], "error")
@@ -103,10 +103,10 @@ class CandidateDrillTests(unittest.TestCase):
         self.assertEqual(report["status"], "review")
         self.assertIn("POLICY_REQUIRED_REDUCED", [f["code"] for f in report["candidate"]["findings"]])
 
-    def test_json_cli_matches_api(self):
+    def test_explicit_chinese_json_matches_library_default(self):
         output = StringIO()
         with redirect_stdout(output):
-            status = drill.main(["--policy", str(self.policy), "--old-catalog", str(self.old),
+            status = drill.main(["--lang", "zh", "--policy", str(self.policy), "--old-catalog", str(self.old),
                                  "--new-catalog", str(self.new), "--candidate-policy", str(self.candidate), "--json"])
         self.assertEqual(status, 2)
         self.assertEqual(json.loads(output.getvalue()),

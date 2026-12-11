@@ -150,7 +150,7 @@ class StdioIntegrationTests(unittest.TestCase):
                 self.assertEqual("POLICY_VERSION_UNSUPPORTED" in diagnostic, unsupported)
                 if not unsupported:
                     # main 会带上 PolicyError 的字段级说明，但不回显策略内容本身。
-                    self.assertIn("无法加载本地策略", diagnostic)
+                    self.assertIn("could not load local policy", diagnostic)
                 for value in (private, str(version), str(self.root), "Traceback"):
                     self.assertNotIn(value, diagnostic)
                 self.assertFalse(marker.exists())

@@ -338,7 +338,7 @@ class DoctorSurfacingTests(unittest.TestCase):
                         self.assertTrue(finding["tool"].startswith("job") and finding["tool"].isprintable())
                         self.assertLessEqual(len(finding["tool"]), 33)
                     else:
-                        self.assertIn("基准策略" if role == "baseline" else "候选策略", output)
+                        self.assertIn("baseline policy" if role == "baseline" else "candidate policy", output)
                         self.assertIn("POLICY_INVALID", output)
                         self.assertIn('"roots"', output)
                         self.assertIn('"job', output)

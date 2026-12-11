@@ -12,6 +12,7 @@ from pathlib import Path
 import stat
 import time
 
+from ._cli_language import msg
 from .core.policy import PolicyError, contained, resolved
 
 RECORD_VERSION = 1
@@ -49,7 +50,7 @@ def audit_target(path, policy):
             except PolicyError:
                 continue
             if any(contained(part, root) or contained(actual, root) for root in roots):
-                raise AuditError("审计路径经过工具可写根目录")
+                raise AuditError(msg("audit path crosses a tool-writable root", "审计路径经过工具可写根目录"))
             try:
                 info = part.lstat()
                 link = part.readlink() if stat.S_ISLNK(info.st_mode) or (
@@ -67,9 +68,9 @@ class AuditLog:
     def __init__(self, path, max_bytes=DEFAULT_MAX_BYTES, max_records=DEFAULT_MAX_RECORDS,
                  clock=time.time):
         if type(max_bytes) is not int or not 1024 <= max_bytes <= 1024 * 1024 * 1024:
-            raise ValueError("审计文件上限必须介于 1 KiB 与 1 GiB 之间")
+            raise ValueError(msg("audit byte limit must be between 1 KiB and 1 GiB", "审计文件上限必须介于 1 KiB 与 1 GiB 之间"))
         if type(max_records) is not int or not 1 <= max_records <= 10000000:
-            raise ValueError("审计记录上限必须介于 1 与 1000 万之间")
+            raise ValueError(msg("audit record limit must be between 1 and 10000000", "审计记录上限必须介于 1 与 1000 万之间"))
         self.path = Path(path)
         self.max_bytes = max_bytes
         self.max_records = max_records
@@ -84,7 +85,7 @@ class AuditLog:
             self._bytes = self.path.stat().st_size
             self._records = self._resume_sequence()
         except OSError as exc:
-            raise AuditError(f"审计文件无法写入: {self.path.name}") from exc
+            raise AuditError(msg("Cannot write audit file: {}", "审计文件无法写入: {}").format(self.path.name)) from exc
 
     def _resume_sequence(self):
         """从已有文件尾部续接 seq；只读最后 4 KiB，不扫描整个日志。"""

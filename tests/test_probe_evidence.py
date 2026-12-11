@@ -102,7 +102,29 @@ class ProbeEvidenceTests(unittest.TestCase):
         group.exceptions = (TimeoutError("private-description"),)
         with patch.object(probe, "_run", side_effect=group):
             self.assertEqual(self.collect("--record-evidence"), 1)
-        self.assertIn("采集超时", self.diagnostics)
+        self.assertIn("timed out", self.diagnostics)
+        self.assertFalse(self.output.exists())
+
+    def test_language_preserves_upstream_arguments_and_returned_content(self):
+        upstream = ["example-server", "--lang", "upstream-value"]
+        observations = [{"id": "a", "text": "上游返回的文本", "structured": {"标签": "原值"}}]
+        for prefix in ([], ["--lang", "zh"]):
+            with (self.subTest(prefix=prefix), patch.dict(sys.modules, {"anyio": SimpleNamespace()}),
+                  patch.object(probe, "version", return_value="1.30.0"),
+                  patch.object(probe, "_run", return_value=observations) as observed):
+                self.assertEqual(probe.main([*prefix, "--calls", str(self.calls), "--output", str(self.output),
+                                             "--", *upstream]), 0)
+                self.assertEqual(observed.call_args.args[0], upstream)
+                data = json.loads(self.output.read_bytes())
+                self.assertEqual(data["calls"], observations)
+                self.assertEqual(data["upstream"]["command"], upstream)
+
+    def test_missing_call_list_reports_selected_language(self):
+        for prefix, expected in (([], "Could not read the call list"), (["--lang", "zh"], "调用清单无法读取")):
+            with self.subTest(prefix=prefix), redirect_stderr(StringIO()) as errors:
+                self.assertEqual(probe.main([*prefix, "--calls", str(self.root / "missing.json"),
+                                             "--output", str(self.output), "--", "unused"]), 2)
+            self.assertIn(expected, errors.getvalue())
         self.assertFalse(self.output.exists())
 
     def test_duplicate_across_pages_prevents_calls_and_preserves_existing_output(self):

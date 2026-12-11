@@ -9,10 +9,10 @@ import sys
 import threading
 import time
 from . import DynamicImmunityEngine, Policy, PolicyError, ToolCall, ToolResult, __version__
-from ._cli_encoding import configure_cli_output
+from ._cli_language import CLIParser, cli_command, language_scope, msg
 from .audit import AuditError, AuditLog, audit_target
 from .client_output import ClientOutput, OutputUnavailable
-from .core.policy import UNSUPPORTED_VERSION_HINT, UnsupportedPolicyVersion, canonical, strict_json
+from .core.policy import UnsupportedPolicyVersion, canonical, strict_json, version_hint
 from .core.taint_tracker import TrackingLimit
 
 VERSION = "2025-06-18"
@@ -382,42 +382,43 @@ class StdioProxy:
                         stream.close()
         return self.exit_code
 
+@cli_command(protocol=True)
 def main(argv=None):
-    configure_cli_output(argv, protocol=True)
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--policy", required=True, help="受信本地 JSON 策略")
-    parser.add_argument("--expected-policy-sha256", help="核对生效策略摘要，不符时不启动上游")
-    parser.add_argument("--timeout", type=float, default=30, help="每次上游请求超时秒数")
+    parser = CLIParser(description=msg("Stdio policy proxy for the MCP 2025-06-18 tools subset.", __doc__),
+                       allow_abbrev=False)
+    parser.add_argument("--policy", required=True, help=msg("trusted local JSON policy", "受信本地 JSON 策略"))
+    parser.add_argument("--expected-policy-sha256", help=msg("check the effective policy digest before starting the upstream server", "核对生效策略摘要，不符时不启动上游"))
+    parser.add_argument("--timeout", type=float, default=30, help=msg("timeout in seconds for each upstream request", "每次上游请求超时秒数"))
     parser.add_argument("--output-timeout", type=float, default=5,
-                        help="向客户端写出一帧的时限秒数，默认 5；超时即结束会话并回收上游")
+                        help=msg("seconds to write a client frame (default: 5); a timeout closes the session and stops the upstream server", "向客户端写出一帧的时限秒数，默认 5；超时即结束会话并回收上游"))
     parser.add_argument("--protect-env", action="append", metavar="NAME", default=[],
-                        help="在 -- 和上游命令之前指定专用环境变量名，装载保护值并从上游环境移除该变量，可重复")
-    parser.add_argument("--audit", help="可选：把判定追加写入该 JSONL 文件；不含参数与返回值")
-    parser.add_argument("--audit-max-bytes", type=int, default=None, help="审计文件大小上限，默认 8 MiB")
-    parser.add_argument("--audit-max-records", type=int, default=None, help="审计记录条数上限，默认 100000")
-    parser.add_argument("upstream", nargs=argparse.REMAINDER, help="-- 之后指定受信上游命令")
+                        help=msg("load a protected value from a named environment variable and omit it from the upstream environment; repeat before --", "在 -- 和上游命令之前指定专用环境变量名，装载保护值并从上游环境移除该变量，可重复"))
+    parser.add_argument("--audit", help=msg("append decisions to this JSONL file; arguments and results are omitted", "可选：把判定追加写入该 JSONL 文件；不含参数与返回值"))
+    parser.add_argument("--audit-max-bytes", type=int, default=None, help=msg("audit file size limit in bytes (default: 8 MiB)", "审计文件大小上限，默认 8 MiB"))
+    parser.add_argument("--audit-max-records", type=int, default=None, help=msg("maximum number of audit records (default: 100000)", "审计记录条数上限，默认 100000"))
+    parser.add_argument("upstream", nargs=argparse.REMAINDER, help=msg("trusted upstream command after --", "-- 之后指定受信上游命令"))
     args = parser.parse_args(argv)
     command = args.upstream[1:] if args.upstream[:1] == ["--"] else args.upstream
     if not command or not 0 < args.timeout <= 300 or not 0 < args.output_timeout <= 300:
-        parser.error("需要上游命令，timeout 与 output-timeout 必须介于 0 和 300 秒")
+        parser.error(msg("an upstream command is required; timeout and output-timeout must be greater than 0 and at most 300 seconds", "需要上游命令，timeout 与 output-timeout 必须介于 0 和 300 秒"))
     try:
         policy = Policy.load(args.policy)
         if args.expected_policy_sha256 is not None:
             from .evidence import policy_digest
             if policy_digest(policy) != args.expected_policy_sha256:
-                parser.error("生效策略与预期摘要不符，请核对策略和工作区")
+                parser.error(msg("effective policy digest mismatch; check the policy and workspace", "生效策略与预期摘要不符，请核对策略和工作区"))
     except UnsupportedPolicyVersion:
-        # 必须先于 PolicyError：版本不明的策略不能按 v1 解释，也不该报成"字段无效"。
-        parser.error(f"POLICY_VERSION_UNSUPPORTED  {UNSUPPORTED_VERSION_HINT}")
+        # Report an unknown version before attempting to interpret its fields.
+        parser.error(f"POLICY_VERSION_UNSUPPORTED  {version_hint()}")
     except PolicyError as error:
-        parser.error(f"无法加载本地策略：{error}")
+        parser.error(msg("could not load local policy: {}", "无法加载本地策略：{}").format(error))
     except (OSError, ValueError, TypeError, RecursionError):
-        parser.error("无法加载有效的本地策略")
+        parser.error(msg("could not load a valid local policy", "无法加载有效的本地策略"))
     try:
         proxy = StdioProxy(policy, command, args.timeout, output_timeout=args.output_timeout,
                            protect_env=args.protect_env)
     except TrackingLimit:
-        parser.error("无法装载 --protect-env，请检查变量名称、取值、重复项及策略容量")
+        parser.error(msg("cannot load --protect-env; check variable names, values, duplicates and policy limits", "无法装载 --protect-env，请检查变量名称、取值、重复项及策略容量"))
     if args.audit:
         options = {}
         if args.audit_max_bytes is not None:
@@ -428,14 +429,25 @@ def main(argv=None):
             audit_target(args.audit, policy)
             proxy.engine.audit = AuditLog(args.audit, **options)
         except (AuditError, ValueError) as error:
-            # 启动即失败，避免运行到一半才发现审计不可用。
+            # Fail at startup if auditing cannot be initialized.
             proxy.engine.close()
-            parser.error(f"无法启用审计：{error}")
-    status = proxy.run()
+            parser.error(msg("could not enable auditing: {}", "无法启用审计：{}").format(error))
+    # The operator's language must never change protocol responses or upstream content.
+    with language_scope(None):
+        status = proxy.run()
     if proxy.diagnostic:
-        # 在回收上游后最多写一次，正常断开和已有协议答复的失败均保持安静。
+        # Keep the original diagnostic for Chinese operators. English explanations use
+        # trusted codes, never message templates derived from an upstream process.
+        from .explain import HINTS_EN
+        code, _, detail = proxy.diagnostic.partition("  ")
+        if code == "-32003" and proxy.phase != "READY":
+            english = "Upstream exited before MCP initialization. Check the command, script path and policy workspace."
+        else:
+            english = HINTS_EN.get(code, "Check the upstream connection and operation status before retrying.")
+        if code == "-32603":
+            english += " Check the actual operation status. Do not retry automatically."
         with suppress(OSError, ValueError):
-            print(proxy.diagnostic, file=sys.stderr)
+            print(f"{code}  {msg(english, detail)}", file=sys.stderr)
     return status
 
 if __name__ == "__main__":

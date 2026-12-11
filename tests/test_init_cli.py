@@ -1,4 +1,4 @@
-"""从命令行核对目录选择、诊断脱敏与草稿落盘行为。"""
+"""Check catalog selection, redacted errors and draft creation through the CLI."""
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
@@ -49,13 +49,18 @@ class InitCliTests(unittest.TestCase):
         self.assertEqual(self.output.read_bytes(), data)
 
     def test_redirected_output_can_display_help_and_confirm_creation(self):
-        for args in (["--help"], ["--catalog", str(self.catalog), "--tool", "convert_time",
-                                  "--output", str(self.output)]):
-            result = subprocess.run([sys.executable, "-m", "agent_immunity.cli", "init", *args],
-                                    env=dict(os.environ, PYTHONIOENCODING="cp1252"), capture_output=True,
-                                    timeout=20, check=True)
-            self.assertIn("草稿", result.stdout.decode("utf-8"))
-        self.assertTrue(self.output.is_file())
+        drafts = []
+        for options, word in (([], "draft"), (["--lang", "zh"], "草稿")):
+            target = self.output.with_suffix(f".{len(drafts)}.json")
+            for args in (["--help"], ["--catalog", str(self.catalog), "--tool", "convert_time",
+                                      "--output", str(target)]):
+                with self.subTest(language=options, args=args):
+                    result = subprocess.run([sys.executable, "-m", "agent_immunity.cli", "init", *options, *args],
+                                            env=dict(os.environ, PYTHONIOENCODING="cp1252"), capture_output=True,
+                                            timeout=20, check=True)
+                    self.assertIn(word, result.stdout.decode("utf-8"))
+            drafts.append(target.read_bytes())
+        self.assertEqual(drafts[0], drafts[1])
 
     def test_documented_catalog_matches_example_and_reviewed_policy(self):
         from agent_immunity.doctor import check

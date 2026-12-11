@@ -1,16 +1,16 @@
-"""为命令行的帮助、报告和诊断提供可重定向的 UTF-8 文本。"""
+"""Configure UTF-8 operator output without changing protocol streams."""
 import io
 import sys
 
 
 def configure_cli_output(argv, *, protocol=False):
-    # 显式传参的嵌入调用和调用方自行替换的流保持原样。
+    # Respect explicit argument lists and streams replaced by an embedding application.
     if argv is not None:
         return
     if sys.stderr is sys.__stderr__ and isinstance(sys.stderr, io.TextIOWrapper):
         sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
     if protocol:
-        # 代理正常运行时 stdout 只承载协议；分隔符后的帮助选项属于上游。
+        # Help after the separator belongs to the upstream command.
         args = sys.argv[1:]
         prefix = args[:args.index("--")] if "--" in args else args
         if not any(option in prefix for option in ("-h", "--help")):

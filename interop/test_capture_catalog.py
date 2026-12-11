@@ -129,11 +129,23 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 1)
         self.assertTrue(pidfile.exists(), "须已启动上游，才构成进程回收验证")
         self.assertFalse(process_is_running(int(pidfile.read_text())))
-        self.assertIn("超时", proc.stderr)
+        self.assertIn("timed out", proc.stderr)
         self.assertEqual(proc.stdout, "")
         self.assertNotIn("PRIVATE", proc.stderr)
         self.assertEqual(self.output.read_bytes(), b"previous")
         self.assertEqual(list(self.root.glob(".catalog-*")), [])
+
+    def test_language_prefix_changes_only_operator_diagnostics(self):
+        for prefix, expected in (([], "greater than 0"), (["--lang", "zh"], "大于 0")):
+            with self.subTest(prefix=prefix):
+                result = subprocess.run(
+                    [sys.executable, "-X", "utf8", "-m", "interop.capture_catalog", *prefix,
+                     "--output", str(self.output), "--timeout", "0", "--", "unused"],
+                    cwd=REPO, capture_output=True, encoding="utf-8", timeout=10, check=False,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(expected, result.stderr)
 
     def test_incompatible_protocol_aborts_before_tool_discovery(self):
         self.output.write_bytes(b"previous")

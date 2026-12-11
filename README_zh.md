@@ -6,6 +6,8 @@
 
 当前源码版本为 **0.3.0 开发预览**。核心运行时只需要 Python 3.10+ 标准库，支持 MCP `2025-06-18` 的 stdio 工具子集。请信任并审查上游程序，代理没有操作系统级隔离能力。
 
+命令行默认使用英文。把 `--lang zh` 放在最前面，可查看中文帮助、交互授权提示和排障说明，例如 `agent-immunity --lang zh explain ARGUMENTS_DENIED` 或 `agent-immunity-drill --lang zh --help`。也可显式指定 `--lang en`。这个选项只作用于本次命令，MCP 响应和上游业务数据独立于终端语言。
+
 ## 跑通第一次读取
 
 **已安装软件包**时，在该环境直接运行 `agent-immunity demo` 即可体验六次调用，无需下载源码。
