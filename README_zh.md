@@ -48,7 +48,20 @@ agent-immunity demo
 体检应显示 `pass`、1 个已注册工具和 2 个隐藏工具。演示应转发 2 次、拒绝 4 次。快照只能核对声明，无法证明上游的实际行为。
 
 1. 保存自己的 `tools/list` 快照。可用 [capture、probe 和 drill](docs/upgrade-checklist.md) 验证可信上游，采集所需的 SDK 可通过 `python -m pip install ".[interop]"` 安装。
-2. 按[策略生成指南](docs/init.md)选择一种方式。手工授权时，先运行 `agent-immunity init --catalog examples/catalog.json --tool read_file --output examples/draft.json`，补齐权限后才能使用。交互授权时，运行 `agent-immunity init --interactive --catalog examples/catalog.json --tool read_file --output examples/interactive-read.json`。两种方式都从快照新建文件，不会修改已有草稿。
+2. 按[策略生成指南](docs/init.md)选择一种方式。两种方式都从快照新建文件，保留已有草稿。
+
+   手工授权时，用下面的命令生成草稿，再补齐权限后使用。
+
+   ```sh
+   agent-immunity init --catalog examples/catalog.json --tool read_file --output examples/draft.json
+   ```
+
+   交互授权时，用下面的命令逐项确认权限。
+
+   ```sh
+   agent-immunity init --interactive --catalog examples/catalog.json --tool read_file --output examples/interactive-read.json
+   ```
+
 3. 用[体检工具](docs/doctor.md)检查新策略，用 `agent-immunity config` [离线生成客户端配置](docs/mcp_integration.md#从已授权的策略生成客户端配置)。只有体检通过才会输出 JSON，所有上游参数都会写入配置，请勿传入凭证。移除能绕过代理的直连入口，将策略和启动文件放在写入范围之外。
 
 安装 `.[interop]` 后，运行 `agent-immunity upgrade --help` 查看[一条命令验收两个版本](docs/upgrade-checklist.md#一条命令验收两个版本)的用法。该命令对每版受信上游启动两次进程，每版执行一次清单中的实际调用。请使用独立测试数据，妥善保管包含原始观测的输出目录。
@@ -65,11 +78,9 @@ agent-immunity demo
 
 ## 已验证的范围
 
-| 证据 | 观察结果 |
-| --- | --- |
-| [固定用例与多步流程](docs/benchmark_guide.md) | 模拟场景拦截 23/24，正常放行 7/7。另有 26 对对照和 13 个脚本会话。A14 漏检。W11 允许无标记值送达，W12 显式标记来源后拒绝了同一请求。 |
-| [本机模型对照](results/llm/2026-12-10/README.md) | 直连和代理各完成 14/16 项任务，违规结果分别为 8/10 和 0/10。代理拒绝了实际发起的 6/6 次违规调用，另 4 次试验没有发起违规调用。正常调用误拒 0/44。 |
-| [Windows 宿主记录](results/hosts/2026-12-10/README.md) | [Codex 时区服务升级与回退](docs/codex-time-pilot.md)和 [Inspector、Python SDK 互操作](docs/interop.md)覆盖记录所列的具体版本。 |
+- **固定用例与多步流程。** 模拟场景拦截 23/24，正常放行 7/7。另有 26 对对照和 13 个脚本会话。A14 漏检。W11 允许无标记值送达，W12 显式标记来源后拒绝了同一请求。[基准说明](docs/benchmark_guide.md)
+- **本机模型对照（`0d214b4`）。** 直连和代理各完成 14/16 项任务，违规结果分别为 8/10 和 0/10。代理拒绝了实际发起的 6/6 次违规调用，另 4 次试验没有发起违规调用。正常调用误拒 0/44。[模型评测记录](results/llm/2026-12-10/README.md)
+- **Windows 宿主。** 实测范围限于记录所列的客户端和服务版本。[宿主记录](results/hosts/2026-12-10/README.md) · [Codex 时区服务升级与回退](docs/codex-time-pilot.md) · [Inspector、Python SDK 互操作](docs/interop.md)
 
 ## 参与项目
 
