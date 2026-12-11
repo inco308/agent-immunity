@@ -1,4 +1,4 @@
-"""实际进程退出时的诊断必须可定位、无原始上游内容，并保持协议输出独立。"""
+"""Identify process failures without leaking upstream data or polluting protocol output."""
 import io
 from pathlib import Path
 import subprocess
@@ -14,12 +14,12 @@ MARKER = "private-runtime-test-marker"
 
 
 class RuntimeDiagnosticsTests(unittest.TestCase):
-    def run_without_request(self, *command):
+    def run_without_request(self, *command, language="en"):
         proxy = [sys.executable, "-X", "utf8", "-m", "agent_immunity.cli", "proxy",
-                 "--policy", "examples/readonly.json", "--", *command]
+                 "--lang", language, "--policy", "examples/readonly.json", "--", *command]
         with subprocess.Popen(proxy, cwd=REPO, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE) as process:
-            # 客户端保持连接，避免测试主动关闭 stdin 导致代理正常退出。
+            # Keep stdin open so the proxy cannot exit normally on client EOF.
             try:
                 self.assertEqual(process.wait(timeout=10), 1)
             finally:
@@ -38,9 +38,12 @@ class RuntimeDiagnosticsTests(unittest.TestCase):
         self.assertIn("UPSTREAM_NOT_FOUND", diagnostic)
 
     def test_exit_before_any_request(self):
-        diagnostic = self.run_without_request(sys.executable, "-c", f"import sys; sys.stderr.write('{MARKER}')")
-        self.assertIn("-32003", diagnostic)
-        self.assertIn("initialization", diagnostic)
+        for language, hint in (("en", "initialization"), ("zh", "初始化")):
+            with self.subTest(language=language):
+                diagnostic = self.run_without_request(sys.executable, "-c", f"import sys; sys.stderr.write('{MARKER}')",
+                                                      language=language)
+                self.assertIn("-32003", diagnostic)
+                self.assertIn(hint, diagnostic)
 
     def test_client_output_failure_precedes_upstream_start(self):
         with temporary_directory() as root:
@@ -64,15 +67,23 @@ class RuntimeDiagnosticsTests(unittest.TestCase):
     def test_handshake_failure_goes_only_to_request(self):
         with temporary_directory() as directory:
             root = Path(directory)
-            client = Client(root, policy_data(root), mode="invalid_initialize", handshake=False)
-            try:
-                result = client.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                                                       "clientInfo": {"name": MARKER, "version": "1"}})
-                self.assertEqual(result["error"]["code"], -32603)
-                self.assertIn("2025-06-18", result["error"]["message"])
-                self.assertNotIn(MARKER, str(result))
-                self.assertNotIn("data", result["error"])
-                self.assertEqual(client.process.wait(timeout=5), 1)
-                self.assertEqual(client.process.stderr.read(), b"")
-            finally:
-                client.close()
+            responses = []
+            for language in ("en", "zh"):
+                with self.subTest(language=language):
+                    client = Client(root, policy_data(root), mode="invalid_initialize", handshake=False, language=language)
+                    try:
+                        result = client.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                                               "clientInfo": {"name": MARKER, "version": "1"}})
+                        self.assertEqual(result["error"]["code"], -32603)
+                        self.assertIn("2025-06-18", result["error"]["message"])
+                        self.assertIn("handshake", result["error"]["message"].lower())
+                        self.assertNotIn(MARKER, str(result))
+                        self.assertNotIn("data", result["error"])
+                        self.assertEqual(client.process.wait(timeout=5), 1)
+                        self.assertEqual(client.receive(), {"eof": True})
+                        self.assertEqual(client.process.stderr.read(), b"")
+                        responses.append(result)
+                    finally:
+                        client.close()
+            self.assertEqual(len(responses), 2)
+            self.assertEqual(*responses)

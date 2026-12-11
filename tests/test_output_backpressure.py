@@ -1,4 +1,4 @@
-"""真实 stdio 代理面对慢读、停读和断管客户端时的输出与退出行为。"""
+"""Verify stdio output and shutdown for slow, stalled and disconnected clients."""
 
 import json
 import os
@@ -15,14 +15,14 @@ from tests.support import DATA, FIXTURES, policy_data, temporary_directory
 
 
 REPO = Path(__file__).resolve().parents[1]
-# 两个方向的 JSON 帧均小于默认 256 KiB。ASCII 主体比一个系统管道大得多。
+# Both JSON frames fit the default 256 KiB limit. The ASCII body is much larger than an OS pipe.
 TEXT = DATA["document"] + ("a" * 1536 + "分块🙂\n") * 112
 READ_TEXT = {"name": "read_file", "arguments": {"path": "large.txt"}}
 WRITE_LATER = {"name": "write_file", "arguments": {"path": "later.txt", "content": "unexpected"}}
 
 
 def bounded_read(operation, timeout=6):
-    """管道读取由临时线程执行；被测程序即使挂起也不会阻塞测试主线程。"""
+    """Read on a worker thread so a stalled proxy cannot block the test indefinitely."""
     result = queue.Queue(maxsize=1)
 
     def read():
@@ -37,14 +37,14 @@ def bounded_read(operation, timeout=6):
     try:
         ok, value = result.get(timeout=timeout)
     except queue.Empty as exc:
-        raise AssertionError("限期内未读到预期响应") from exc
+        raise AssertionError("Timed out waiting for the expected response") from exc
     if not ok:
         raise value
     return value
 
 
 def wait_readable(stream, timeout=4):
-    """等待第一批真实响应字节可读，保持管道内容原样。"""
+    """Wait until the first response bytes are readable without consuming them."""
     if os.name == "nt":
         import _winapi
         import msvcrt
@@ -57,7 +57,7 @@ def wait_readable(stream, timeout=4):
             time.sleep(0.005)
     elif select.select([stream], [], [], timeout)[0]:
         return
-    raise AssertionError("上游结果没有进入代理的输出管道")
+    raise AssertionError("No upstream result reached the proxy output pipe")
 
 
 def process_alive(pid):
@@ -67,7 +67,7 @@ def process_alive(pid):
         try:
             handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid)
         except OSError as exc:
-            if exc.winerror == 87:  # PID 已退出，无法打开该进程。
+            if exc.winerror == 87:  # The process has exited and its PID can no longer be opened.
                 return False
             raise
         try:
@@ -139,7 +139,7 @@ class ClientOutputTests(unittest.TestCase):
     def assert_failed_and_reaped(self):
         self.assertFalse(self.proc.stdin.closed)
         self.assertEqual(self.proc.wait(timeout=6), 1)
-        self.assertFalse(process_alive(self.upstream), "代理退出后直接上游仍存活")
+        self.assertFalse(process_alive(self.upstream), "The direct upstream is still alive after the proxy exited")
         self.assertEqual(self.upstream_calls(), ["read_file"])
 
     def test_stalled_output_exits_without_dispatching_queued_followup(self):
@@ -162,7 +162,7 @@ class ClientOutputTests(unittest.TestCase):
             while lines < 2:
                 part = self.proc.stdout.read(2047)
                 if not part:
-                    raise AssertionError("完整响应之前收到 EOF")
+                    raise AssertionError("Received EOF before a complete response")
                 parts.append(part)
                 lines += part.count(b"\n")
                 time.sleep(0.003)

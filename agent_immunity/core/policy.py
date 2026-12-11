@@ -1,4 +1,4 @@
-"""受信本地策略；不接受工具描述或模型输出授予权限。"""
+"""Load trusted local policy. Tool descriptions and model output cannot grant permissions."""
 import json
 import math
 import ntpath
@@ -28,7 +28,7 @@ def version_hint():
 
 
 class UnsupportedPolicyVersion(PolicyError):
-    """策略声明了当前网关无法解释的整数版本。"""
+    """The policy declares an integer format version this gateway cannot interpret."""
 
 TOP_LEVEL_FIELDS = {"version", "workspace", "tools", "transitions", "max_bytes", "max_secrets", "max_events"}
 TOOL_FIELDS = {"capabilities", "parameters", "required", "path_fields", "roots", "url_fields", "origins",
@@ -37,13 +37,13 @@ PARAMETER_TYPES = {"string", "integer", "number", "boolean", "object", "array"}
 CAPABILITIES = {"read", "write", "network", "execute", "compute"}
 
 def name_phrase(value, limit=32):
-    """把配置里的名称安全地放进错误信息：只截断展示，不回显取值内容。"""
+    """Return a bounded, printable configuration name for use in diagnostics."""
     text = value if isinstance(value, str) else repr(value)
     text = "".join(char if char.isprintable() else "?" for char in text)
     return text if len(text) <= limit else text[:limit] + "…"
 
 class PolicyFieldError(PolicyError):
-    """仅暴露清洗后的工具名和固定策略键，供检查器定位配置错误。"""
+    """Identify the tool and policy field without disclosing the field value."""
 
     def __init__(self, tool, field, message):
         self.tool = name_phrase(tool)
@@ -51,7 +51,7 @@ class PolicyFieldError(PolicyError):
         super().__init__(msg("Tool {}: {} {}", "工具 {} 的 {} {}").format(self.tool, field, message))
 
 def key_phrase(keys, limit=3):
-    """列出字段名；数量过多时给出总数而不是整份清单。"""
+    """List a bounded number of field names and include the total when the list is longer."""
     names = sorted(name_phrase(key) for key in keys)
     if not names:
         return ""
@@ -59,7 +59,7 @@ def key_phrase(keys, limit=3):
     return shown + (msg(" ({} total)", " 等 {} 项").format(len(names)) if len(names) > limit else "")
 
 def _windows_reserved(part):
-    """在所有宿主上按 Windows 规则检查设备名，兼容 Python 3.13 以前的版本。"""
+    """Apply Windows device-name rules on every host, including Python versions before 3.13."""
     if hasattr(ntpath, "isreserved"):
         return ntpath.isreserved(part)
     return PureWindowsPath(part).is_reserved()
@@ -68,8 +68,8 @@ def resolved(path, strict=False):
     try:
         if strict:
             return path.resolve(strict=True)
-        # 输出文件可能尚不存在，但已存在的祖先必须能被完整解析。
-        # Windows 的非严格解析会吞掉链接环、权限等错误，不能用于安全判定。
+        # An output file may not exist yet. Strictly resolve its nearest existing ancestor.
+        # Non-strict Windows resolution can suppress errors such as link loops and permission failures.
         missing = []
         current = path
         while True:
@@ -87,7 +87,7 @@ def resolved(path, strict=False):
                     raise PolicyError(msg("A missing path component must be below a directory", "不存在的路径组件必须位于目录之下"))
                 return existing.joinpath(*reversed(missing))
     except RuntimeError as exc:
-        # Python 3.10–3.12 将符号链接环报告为 RuntimeError。
+        # Python 3.10–3.12 reports symlink loops as RuntimeError.
         raise PolicyError(msg("The path could not be resolved safely", "路径无法安全解析")) from exc
 
 def canonical(value):
@@ -138,7 +138,7 @@ def contained(path, root):
         return False
 
 def file_roots_expanded(candidate_roots, baseline_roots):
-    # 两边均已由策略加载器解析。匹配目录自身和完整祖先，避免逐对比较两份根列表。
+    # Match each resolved directory or one of its ancestors against the loaded baseline roots.
     baseline = {str(root) for root in baseline_roots}
     for root in candidate_roots:
         if str(root) not in baseline and not any(str(parent) in baseline for parent in root.parents):
@@ -154,7 +154,7 @@ def _sensitive_text_roots(name, spec, workspace, caps, roots):
         raise PolicyFieldError(name, field, msg(
                 "requires nonempty directories and read capability; it cannot be combined with sensitive_text",
                 "请为具有 read 能力的工具指定非空目录列表，不能同时开启 sensitive_text"))
-    # Windows 可能把纯空格或末尾的句点静默解析到另一个目录。
+    # Windows may silently resolve blank or trailing-dot components to another directory.
     for item in entries:
         path = Path(item)
         if (path.anchor and not path.is_absolute()) or not item.strip() or any(
@@ -187,7 +187,7 @@ class ToolPolicy:
     sensitive_text_roots: tuple[Path, ...] = ()
 
     def tracks_text(self, arguments):
-        """只使用调用开始时保存的规范路径，避免在结果返回时重新解析链接。"""
+        """Use the canonical paths saved at call start without resolving links again on completion."""
         if self.sensitive_text or not self.sensitive_text_roots:
             return self.sensitive_text
         return any(
@@ -209,7 +209,7 @@ class Policy:
 
     @classmethod
     def load(cls, path):
-        # 调用方只应处理 PolicyError：文件不存在、不可读、JSON 非法都在这里转换。
+        # Present filesystem, decoding and JSON failures to callers as PolicyError.
         try:
             path = resolved(Path(path))
             if path.stat().st_size > MAX_POLICY_BYTES:
@@ -236,7 +236,7 @@ class Policy:
         version = data.get("version")
         if type(version) is not int:
             raise PolicyError(msg("Policy version must be an integer", "策略 version 必须是整数"))
-        # 未知格式可能包含新字段。先判定版本，再解释该格式的工具与权限。
+        # Interpret tools and permissions only after verifying the policy format version.
         if version != POLICY_FORMAT_VERSION:
             raise UnsupportedPolicyVersion(version_hint())
         unknown = set(data) - TOP_LEVEL_FIELDS
@@ -406,7 +406,7 @@ class Policy:
         for key, value in arguments.items():
             if not checks[spec.parameters[key]](value):
                 raise PolicyError("参数类型错误")
-        # 深拷贝与限制一并进行，防止调用方在检查后修改原参数。
+        # Copy the checked arguments so the caller cannot mutate them after validation.
         encoded = canonical(arguments)
         if len(encoded.encode("utf-8")) > self.max_bytes:
             raise PolicyError("参数超过大小限制")

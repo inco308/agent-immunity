@@ -6,7 +6,7 @@ Agent Immunity is a default-deny tool proxy for local MCP clients. For example, 
 
 This checkout is a **0.3.0 developer preview**. The core uses the Python 3.10+ standard library and supports the stdio tools subset of MCP `2025-06-18`. Only run trusted servers. The proxy provides no OS sandbox.
 
-The CLI defaults to English. Put `--lang zh` first to get Chinese help, authorization prompts and troubleshooting advice, for example `agent-immunity --lang zh explain ARGUMENTS_DENIED` or `agent-immunity-drill --lang zh --help`. Use `--lang en` to request English explicitly. This setting applies to the current command; MCP responses and upstream data are independent of the terminal language.
+The CLI defaults to English. Put `--lang zh` first to get Chinese help, authorization prompts and troubleshooting advice, for example `agent-immunity --lang zh explain ARGUMENTS_DENIED` or `agent-immunity-drill --lang zh --help`. Use `--lang en` to request English explicitly. The gateway sends its own refusals and protocol errors to MCP clients in English. Upstream tool content keeps its original language.
 
 ## Read your first file
 

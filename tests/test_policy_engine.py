@@ -6,6 +6,7 @@ import warnings
 from unittest.mock import patch
 from pathlib import Path
 from agent_immunity import DynamicImmunityEngine, Policy, PolicyError, ToolCall, ToolResult
+from agent_immunity._cli_language import language_scope
 from agent_immunity.core.agent_runtime import CausalActionDAG
 from agent_immunity.core.policy import UnsupportedPolicyVersion, strict_json
 from tests.support import DATA, policy, policy_data, temporary_directory
@@ -87,6 +88,25 @@ class PolicyEngineTests(unittest.TestCase):
         result = self.engine.execute(ToolCall("1", "dispatch", {}), lambda *_: called.append(True))
         self.assertTrue(result.is_error)
         self.assertEqual(called, [])
+
+    def test_call_and_completion_refusals_use_fixed_english(self):
+        for language in ("en", "zh"):
+            with self.subTest(language=language), language_scope(language):
+                engine = DynamicImmunityEngine(self.engine.policy)
+                self.addCleanup(engine.close)
+                missing = engine.execute(ToolCall("1", "unregistered_sample", {}), lambda *_: self.fail("forwarded"))
+                self.assertEqual(missing.output["_meta"]["agent_immunity"], {"decision": "DENY", "code": "UNKNOWN_TOOL"})
+                self.assertEqual(missing.output["content"], [{
+                    "type": "text", "text": "Tool not registered in the local policy. The call was not forwarded.",
+                }])
+                self.assertTrue(engine.begin(ToolCall("2", "document", {})).allowed)
+                rejected = engine.complete("2", None)
+                self.assertTrue(engine.closed)
+                self.assertEqual(rejected.output["_meta"]["agent_immunity"], {"decision": "DENY", "code": "RESULT_REJECTED"})
+                text = rejected.output["content"][0]["text"]
+                self.assertTrue(text.isascii())
+                self.assertIn("may already have taken effect", text)
+                self.assertIn("do not retry automatically", text)
 
     def test_state_policy_is_explicit(self):
         data = policy_data(self.root)

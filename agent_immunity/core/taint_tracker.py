@@ -1,4 +1,4 @@
-"""有限凭证表示检测；不是任意程序或模型推理的数据流跟踪器。"""
+"""Detect known credentials and a bounded set of their representations in tool traffic."""
 import base64
 import binascii
 import codecs
@@ -6,20 +6,22 @@ import re
 import unicodedata
 import zlib
 from urllib.parse import unquote
+from .._cli_language import msg
 from .models import TaintTag
 from .policy import canonical, strict_json
+
 
 class TrackingLimit(ValueError):
     pass
 
 class UnverifiedPayload(TrackingLimit):
-    """载荷超出可完整验证的范围。检查没有做完就不能放行，因此按失败关闭处理。"""
+    """The input exceeded the verifier's limits, so the caller must reject the call."""
 
 DEFAULT_FIELDS = frozenset({"password", "secret", "api_key", "apikey", "access_token", "access_key", "private_key", "jwt_token", "aws_secret_access_key"})
 ASSIGNMENT = re.compile(r"""(?i)\b(?:password|secret|api[_-]?key|access[_-]?token|jwt[_-]?token|aws_secret_access_key)\s*[:=]\s*["']?([^\s"'<>;,}{]{4,})""")
 TOKEN = re.compile(r"\b(?:sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,})\b")
 
-# 这些完整值被约定为保留脱敏标记；裸词、部分掩码和拼接值不在豁免范围。
+# Only complete, reserved redaction markers qualify; partial masks and bare words are ordinary values.
 REDACTION_MARKERS = frozenset({
     "[redacted]", "<redacted>", "[masked]", "<masked>",
     "[filtered]", "<filtered>", "[removed]", "<removed>",
@@ -29,32 +31,32 @@ REDACTION_MARKERS = frozenset({
 def is_redaction_marker(value):
     return value.strip().casefold() in REDACTION_MARKERS
 
-# --- 凭证表示的归一化与有界解码 ---
-# 归一化会删除空白，过短的比对单元会放大误报；只有达到该长度的变体参与子串比对。
+# Credential normalization and bounded decoding.
+# Require a minimum normalized length for substring checks to limit false positives.
 MIN_NORMALIZED = 8
-# 仅限制每个会话保留的变体文本 UTF-8 字节数。超出部分按需重算，原凭证仍全部参与检查。
+# Bound cached UTF-8 variant bytes per session. Uncached variants are recomputed as needed.
 MAX_CACHED_VARIANT_BYTES = 1024 * 1024
-# 单个解码窗口的最大字符数（按字符切分，UTF-8 字节数最多为其 4 倍）。
-# 超长文本按重叠窗口扫描：攻击者不能靠填充把解码层关掉。
+# Maximum characters in a decoding window. Each character can occupy up to four UTF-8 bytes.
+# Overlap adjacent windows so long input can still be examined in bounded chunks.
 MAX_DECODE_BYTES = 65536
-# 窗口重叠量。凭证最长 4096 字节，单层编码形式最长 8192 字符（十六进制），
-# 两层最长 16384；32768 保证任意编码形式的凭证完整落在某个窗口内。
+# Adjacent windows cover complete supported representations across their shared boundary.
+# The overlap accommodates two encoding layers for a credential of up to 4096 bytes.
 WINDOW_OVERLAP = 32768
-# 数字数组单个窗口的元素数上限。
+# Maximum number of elements examined in one character-code window.
 MAX_CHARCODES = 8192
-# 数字数组窗口的重叠量：凭证最长 4096 字符，重叠 4096 保证完整覆盖。
+# An overlap of 4096 elements accommodates the longest supported credential.
 CHARCODE_OVERLAP = 4096
-# 参与成对拼接的参数值数量上限；超过后只做按序拼接，避免组合爆炸。
+# Limit pairwise concatenation to bound work; ordered concatenation still covers longer lists.
 MAX_PAIRED_VALUES = 16
-# 零宽与格式控制字符；归一化时删除，避免用不可见字符打断凭证。
+# Remove zero-width characters and formatting controls during normalization.
 INVISIBLE = dict.fromkeys(map(ord, "\u00ad\u200b\u200c\u200d\u200e\u200f\u2060\ufeff"), None)
-# 十六进制游程与整数游程：在这两种表示里定位子串，而不是要求整个窗口纯净。
+# Match hexadecimal and integer runs within larger input windows.
 _HEX_RUN = re.compile(r"[0-9a-fA-F]{8,}")
 _CHARCODES_RUN = re.compile(r"\d{1,7}(?:\s*,\s*\d{1,7})*")
 
 
 def normalize(text):
-    """NFKC 归一化后删除不可见字符与全部空白，再 casefold。"""
+    """Apply NFKC, remove invisible characters and whitespace, then case-fold."""
     folded = unicodedata.normalize("NFKC", text).translate(INVISIBLE)
     return "".join(folded.split()).casefold()
 
@@ -68,7 +70,7 @@ def _printable_ratio(data):
 
 
 def _is_readable(text):
-    """解码结果必须基本可读，避免把二进制垃圾当成候选文本放大扫描成本。"""
+    """Decide whether decoded bytes are readable enough to justify another decoding layer."""
     if not text:
         return False
     return _printable_ratio(text.encode("utf-8", errors="ignore")) >= 0.85
@@ -92,11 +94,11 @@ def _decode_b64(text):
 
 
 def _decode_hex(text):
-    """定位文本中的十六进制游程；窗口里一个非十六进制字符不能关掉整层。"""
+    """Decode hexadecimal runs found within the window."""
     results = []
     for match in _HEX_RUN.finditer(text):
         run = match.group(0)
-        # 游程长度为奇数时凭证可能落在任一端，两种对齐都要试。
+        # An odd-length run permits two byte alignments.
         candidates = (run,) if len(run) % 2 == 0 else (run[:-1], run[1:])
         for candidate in candidates:
             try:
@@ -109,24 +111,23 @@ def _decode_hex(text):
 
 
 def _inflate(data):
-    """解压；输出达到上限或流后仍有未检查数据即视为未完整检查，抛出以失败关闭。"""
+    """Inflate up to the output limit and reject streams with unexamined input."""
     try:
         stream = zlib.decompressobj()
         output = stream.decompress(data, MAX_DECODE_BYTES)
     except zlib.error:
         return []
     if stream.unconsumed_tail or stream.unused_data:
-        # 压缩流可从中间解压不了，窗口化也补不回来；静默截断等于放行未检查的内容。
-        # unused_data 是同一份拼接载荷里的后续流：只查 unconsumed_tail 会把它整段丢掉。
-        raise UnverifiedPayload("压缩载荷超出可完整验证的解压上限")
+        # Reject input left over after inflation instead of treating a partial result as complete.
+        # Check both unconsumed data and subsequent streams.
+        raise UnverifiedPayload(msg("The compressed data exceeds the limit for a complete inspection.", "压缩载荷超出可完整验证的解压上限"))
     return [output]
 
 
 def _charcodes(text):
-    """还原文本中的整数游程；超长游程按重叠窗口还原，填充不能把这一层关掉。
+    """Decode runs of integer character codes in overlapping windows.
 
-    不要求整段文本是完整 JSON 数组：窗口会把大数组切开，前后缀也会让 json.loads 失败，
-    这两种情况此前都会让这一层整体失效。
+    A window may contain part of an array or surrounding non-array text.
     """
     results = []
     for match in _CHARCODES_RUN.finditer(text):
@@ -143,7 +144,7 @@ def _charcodes(text):
                 joined = "".join(chr(item) for item in chunk)
             except (ValueError, OverflowError):
                 continue
-            # 比对变体至少 MIN_NORMALIZED 长，更短的还原结果不可能命中，只增加扫描成本。
+            # Shorter candidates cannot meet the variant matching threshold.
             if len(joined) >= MIN_NORMALIZED and joined not in results:
                 results.append(joined)
             if start + MAX_CHARCODES >= len(values):
@@ -152,24 +153,23 @@ def _charcodes(text):
 
 
 def _decode_window(text):
-    """单个窗口的单层解码结果，产出 (文本, 是否可读)。
+    """Yield decoded text and a readability flag for one window.
 
-    可读性只决定是否继续做下一层解码，不决定是否参与比对：只对前 4096 字节取样的旧闸门
-    让 5 个不可打印字节就能关掉整层解码。
+    Compare every decoded form at this layer. The flag controls further decoding.
     """
     seen = set()
     unquoted = unquote(text, errors="surrogateescape")
     if unquoted != text:
         seen.add(unquoted)
         yield unquoted, True
-    # 窗口可能从编码流的任意位置切开：Base64 按 4 字符分组，错位会让解码结果整体偏移，
-    # 因此四个起始对齐都要试——短文本同样可能被字母表内的前缀打乱对齐。
+    # A window can start inside a Base64 group.
+    # Check each of the four possible alignments.
     datas = []
     for offset in range(4):
         datas.extend(_decode_b64(text[offset:]))
     datas.extend(_decode_hex(text))
     for data in datas:
-        # 先尝试解压，再判断是否可读：Base64 里包的可能是 zlib 字节。
+        # Check for compressed data before testing text readability.
         for item in [*_inflate(data), data]:
             try:
                 decoded = item.decode("utf-8")
@@ -188,7 +188,7 @@ def _decode_window(text):
 
 
 def _windows(text):
-    """按重叠窗口解码，避免截断跨窗口的编码串。"""
+    """Yield overlapping windows that preserve complete candidates across window boundaries."""
     step = MAX_DECODE_BYTES - WINDOW_OVERLAP
     for start in range(0, len(text), step):
         yield text[start:start + MAX_DECODE_BYTES]
@@ -197,7 +197,7 @@ def _windows(text):
 
 
 def _percent_match(text, secrets):
-    """短值只在明确的百分号解码链上精确匹配，不扩大到普通单词的旋转或逆序。"""
+    """Match short values exactly after percent decoding."""
     for segment in _windows(text):
         window = segment
         for _ in range(2):
@@ -211,18 +211,16 @@ def _percent_match(text, secrets):
 
 
 def decode_once(text):
-    """产出 (单层解码结果, 是否可读)：百分号、Base64、十六进制、zlib、ROT13 与数字数组。"""
+    """Yield text and readability for each supported single-step decoding of the input."""
     for window in _windows(text):
         yield from _decode_window(window)
 
 
 def decoded_forms(text, depth=2):
-    """产出候选原文与至多 depth 层解码结果；单层解码失败时安静跳过。
+    """Yield the original text and at most depth decoding layers.
 
-    不可读的解码结果（多为二进制垃圾）只参与本层比对，不进入下一层：继续解码它们只会放大
-    扫描成本，而漏掉它们等于让几个不可打印字节关掉整层。
-
-    解压输出被截断意味着没检查完，抛 UnverifiedPayload 由调用方按失败关闭处理。
+    Compare unreadable output at its current layer without decoding it further.
+    Incomplete decompression raises UnverifiedPayload.
     """
     yield text
     frontier = [text]
@@ -239,7 +237,7 @@ def decoded_forms(text, depth=2):
 
 
 def secret_variants(secret):
-    """已知凭证的比对变体：归一化文本、常见编码与逆序。"""
+    """Build the normalized, encoded and reversed forms used to match a known credential."""
     raw = secret.encode("utf-8")
     variants = {normalize(secret), normalize(secret[::-1])}
     for encoded in (base64.b64encode(raw).decode("ascii"),
@@ -251,7 +249,7 @@ def secret_variants(secret):
 
 def strings(value, depth=0):
     if depth > 32:
-        raise TrackingLimit("数据嵌套过深")
+        raise TrackingLimit(msg("Data exceeds the nesting depth limit.", "数据嵌套过深"))
     if isinstance(value, str):
         yield value
     elif isinstance(value, dict):
@@ -263,9 +261,9 @@ def strings(value, depth=0):
             yield from strings(item, depth + 1)
 
 def values(value, depth=0):
-    """按出现顺序产出"值"字符串，不含字典键。"""
+    """Yield string values in encounter order, excluding dictionary keys."""
     if depth > 32:
-        raise TrackingLimit("数据嵌套过深")
+        raise TrackingLimit(msg("Data exceeds the nesting depth limit.", "数据嵌套过深"))
     if isinstance(value, str):
         yield value
     elif isinstance(value, dict):
@@ -276,11 +274,10 @@ def values(value, depth=0):
             yield from values(item, depth + 1)
 
 def candidate_texts(arguments):
-    """待扫描文本：每个字符串自身，加上值的拼接结果。
+    """Yield each string and the concatenations used for scanning parameter values.
 
-    拼接只连接值、不插入字典键，用于覆盖把同一凭证拆到相邻参数的情形：
-    每个字段都不含完整凭证，连接后才构成凭证。策略校验会重排参数键序，
-    因此除按出现顺序拼接外，还对值做成对双向拼接，不依赖键名顺序。
+    Include ordered and bounded pairwise concatenations because policy validation
+    can change the order of dictionary keys.
     """
     texts = list(strings(arguments))
     joined_values = [item for item in values(arguments) if item]
@@ -309,8 +306,8 @@ class TaintTracker:
         self._cached_bytes = 0
 
     def _initial_values(self, supplied) -> set[str]:
-        """只接受宿主给出的整值，不解析字段、推断来源或推进状态。"""
-        message = "启动保护值无效或超出策略容量"
+        """Load complete values supplied by the host without changing the session state."""
+        message = msg("A startup protection value is invalid or exceeds the policy limits.", "启动保护值无效或超出策略容量")
         if type(supplied) not in (list, tuple) or len(supplied) > self.max_secrets:
             raise TrackingLimit(message)
         result = set()
@@ -331,14 +328,14 @@ class TaintTracker:
 
     def _check_size(self, output):
         if len(canonical(output).encode("utf-8")) > self.max_bytes:
-            raise TrackingLimit("工具结果超过大小限制")
+            raise TrackingLimit(msg("The tool result exceeds the size limit.", "工具结果超过大小限制"))
 
     def _extract(self, output, fields=()):
         found = set()
         names = DEFAULT_FIELDS | {x.lower() for x in fields}
         def visit(value, depth=0):
             if depth > 32:
-                raise TrackingLimit("数据嵌套过深")
+                raise TrackingLimit(msg("Data exceeds the nesting depth limit.", "数据嵌套过深"))
             if isinstance(value, dict):
                 for key, item in value.items():
                     if str(key).lower() in names and isinstance(item, str) and item:
@@ -350,7 +347,7 @@ class TaintTracker:
             elif isinstance(value, str):
                 found.update(m.group(1) for m in ASSIGNMENT.finditer(value))
                 found.update(TOKEN.findall(value))
-                # 文件读取等工具可能将 JSON 文档放在文本 content 中。
+                # File tools may embed a JSON document inside an MCP text block.
                 if value.lstrip().startswith(("{", "[")):
                     try:
                         decoded = strict_json(value)
@@ -359,21 +356,21 @@ class TaintTracker:
                     else:
                         visit(decoded, depth + 1)
         visit(output)
-        # 只排除新凭证候选，不跳过整个字段或对象；后续已知凭证扫描仍执行。
+        # Ignore reserved markers only when recording new values. Known credentials are still checked.
         return {value for value in found if not is_redaction_marker(value)}
 
     @staticmethod
     def _text_secrets(output):
-        """只读取已声明来源的顶层 MCP 文本块，避免递归匹配同名元数据。"""
+        """Read only top-level text blocks from a declared source, excluding similarly named metadata."""
         if not isinstance(output, dict) or not isinstance(output.get("content"), list):
-            raise TrackingLimit("敏感文本来源缺少 content 列表")
+            raise TrackingLimit(msg("The sensitive text source is missing its content list.", "敏感文本来源缺少 content 列表"))
         for block in output["content"]:
             if not isinstance(block, dict) or not isinstance(block.get("type"), str):
-                raise TrackingLimit("敏感文本来源的内容块格式无效")
+                raise TrackingLimit(msg("The sensitive text source contains an invalid content block.", "敏感文本来源的内容块格式无效"))
             if block["type"] != "text":
                 continue
             if not isinstance(block.get("text"), str):
-                raise TrackingLimit("敏感文本来源的文本块格式无效")
+                raise TrackingLimit(msg("The sensitive text source contains an invalid text block.", "敏感文本来源的文本块格式无效"))
             value = block["text"].strip()
             if value and not is_redaction_marker(value):
                 yield value
@@ -384,13 +381,13 @@ class TaintTracker:
         if sensitive_text:
             found.update(self._text_secrets(output))
         if any(len(x.encode("utf-8")) > 4096 for x in found) or len(self._secrets | found) > self.max_secrets:
-            # 不能悄悄逐出旧凭证，否则会重新放行旧数据。
-            raise TrackingLimit("凭证跟踪容量耗尽，需要结束会话")
+            # Do not evict older credentials to make room for new values.
+            raise TrackingLimit(msg("Credential tracking capacity has been reached. The session must close.", "凭证跟踪容量耗尽，需要结束会话"))
         self._secrets.update(found)
         return TaintTag(tool_name, untrusted=untrusted, sensitive=bool(found))
 
     def _patterns(self, secret):
-        """缓存只归当前跟踪器所有。先按变体长度过滤，保留短凭证的较长编码。"""
+        """Cache variants per tracker. Apply the length threshold to each variant individually."""
         cached = self._variant_cache.get(secret)
         if cached is not None:
             return cached
@@ -420,7 +417,7 @@ class TaintTracker:
                 short_secrets.append(secret)
         unverified = False
         for text in candidate_texts(arguments):
-            # 组合字符可能与凭证末尾合并，归一化前先核对连续原文。
+            # Match original substrings before normalization can combine adjacent characters.
             if any(secret in text for secret in self._secrets):
                 return True
             if short_secrets and "%" in text and _percent_match(text, short_secrets):
@@ -435,11 +432,11 @@ class TaintTracker:
                     if any(variant in folded for variant in matched):
                         return True
             except UnverifiedPayload:
-                # 一段文本没检查完不能掩盖另一段文本里已经确认的凭证：继续扫描其余文本，
-                # 全部扫完仍无命中才按失败关闭拒绝。
+                # Continue checking other candidates after an incomplete scan.
+                # Report the verification limit only if none of the candidates matched a known credential.
                 unverified = True
         if unverified:
-            raise UnverifiedPayload("载荷超出可完整验证的解压上限")
+            raise UnverifiedPayload(msg("The payload exceeds the decompression limit for a complete inspection.", "载荷超出可完整验证的解压上限"))
         return False
 
     @property

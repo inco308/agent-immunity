@@ -1,4 +1,4 @@
-"""固定 MCP 2025-06-18 工具子集的 stdio 策略代理。"""
+"""Stdio policy proxy for the MCP 2025-06-18 tools subset."""
 import argparse
 from contextlib import suppress
 import os
@@ -9,11 +9,12 @@ import sys
 import threading
 import time
 from . import DynamicImmunityEngine, Policy, PolicyError, ToolCall, ToolResult, __version__
-from ._cli_language import CLIParser, cli_command, language_scope, msg
+from ._cli_language import CLIParser, cli_command, msg
 from .audit import AuditError, AuditLog, audit_target
 from .client_output import ClientOutput, OutputUnavailable
 from .core.policy import UnsupportedPolicyVersion, canonical, strict_json, version_hint
 from .core.taint_tracker import TrackingLimit
+from .explain import HINTS, HINTS_EN
 
 VERSION = "2025-06-18"
 
@@ -24,24 +25,24 @@ def error(call_id, code, message):
     return {"jsonrpc": "2.0", "id": call_id, "error": {"code": code, "message": message}}
 
 def protected_keys(names):
-    """配置生成与实际启动使用相同的名称规则，离线时不读取宿主环境。"""
+    """Validate protected names without reading the environment, including during offline configuration."""
     if type(names) not in (list, tuple):
-        raise TrackingLimit("保护变量列表无效")
+        raise TrackingLimit("Invalid list of protected environment variables.")
     keys = []
     seen = set()
     for name in names:
         if type(name) is not str or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
-            raise TrackingLimit("保护变量名称无效")
+            raise TrackingLimit("Invalid protected environment variable name.")
         key = name.upper() if os.name == "nt" else name
         if key in seen:
-            raise TrackingLimit("保护变量重复")
+            raise TrackingLimit("Duplicate protected environment variable.")
         seen.add(key)
         keys.append(key)
     return keys
 
 
 def _protected_environment(names):
-    """仅读取宿主明确指定的名称。以同一份快照生成保护值和上游环境。"""
+    """Use one environment snapshot to extract the named values and remove them from the upstream environment."""
     keys = protected_keys(names)
     if not keys:
         return (), None
@@ -49,7 +50,7 @@ def _protected_environment(names):
     values = []
     for key in keys:
         if key not in environment:
-            raise TrackingLimit("保护变量未设置")
+            raise TrackingLimit("A protected environment variable is unset.")
         values.append(environment.pop(key))
     return values, environment
 
@@ -60,10 +61,10 @@ class StdioProxy:
         self.policy = policy
         self.command = command
         self.timeout = timeout
-        # 后台线程可能仍等待客户端输入；避免解释器退出时争抢缓冲读取锁。
+        # The reader may outlive the event loop. A raw stream avoids a buffered-reader lock at shutdown.
         self.input = input_stream or sys.stdin.buffer.raw
         if not 0 < output_timeout <= 300:
-            raise ValueError("output_timeout 必须大于 0 且不超过 300 秒")
+            raise ValueError("output_timeout must be greater than 0 and at most 300 seconds")
         self.output = output_stream
         self.output_timeout = output_timeout
         self.client_output = None
@@ -83,7 +84,7 @@ class StdioProxy:
         if self.client_output is not None:
             self.client_output.send(frame)
         else:
-            # 单独调用协议处理方法时，使用调用方提供的同步流。
+            # Direct protocol handlers use the caller's synchronous stream.
             stream = self.output if self.output is not None else sys.stdout.buffer
             stream.write(frame)
             stream.flush()
@@ -91,24 +92,24 @@ class StdioProxy:
     def send(self, message):
         encoded = (canonical(message) + "\n").encode("utf-8")
         if len(encoded) > self.policy.max_bytes:
-            raise ValueError("转发帧超过上限")
+            raise ValueError("The outgoing frame exceeds the size limit.")
         try:
             self.outgoing.put_nowait(encoded)
         except queue.Full as exc:
-            raise ValueError("上游发送队列已满") from exc
+            raise ValueError("The upstream write queue is full.") from exc
 
     def writer(self):
-        # 将阻塞写入移出事件循环，保证上游不读取时仍可处理超时和取消。
+        # Keep blocking writes off the event loop so it can process timeouts and cancellations.
         try:
             while True:
                 remaining = memoryview(self.outgoing.get())
                 while remaining:
                     size = self.process.stdin.write(remaining)
                     if not size:
-                        raise OSError("写入中断")
+                        raise OSError("Write interrupted.")
                     remaining = remaining[size:]
         except (OSError, ValueError):
-            self.messages.put(("upstream", ValueError("发送中断")))
+            self.messages.put(("upstream", ValueError("Send interrupted.")))
 
     def reader(self, source, stream):
         try:
@@ -116,32 +117,38 @@ class StdioProxy:
             while True:
                 chunk = stream.read(4096)
                 if not chunk:
-                    self.messages.put((source, ValueError("不完整通信帧") if buffered else None))
+                    self.messages.put((source, ValueError("Incomplete frame.") if buffered else None))
                     return
                 buffered.extend(chunk)
                 while b"\n" in buffered:
                     end = buffered.index(b"\n") + 1
                     if end > self.policy.max_bytes:
-                        self.messages.put((source, ValueError("通信帧过长")))
+                        self.messages.put((source, ValueError("Frame exceeds the size limit.")))
                         return
                     self.messages.put((source, bytes(buffered[:end])))
                     del buffered[:end]
                 if len(buffered) >= self.policy.max_bytes:
-                    self.messages.put((source, ValueError("通信帧过长")))
+                    self.messages.put((source, ValueError("Frame exceeds the size limit.")))
                     return
         except (OSError, ValueError):
-            self.messages.put((source, ValueError("通信流中断")))
+            self.messages.put((source, ValueError("Stream interrupted.")))
 
     def discard_stderr(self):
-        # 持续排空，防止上游阻塞；不把可能含凭证的上游日志写入代理审计。
+        # Drain the pipe so the server can continue writing. Its logs may contain credentials.
         try:
             while self.process.stderr.read(4096):
                 pass
         except (OSError, ValueError):
             pass
 
-    def fail(self, code, message, *, request_id=None):
-        # 先提交状态再写帧：emit 现在会因客户端背压失败，写失败不能跳过 abort。
+    def _diagnose(self, code, english, chinese):
+        detail = msg(english, chinese)
+        if code == "-32603":
+            detail += msg(" Check the actual operation status. Do not retry automatically.", " 请先核对实际状态，勿自动重试。")
+        self.diagnostic = f"{code}  {detail}"
+
+    def fail(self, code, message, *, request_id=None, diagnostic_zh=None):
+        # Abort before emitting a reply because client backpressure can make the write fail.
         uncertain = False
         if request_id is None and self.pending:
             request_id = self.pending["id"]
@@ -153,28 +160,28 @@ class StdioProxy:
         if request_id is not None:
             reply = error(request_id, code, message)
             if uncertain:
-                # 入队后写线程可能已交付请求。通信失败无法证明操作是否生效。
-                reply["error"]["message"] += "。工具调用结果未知，请先核对实际状态，勿自动重试。"
+                # After enqueueing, the writer may have delivered the call to the server.
+                reply["error"]["message"] += " The tool call outcome is unknown. Check the actual operation status. Do not retry automatically."
                 reply["error"]["data"] = {"agent_immunity": {"outcome": "unknown", "automatic_retry": False}}
             self.emit(reply)
         else:
-            # 没有可答复的请求时，不伪造 JSON-RPC 帧。只保留本地生成的固定提示。
-            self.diagnostic = f"{code}  {message}"
+            # Without a request ID, report the local diagnostic on stderr.
+            self._diagnose(str(code), message, diagnostic_zh or HINTS.get(str(code), message))
 
     def dispatch(self, message, call=None):
         self.pending = {"id": message["id"], "method": message["method"], "deadline": time.monotonic() + self.timeout}
         self.send(message)
-        # 先保留 ID 用于报告本地发送失败，只有成功入队的工具请求才可能已执行。
+        # Keep the ID for local send failures. Only a queued tool request could have run upstream.
         self.pending["call"] = call
 
     def client_message(self, req):
         if not isinstance(req, dict) or req.get("jsonrpc") != "2.0" or not isinstance(req.get("method"), str):
-            self.emit(error(None, -32600, "无效 JSON-RPC 请求"))
+            self.emit(error(None, -32600, "Invalid JSON-RPC request."))
             return
         method = req["method"]
         params = req.get("params", {})
         if "id" not in req:
-            # 不响应通知，且不将 tools/call 通知当作可执行请求。
+            # Notifications receive no reply. A tools/call notification cannot dispatch a tool.
             if method == "notifications/initialized" and self.phase == "INITIALIZED" and params == {}:
                 self.send(req)
                 self.phase = "READY"
@@ -182,52 +189,52 @@ class StdioProxy:
                 cancelled = params.get("requestId")
                 if type(cancelled) is type(self.pending["id"]) and cancelled == self.pending["id"]:
                     self.send(req)
-                    # 终止整个上游会话；取消不等于回滚已发生的副作用。
-                    self.fail(-32800, "请求已取消，会话关闭；已发生的副作用不保证回滚")
+                    # End the upstream session. Cancellation cannot undo completed side effects.
+                    self.fail(-32800, "The request was cancelled and the session closed. Side effects may persist.")
             return
         call_id = req["id"]
         if not valid_id(call_id):
-            self.emit(error(None, -32600, "请求 ID 必须为字符串或整数"))
+            self.emit(error(None, -32600, "The request ID must be a string or an integer."))
             return
         if not isinstance(params, dict):
-            self.emit(error(call_id, -32602, "params 必须为对象"))
+            self.emit(error(call_id, -32602, "params must be an object."))
             return
         if "_meta" in params and not isinstance(params["_meta"], dict):
-            self.emit(error(call_id, -32602, "请求元数据必须为对象"))
+            self.emit(error(call_id, -32602, "Request metadata must be an object."))
             return
         if self.pending and type(call_id) is type(self.pending["id"]) and call_id == self.pending["id"]:
-            self.fail(-32600, "重复的在途请求 ID")
+            self.fail(-32600, "Duplicate in-flight request ID.")
             return
         if method == "ping":
             self.emit({"jsonrpc": "2.0", "id": call_id, "result": {}})
             return
         if self.pending:
-            self.emit(error(call_id, -32000, "会话忙，请等待前一个请求完成"))
+            self.emit(error(call_id, -32000, "The session is busy. Wait for the previous request to finish."))
             return
         if method == "initialize":
             info = params.get("clientInfo")
             if self.phase != "NEW" or not isinstance(params.get("protocolVersion"), str) or not isinstance(params.get("capabilities"), dict) or not isinstance(info, dict) or not all(isinstance(info.get(k), str) for k in ("name", "version")):
-                self.emit(error(call_id, -32602, "无效或重复初始化"))
+                self.emit(error(call_id, -32602, "Invalid or repeated initialize request."))
                 return
-            # 固定代理子集，不向上游宣告客户端回调、采样等未代理能力。
+            # Advertise only the supported subset. Callbacks and sampling are outside this proxy's capabilities.
             forwarded = {"jsonrpc": "2.0", "id": call_id, "method": method, "params": {"protocolVersion": VERSION, "capabilities": {}, "clientInfo": {"name": "agent-immunity", "version": __version__}}}
             self.phase = "INITIALIZING"
             self.dispatch(forwarded)
             return
         if self.phase != "READY":
-            self.emit(error(call_id, -32002, "尚未完成 MCP 初始化"))
+            self.emit(error(call_id, -32002, "MCP initialization is incomplete."))
             return
         if method == "tools/list":
             if set(params) - {"cursor", "_meta"} or ("cursor" in params and not isinstance(params["cursor"], str)):
-                self.emit(error(call_id, -32602, "无效分页参数"))
+                self.emit(error(call_id, -32602, "Invalid pagination parameters."))
                 return
-            # 接受客户端元数据，但不向上游协商或转发未支持的进度能力。
+            # Accept client metadata without forwarding unsupported progress requests.
             self.dispatch({"jsonrpc": "2.0", "id": call_id, "method": method, "params": {k: v for k, v in params.items() if k != "_meta"}})
         elif method == "tools/call":
             name = params.get("name")
             arguments = params.get("arguments", {})
             if not isinstance(name, str) or not name or not isinstance(arguments, dict) or set(params) - {"name", "arguments", "_meta"}:
-                self.emit(error(call_id, -32602, "无效工具调用参数"))
+                self.emit(error(call_id, -32602, "Invalid tools/call parameters."))
                 return
             call = ToolCall(str(call_id), name, arguments)
             decision = self.engine.begin(call)
@@ -237,45 +244,45 @@ class StdioProxy:
                 return
             self.dispatch({"jsonrpc": "2.0", "id": call_id, "method": method, "params": {"name": name, "arguments": decision.arguments}}, call)
         else:
-            self.emit(error(call_id, -32601, "本代理仅支持 initialize、ping、tools/list 和 tools/call"))
+            self.emit(error(call_id, -32601, "This proxy supports only initialize, ping, tools/list and tools/call."))
 
     def upstream_message(self, response):
         if not isinstance(response, dict) or response.get("jsonrpc") != "2.0":
-            raise ValueError("无效上游消息")
+            raise ValueError("Invalid upstream message.")
         if "method" in response:
             if "id" in response:
                 if not valid_id(response["id"]):
-                    raise ValueError("无效服务端请求 ID")
-                self.send(error(response["id"], -32601, "未协商服务端回调能力"))
+                    raise ValueError("Invalid server request ID.")
+                self.send(error(response["id"], -32601, "Server callbacks were not negotiated."))
             elif response.get("method") == "notifications/tools/list_changed" and self.phase == "READY":
                 self.emit({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
             return
         if not self.pending or type(response.get("id")) is not type(self.pending["id"]) or response.get("id") != self.pending["id"]:
-            raise ValueError("上游响应 ID 不匹配")
+            raise ValueError("Upstream response ID mismatch.")
         if ("result" in response) == ("error" in response):
-            raise ValueError("响应必须且只能包含 result 或 error")
+            raise ValueError("A response must contain exactly one of result and error.")
         pending = self.pending
         if "error" in response:
-            # 协议错误意味着执行结果不确定，终止会话而不继续积累不完整来源。
-            self.fail(-32603, "上游返回协议错误，会话已关闭")
+            # Close on an upstream protocol error because result tracking would be incomplete.
+            self.fail(-32603, "The upstream server returned a protocol error. The session is closed.")
             return
         result = response["result"]
         if not isinstance(result, dict):
-            raise ValueError("上游 result 需要对象")
+            raise ValueError("The upstream result must be an object.")
         method = pending["method"]
         if method == "initialize":
             if result.get("protocolVersion") != VERSION or not isinstance(result.get("capabilities"), dict) or not isinstance(result["capabilities"].get("tools"), dict) or not isinstance(result.get("serverInfo"), dict) or not all(isinstance(result["serverInfo"].get(k), str) for k in ("name", "version")):
-                return self.fail(-32603, f"上游握手不兼容，请核对 MCP {VERSION}、capabilities.tools 和 serverInfo")
+                return self.fail(-32603, f"Incompatible upstream handshake. Check MCP {VERSION}, capabilities.tools and serverInfo.")
             result = {"protocolVersion": VERSION, "serverInfo": result["serverInfo"], "capabilities": {"tools": {"listChanged": True}}}
             self.phase = "INITIALIZED"
         elif method == "tools/list":
             if not isinstance(result.get("tools"), list) or ("nextCursor" in result and not isinstance(result["nextCursor"], str)):
-                return self.fail(-32603, "上游 tools/list 响应无效，请核对 tools 数组和 nextCursor 类型")
+                return self.fail(-32603, "Invalid upstream tools/list result. Check the tools array and the nextCursor type.")
             listed = []
             names = set()
             for tool in result["tools"]:
                 if not isinstance(tool, dict) or not isinstance(tool.get("name"), str) or tool["name"] in names:
-                    return self.fail(-32603, "上游 tools/list 包含无效或重复的工具名，请检查本页工具声明")
+                    return self.fail(-32603, "The upstream tools/list page contains an invalid or duplicate tool name.")
                 names.add(tool["name"])
                 spec = self.policy.tools.get(tool["name"])
                 if spec:
@@ -287,16 +294,16 @@ class StdioProxy:
         elif method == "tools/call":
             content = result.get("content")
             if not isinstance(content, list) or any(not isinstance(item, dict) or item.get("type") != "text" or not isinstance(item.get("text"), str) for item in content) or type(result.get("isError", False)) is not bool or ("structuredContent" in result and not isinstance(result["structuredContent"], dict)) or ("_meta" in result and not isinstance(result["_meta"], dict)):
-                return self.fail(-32603, "上游 tools/call 结果格式无效，请核对文本内容、结构化 JSON 和元数据")
+                return self.fail(-32603, "Invalid upstream tools/call result. Check content, structuredContent and _meta.")
             if "_meta" in result:
-                # 保留普通上游元数据，但代理决策命名空间只能由本代理产生。
+                # Pass through upstream metadata except for the namespace reserved for gateway decisions.
                 result["_meta"] = {key: value for key, value in result["_meta"].items() if key != "agent_immunity"}
             completed = self.engine.complete(pending["call"].call_id, ToolResult(result, result.get("isError", False)))
             result = completed.output
             if self.engine.closed:
                 self.running = False
                 self.exit_code = 1
-        # 先清空在途状态再写帧：客户端可能在此刻断开，不能再为同一请求补发第二份答复。
+        # Clear the pending request before writing to avoid a second response if the client disconnects.
         self.pending = None
         self.emit({"jsonrpc": "2.0", "id": pending["id"], "result": result})
 
@@ -314,7 +321,7 @@ class StdioProxy:
             threading.Thread(target=self.writer, daemon=True).start()
             while self.running:
                 if self.pending and time.monotonic() >= self.pending["deadline"]:
-                    self.fail(-32001, "上游响应超时，会话已关闭")
+                    self.fail(-32001, "The upstream response timed out. The session is closed.")
                     break
                 try:
                     source, data = self.messages.get(timeout=0.05)
@@ -323,22 +330,26 @@ class StdioProxy:
                 if data is None:
                     if source == "upstream":
                         if self.phase == "READY":
-                            self.fail(-32003, "上游通信结束，请核对上游进程状态和连接生命周期")
+                            self.fail(-32003, "Upstream communication ended. Check the server process and connection.",
+                                      diagnostic_zh="上游通信结束，请核对上游进程状态和连接生命周期")
                         else:
-                            self.fail(-32003, "完成 MCP 初始化前上游通信结束，请核对启动命令、脚本路径和策略工作目录")
+                            self.fail(-32003, "Upstream exited before MCP initialization. Check the command, script path and policy workspace.",
+                                      diagnostic_zh="完成 MCP 初始化前上游通信结束，请核对启动命令、脚本路径和策略工作目录")
                     else:
                         self.running = False
                     continue
                 if isinstance(data, Exception):
-                    self.fail(-32600, "通信流超限或中断")
+                    self.fail(-32600, "A frame exceeded the size limit or the stream was interrupted.",
+                              diagnostic_zh="通信流超限或中断")
                     continue
                 try:
                     message = strict_json(data.decode("utf-8"))
                 except (ValueError, UnicodeError, RecursionError):
                     if source == "client":
-                        self.emit(error(None, -32700, "JSON 解析失败"))
+                        self.emit(error(None, -32700, "Invalid JSON."))
                     else:
-                        self.fail(-32603, "上游输出不是有效 JSON，请将日志写到标准错误并逐行输出 UTF-8 JSON-RPC")
+                        self.fail(-32603, "Invalid JSON on upstream stdout. Send logs to stderr and one UTF-8 JSON-RPC message per line to stdout.",
+                                  diagnostic_zh="上游输出不是有效 JSON，请将日志写到标准错误并逐行输出 UTF-8 JSON-RPC")
                     continue
                 try:
                     if source == "client":
@@ -346,24 +357,26 @@ class StdioProxy:
                     else:
                         self.upstream_message(message)
                 except (ValueError, TypeError, KeyError, RecursionError, OSError):
-                    self.fail(-32603, "协议或上游通信错误，会话已关闭")
+                    self.fail(-32603, "Protocol or upstream communication error. The session is closed.",
+                              diagnostic_zh="协议或上游通信错误，会话已关闭")
         except OutputUnavailable:
-            # 输出失败后不再往客户端写错误帧，直接进入上游回收流程。
+            # The output is unavailable. Proceed directly to upstream cleanup.
             self.running = False
             self.exit_code = 1
             self.pending = None
         except OSError as exc:
-            # 系统异常可能携带命令、路径或参数，不输出原文。
+            # OS exceptions may contain commands, paths or arguments. Report only a trusted diagnostic.
             if self.client_output is None:
-                self.diagnostic = "CLIENT_OUTPUT_INIT_FAILED  请检查客户端标准输出管道和可用文件句柄"
+                code = "CLIENT_OUTPUT_INIT_FAILED"
             elif self.process is not None:
-                self.diagnostic = "-32603  通信中断，请核对连接与操作状态，勿自动重试"
+                code = "-32603"
             elif isinstance(exc, FileNotFoundError):
-                self.diagnostic = "UPSTREAM_NOT_FOUND  请核对上游程序的绝对路径及策略工作目录"
+                code = "UPSTREAM_NOT_FOUND"
             elif isinstance(exc, PermissionError):
-                self.diagnostic = "UPSTREAM_ACCESS_DENIED  请核对上游程序的执行权限和工作目录访问权限"
+                code = "UPSTREAM_ACCESS_DENIED"
             else:
-                self.diagnostic = "UPSTREAM_START_FAILED  请核对平台、可执行文件格式及脚本解释器"
+                code = "UPSTREAM_START_FAILED"
+            self._diagnose(code, HINTS_EN[code], HINTS[code])
             self.exit_code = 1
         finally:
             if self.client_output is not None:
@@ -384,7 +397,7 @@ class StdioProxy:
 
 @cli_command(protocol=True)
 def main(argv=None):
-    parser = CLIParser(description=msg("Stdio policy proxy for the MCP 2025-06-18 tools subset.", __doc__),
+    parser = CLIParser(description=msg(__doc__, "固定 MCP 2025-06-18 工具子集的 stdio 策略代理。"),
                        allow_abbrev=False)
     parser.add_argument("--policy", required=True, help=msg("trusted local JSON policy", "受信本地 JSON 策略"))
     parser.add_argument("--expected-policy-sha256", help=msg("check the effective policy digest before starting the upstream server", "核对生效策略摘要，不符时不启动上游"))
@@ -432,22 +445,10 @@ def main(argv=None):
             # Fail at startup if auditing cannot be initialized.
             proxy.engine.close()
             parser.error(msg("could not enable auditing: {}", "无法启用审计：{}").format(error))
-    # The operator's language must never change protocol responses or upstream content.
-    with language_scope(None):
-        status = proxy.run()
+    status = proxy.run()
     if proxy.diagnostic:
-        # Keep the original diagnostic for Chinese operators. English explanations use
-        # trusted codes, never message templates derived from an upstream process.
-        from .explain import HINTS_EN
-        code, _, detail = proxy.diagnostic.partition("  ")
-        if code == "-32003" and proxy.phase != "READY":
-            english = "Upstream exited before MCP initialization. Check the command, script path and policy workspace."
-        else:
-            english = HINTS_EN.get(code, "Check the upstream connection and operation status before retrying.")
-        if code == "-32603":
-            english += " Check the actual operation status. Do not retry automatically."
         with suppress(OSError, ValueError):
-            print(f"{code}  {msg(english, detail)}", file=sys.stderr)
+            print(proxy.diagnostic, file=sys.stderr)
     return status
 
 if __name__ == "__main__":

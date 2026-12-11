@@ -167,6 +167,7 @@ class EngineAuditTests(unittest.TestCase):
         with mock.patch.object(AuditLog, "write", side_effect=AuditError("disk full")):
             decision = engine.begin(ToolCall("1", "unread_tool", {}))
         self.assertEqual(decision.code, "AUDIT_UNAVAILABLE")
+        self.assertIn("not forwarded", decision.reason)
         self.assertTrue(engine.closed)
 
     def test_completion_write_failure_closes_session_and_marks_result(self):
@@ -176,6 +177,9 @@ class EngineAuditTests(unittest.TestCase):
             result = engine.complete("1", ToolResult({"content": [{"type": "text", "text": "ok"}]}))
         self.assertTrue(result.is_error)
         self.assertEqual(result.output["_meta"]["agent_immunity"]["code"], "AUDIT_UNAVAILABLE")
+        text = result.output["content"][0]["text"]
+        self.assertIn("may already have taken effect", text)
+        self.assertIn("do not retry automatically", text)
         self.assertTrue(engine.closed)
 
     def test_engine_close_closes_the_log(self):
