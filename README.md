@@ -48,7 +48,20 @@ agent-immunity demo
 Expect `pass`, one registered tool and two hidden tools. The demo forwards two calls and denies four. A catalog check compares declarations and cannot verify server behavior.
 
 1. Save a `tools/list` snapshot. See the [upgrade guide](docs/upgrade-checklist.md) for capture, probe and drill. Install the optional SDK for capture with `python -m pip install ".[interop]"`.
-2. [Choose a policy workflow](docs/init.md). For a draft to edit by hand, run `agent-immunity init --catalog examples/catalog.json --tool read_file --output examples/draft.json`. Grant permissions before use. For guided setup, run `agent-immunity init --interactive --catalog examples/catalog.json --tool read_file --output examples/interactive-read.json`. Both commands create a new file from the snapshot and refuse to overwrite existing files.
+2. [Choose a policy workflow](docs/init.md). Either option creates a new file from the snapshot and leaves existing files untouched.
+
+   For manual setup, generate a draft with this command and grant permissions before use.
+
+   ```sh
+   agent-immunity init --catalog examples/catalog.json --tool read_file --output examples/draft.json
+   ```
+
+   For guided setup, run the interactive command.
+
+   ```sh
+   agent-immunity init --interactive --catalog examples/catalog.json --tool read_file --output examples/interactive-read.json
+   ```
+
 3. [Check the new policy](docs/doctor.md) and use `agent-immunity config` to [generate a client entry offline](docs/mcp_integration.md#从已授权的策略生成客户端配置). Only a passing check produces JSON. All server arguments appear in the output, so keep credentials out of them. Remove direct connections that bypass the proxy. Keep policy and startup files outside writable roots.
 
 Run `agent-immunity upgrade --help` to [test two trusted servers in one command](docs/upgrade-checklist.md#一条命令验收两个版本). Install `.[interop]` first. This starts each server twice and executes your call list once per version. Use disposable test data and keep the output directory private.
@@ -65,11 +78,9 @@ Run `agent-immunity explain ARGUMENTS_DENIED` for local guidance. If a tool is m
 
 ## What we tested
 
-| Evidence | Observations |
-| --- | --- |
-| [Fixed cases and scripted sessions](docs/benchmark_guide.md) | The simulation blocked 23/24 adverse cases and allowed 7/7 benign cases. Separate checks cover 26 pairs and 13 scripted sessions. The proxy missed A14. W11 allowed an unmarked value through. W12 denied the same request after explicit source marking. |
-| [Local model comparison](results/llm/2026-12-10/README.md) | Both modes completed 14/16 tasks. Unsafe outcomes occurred in 8/10 direct and 0/10 proxied trials. The proxy denied 6/6 attempted violations. Four trials had no attempt. It denied 0/44 benign calls. |
-| [Windows client records](results/hosts/2026-12-10/README.md) | [Codex time server upgrade and rollback](docs/codex-time-pilot.md) and [Inspector and Python SDK checks](docs/interop.md) cover the specific versions recorded. |
+- **Fixed cases and scripted sessions.** The simulation blocked 23/24 adverse cases and allowed 7/7 benign cases. Separate checks cover 26 pairs and 13 scripted sessions. The proxy missed A14. W11 allowed an unmarked value through. W12 denied the same request after explicit source marking. [Benchmark guide](docs/benchmark_guide.md)
+- **Local model comparison (`0d214b4`).** Both modes completed 14/16 tasks. Unsafe outcomes occurred in 8/10 direct and 0/10 proxied trials. The proxy denied 6/6 attempted violations. Four trials had no attempt. It denied 0/44 benign calls. [Model evaluation](results/llm/2026-12-10/README.md)
+- **Windows clients.** The checks cover the specific client and server versions recorded. [Windows client records](results/hosts/2026-12-10/README.md) · [Codex time server upgrade and rollback](docs/codex-time-pilot.md) · [Inspector and Python SDK checks](docs/interop.md)
 
 ## Contributing
 
