@@ -121,6 +121,9 @@ jobs:
           New-Item -ItemType Directory -Force artifacts | Out-Null
           python -I -B interop/check_filesystem_upgrade.py > artifacts/filesystem-upgrade.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: 真实文件服务的敏感目录跟踪验证
+        shell: pwsh
+        run: python -X utf8 -m interop.check_filesystem_roots > artifacts/filesystem-roots.json
       - name: 真实客户端与 SDK 上游端到端验证
         run: python -X utf8 interop/run_e2e.py
       - name: 上游目录采集与预部署检查
@@ -141,6 +144,7 @@ jobs:
           name: interop-${{ matrix.os }}
           path: |
             artifacts/filesystem-upgrade.json
+            artifacts/filesystem-roots.json
             artifacts/interop/report.json
             artifacts/interop/status-report.md
           if-no-files-found: warn

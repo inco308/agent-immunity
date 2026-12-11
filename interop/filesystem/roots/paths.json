@@ -1,0 +1,7 @@
+{
+  "public": "inbox/private-public/shared.txt",
+  "private": "inbox/private/shared.txt",
+  "other": "inbox/private-public/other.txt",
+  "first_copy": "outbox/first.txt",
+  "report": "outbox/report.txt"
+}

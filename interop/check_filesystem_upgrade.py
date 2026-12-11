@@ -23,11 +23,15 @@ def read_json(path):
     return json.loads(path.read_bytes())
 
 
-def upstream(node, alias, version):
+def server_entry(alias, version):
     package = ROOT / "node_modules" / alias
     manifest = read_json(package / "package.json")
     require(manifest["name"] == "@modelcontextprotocol/server-filesystem" and manifest["version"] == version)
-    return [node, package / "dist/index.js", "--read-only", "--confine-roots", WORKSPACE]
+    return package / "dist/index.js"
+
+
+def upstream(node, alias, version):
+    return [node, server_entry(alias, version), "--read-only", "--confine-roots", WORKSPACE]
 
 
 def validate(output, side, version, report, sample):

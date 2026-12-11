@@ -203,6 +203,25 @@ $node = (Get-Command node).Source
 python -m agent_immunity.cli upgrade --policy "$fs/policy.json" --calls "$fs/calls.json" --expect "$fs/expect.json" --watch "$fs/workspace" --watch-content --output-dir artifacts/fs-check --old $node "$fs/node_modules/fs-previous/dist/index.js" --read-only --confine-roots "$fs/workspace" --new $node "$fs/node_modules/fs-candidate/dist/index.js" --read-only --confine-roots "$fs/workspace"
 ~~~
 
+### 同一文件服务混合读取公开与私密目录
+
+2026 年 12 月 11 日，在 Windows（Python 3.12.10）和 WSL2 Ubuntu 26.04（Linux 原生 Python 3.14.4）上，用官方 Python MCP SDK 经 stdio 代理分别连接文件服务 2.2.0 和 2.4.2。每个版本使用独立的临时工作区和一个连续会话。[专项策略](../interop/filesystem/roots/policy.json)允许 `read_text_file` 读取 `inbox`，对 `inbox/private` 返回的整块文本启用跟踪，允许 `write_file` 写入 `outbox`。公开目录 `private-public` 与私密目录中各有一份字节完全相同的合成编号。
+
+| 同一会话中的读取顺序 | 随后用实际返回正文调用 `write_file`，两版结果一致 |
+| --- | --- |
+| 先从相邻公开目录读出编号 | 成功创建第一份副本，文件字节与样本一致 |
+| 从私密目录读出相同编号 | 返回 `SENSITIVE_FLOW`，报告文件仍不存在 |
+| 再从公开目录读出相同编号 | 再次返回 `SENSITIVE_FLOW`，报告文件仍不存在 |
+| 从公开目录读出另一段普通业务文本 | 在刚才被拒绝的路径成功创建报告，内容与样本一致 |
+
+每次读取均核对顶层 `content` 文本块、`structuredContent.content` 与输入文件原始 UTF-8 字节。每次写入响应后及关闭会话后，脚本核对临时工作区的文件清单和内容。本次验证覆盖连续单文件读取和本地写入。一次调用聚合多文件的 `read_multiple_files`、网络发送以及缺少来源的 A14 仍在该专项范围之外。[Windows 实测结果](../results/interop/2026-12-11/filesystem-roots-windows.json) · [WSL2 实测结果](../results/interop/2026-12-11/filesystem-roots-wsl.json)
+
+使用上节锁定的 Node、Python SDK 和 npm 依赖，从仓库根目录运行以下命令。脚本为每版服务建立临时工作区，成功时返回 0，失败时输出所在阶段并返回非零状态。
+
+~~~sh
+python -X utf8 -m interop.check_filesystem_roots
+~~~
+
 ## 手工使用同一客户端
 
 自动验证结束后，生成的 `client.json` 可以继续用于本地发现和文件工具探索。其 HTTP 端口属于已经关闭的自动测试接收器，不能直接重放旧发布请求；完整发布验证请重新运行脚本。手工发布时需另建本地接收器，并同步修改本地策略的 origin。
