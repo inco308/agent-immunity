@@ -1,6 +1,6 @@
 # Agent Immunity
 
-[English](README.md) · [接入指南](docs/mcp_integration.md) · [威胁模型](docs/architecture.md) · [变更记录](CHANGELOG.md)
+[English](README.md) · [接入指南](docs/mcp_integration_zh.md) · [威胁模型](docs/architecture.md) · [变更记录](CHANGELOG.md)
 
 给本地 MCP 客户端加一层默认拒绝的工具代理。例如，上游提供读文件、写文件和查询 Python 版本三个工具，你可以只让客户端看见 `read_file`，并把读取范围限制在一个目录。
 
@@ -10,7 +10,7 @@
 
 ## 跑通第一次读取
 
-**已安装软件包**时，在该环境直接运行 `agent-immunity demo` 即可体验六次调用，无需下载源码。
+**已安装软件包**时，在该环境直接运行 `agent-immunity --lang zh demo` 即可体验六次调用，无需下载源码。安装候选 wheel 的步骤见[发行包说明](docs/doctor_zh.md#安装与获取发行包)。
 
 **要运行文件读取示例**，请从[源码仓库](https://github.com/inco308/agent-immunity)获取对应版本，在仓库根目录执行下列命令。安装包不含 `examples/`。安装完成后的示例无需模型、网络或客户端配置。
 
@@ -19,8 +19,8 @@
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install .
-.\.venv\Scripts\python.exe -I examples/quickstart.py
-.\.venv\Scripts\python.exe -I examples/quickstart.py --config
+.\.venv\Scripts\python.exe -I examples/quickstart.py --lang zh
+.\.venv\Scripts\python.exe -I examples/quickstart.py --lang zh --config
 ```
 
 **Linux / macOS**
@@ -28,8 +28,8 @@ python -m venv .venv
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install .
-.venv/bin/python -I examples/quickstart.py
-.venv/bin/python -I examples/quickstart.py --config
+.venv/bin/python -I examples/quickstart.py --lang zh
+.venv/bin/python -I examples/quickstart.py --lang zh --config
 ```
 
 第三条命令会启动代理和本地示例上游，完成握手，确认只发现 `read_file`，再读取 [hello.txt](examples/readonly/hello.txt)。成功时会看到 `PASS  read_file(hello.txt) -> Hello from Agent Immunity!`。
@@ -43,36 +43,36 @@ python3 -m venv .venv
 激活上述虚拟环境后，可先核对本地快照，再运行独立的六次调用演示。
 
 ```sh
-agent-immunity-check --policy examples/readonly.json --catalog examples/catalog.json --json
-agent-immunity demo
+agent-immunity-check --lang zh --policy examples/readonly.json --catalog examples/catalog.json --json
+agent-immunity --lang zh demo
 ```
 
 体检应显示 `pass`、1 个已注册工具和 2 个隐藏工具。演示应转发 2 次、拒绝 4 次。快照只能核对声明，无法证明上游的实际行为。
 
-1. 保存自己的 `tools/list` 快照。可用 [capture、probe 和 drill](docs/upgrade-checklist.md) 验证可信上游，采集所需的 SDK 可通过 `python -m pip install ".[interop]"` 安装。
-2. 按[策略生成指南](docs/init.md)选择一种方式。两种方式都从快照新建文件，保留已有草稿。
+1. 保存自己的 `tools/list` 快照。可用 [capture、probe 和 drill](docs/upgrade-checklist_zh.md) 验证可信上游，采集所需的 SDK 可通过 `python -m pip install ".[interop]"` 安装。
+2. 按[策略生成指南](docs/init_zh.md)选择一种方式。两种方式都从快照新建文件，保留已有草稿。
 
    手工授权时，用下面的命令生成草稿，再补齐权限后使用。
 
    ```sh
-   agent-immunity init --catalog examples/catalog.json --tool read_file --output examples/draft.json
+   agent-immunity --lang zh init --catalog examples/catalog.json --tool read_file --output examples/draft.json
    ```
 
    交互授权时，用下面的命令逐项确认权限。
 
    ```sh
-   agent-immunity init --interactive --catalog examples/catalog.json --tool read_file --output examples/interactive-read.json
+   agent-immunity --lang zh init --interactive --catalog examples/catalog.json --tool read_file --output examples/interactive-read.json
    ```
 
-3. 用[体检工具](docs/doctor.md)检查新策略，用 `agent-immunity config` [离线生成客户端配置](docs/mcp_integration.md#从已授权的策略生成客户端配置)。只有体检通过才会输出 JSON，所有上游参数都会写入配置，请勿传入凭证。移除能绕过代理的直连入口，将策略和启动文件放在写入范围之外。
+3. 用[体检工具](docs/doctor_zh.md)检查新策略，用 `agent-immunity --lang zh config` [离线生成客户端配置](docs/mcp_integration_zh.md#从已授权的策略生成客户端配置)。只有体检通过才会输出 JSON，所有上游参数都会写入配置，请勿传入凭证。移除能绕过代理的直连入口，将策略和启动文件放在写入范围之外。
 
-安装 `.[interop]` 后，运行 `agent-immunity upgrade --help` 查看[一条命令验收两个版本](docs/upgrade-checklist.md#一条命令验收两个版本)的用法。该命令对每版受信上游启动两次进程，每版执行一次清单中的实际调用。请使用独立测试数据，妥善保管包含原始观测的输出目录。
+安装 `.[interop]` 后，运行 `agent-immunity --lang zh upgrade --help` 查看[一条命令验收两个版本](docs/upgrade-checklist_zh.md#一条命令验收两个版本)的用法。该命令对每版受信上游启动两次进程，每版执行一次清单中的实际调用。请使用独立测试数据，妥善保管包含原始观测的输出目录。
 
-替换已部署的策略前，可用 `agent-immunity-drill --candidate-policy` [对照原策略与候选策略](docs/upgrade-checklist.md#用候选策略复查升级)，分别查看上游变化和客户端可见的输入变化。
+替换已部署的策略前，可用 `agent-immunity-drill --lang zh --candidate-policy` [对照原策略与候选策略](docs/upgrade-checklist_zh.md#用候选策略复查升级)，分别查看上游变化和客户端可见的输入变化。
 
 ## 如何解读拒绝
 
-用 `agent-immunity explain ARGUMENTS_DENIED` 查询拒绝原因。找不到工具时，可在前面的体检命令中加上 `--tool read_file`，区分策略隐藏与快照缺失。详见[运行时排障](docs/troubleshooting.md)。
+用 `agent-immunity --lang zh explain ARGUMENTS_DENIED` 查询拒绝原因。找不到工具时，可在前面的体检命令中加上 `--tool read_file`，区分策略隐藏与快照缺失。详见[运行时排障](docs/troubleshooting_zh.md)。
 
 - **调用前**的策略拒绝会阻止转发。`RESULT_REJECTED`、完成阶段的 `AUDIT_UNAVAILABLE` 或连接中断可能发生在上游已经执行之后。涉及写入等副作用时，先核对实际状态，避免自动重试。
 - **凭证检查有范围限制**。默认会话重启后会忘记已观察的值，上游默认继承环境。每次启动可在 `--` 前指定 `--protect-env APP_TOKEN`，从专用环境变量预置已知值，并从上游环境中移除该变量。不要把凭证写入命令行。详见[识别边界](docs/architecture.md)。

@@ -1,12 +1,18 @@
-# MCP stdio 接入说明
+<a name="mcp-stdio-接入说明"></a>
 
-当前代理实现固定 MCP `2025-06-18` 的工具子集，使用一行一个 UTF-8 JSON-RPC 消息的 stdio 通信。它启动并管理一个真实上游进程，向客户端只公开本地策略登记的工具。它并非完整、透明的 MCP 实现，不能据此宣称兼容任意客户端或上游。
+# Connect a client over MCP stdio
 
-协议参考：[生命周期](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle)、[传输](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)、[工具](https://modelcontextprotocol.io/specification/2025-06-18/server/tools)。下面列出的范围以本仓库代码为准。
+[简体中文](mcp_integration_zh.md)
 
-## 启动
+The proxy starts and manages one trusted upstream process. It speaks the tools subset of MCP `2025-06-18` over stdio, with one UTF-8 JSON-RPC message per line. Clients discover only tools registered in the local policy. Check the [supported operations](#supported-operations) against the features your client and server use.
 
-在仓库根目录使用 Python 3.10+。建议激活独立虚拟环境，再从当前工作树安装并检查示例策略。
+The protocol reference covers the [lifecycle](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle), [transports](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) and [tools](https://modelcontextprotocol.io/specification/2025-06-18/server/tools).
+
+<a name="启动"></a>
+
+## Start the proxy
+
+From the repository root, activate a Python 3.10+ virtual environment. Install the current checkout, validate the example policy, then start the proxy.
 
 ```sh
 python -m pip install .
@@ -14,13 +20,15 @@ agent-immunity-check --policy examples/policy.json --json
 agent-immunity proxy --policy examples/policy.json -- python ../local_tools.py
 ```
 
-直接运行当前源码可用 `python -m agent_immunity.mcp_stdio --policy examples/policy.json -- python ../local_tools.py`。安装后的 CLI 允许省略 `proxy`。必须显式提供 `--policy` 和上游命令。示例策略和上游脚本随仓库提供，换用其他工作树、远端主线或发行包时须分别确认版本及选项。
+You can also run `python -m agent_immunity.mcp_stdio --policy examples/policy.json -- python ../local_tools.py`. The installed CLI accepts the same arguments with or without the `proxy` subcommand. Both forms require a policy and an upstream command. The sample policies and scripts live in the source checkout. Match their revision to the gateway and check the options when switching builds.
 
-代理选项全部放在 `--` 之前。后面是受信上游的程序及参数，代理不经 shell 解析。上游工作目录来自策略的 `workspace`，示例中为 `examples/workspace`，所以 `../local_tools.py` 指向示例脚本。部署到客户端时建议为代理、策略、上游解释器和脚本分别指定绝对路径。
+Put all proxy options before `--`. Everything after it is a program and its argument list, passed directly to the upstream process. Its working directory comes from the policy's `workspace`, which is `examples/workspace` in this example. That is why `../local_tools.py` resolves to the sample script. In client configurations, use absolute paths for the gateway, policy, upstream interpreter and script.
 
-### 从已授权的策略生成客户端配置
+<a name="从已授权的策略生成客户端配置"></a>
 
-激活安装了本项目的虚拟环境，在仓库根目录运行下面任意一组命令。示例生成只读服务的 `command` 和 `args`。接入自己的服务时，替换策略、快照、上游程序及其参数。
+### Generate a client configuration from an approved policy
+
+Run the command for your platform from the repository root in the virtual environment where you installed the gateway. Each example prints the `command` and `args` for the read-only service. For your own service, supply its policy, catalog snapshot, executable and arguments. See the [policy setup guide](init.md) if you have a catalog but still need to authorize a tool.
 
 **Windows PowerShell**
 
@@ -36,48 +44,56 @@ agent-immunity config --policy examples/readonly.json --catalog examples/catalog
 agent-immunity config --policy examples/readonly.json --catalog examples/catalog.json -- "$(command -v python)" -I -X utf8 "$PWD/examples/local_tools.py"
 ```
 
-把 JSON 放进客户端的一个新 stdio 服务条目，停用原来直连上游的条目，重连后核对工具列表。上例应只显示 `read_file`，读取 `hello.txt` 应得到 `Hello from Agent Immunity!`。
+Paste the JSON into a new stdio server entry in your client. Disable the old entry that connected directly to the upstream, reconnect and inspect the tool list. This example should expose only `read_file`. Reading `hello.txt` should return `Hello from Agent Immunity!`.
 
-- `--` 之后第一个参数必须是本机可执行文件的绝对路径。Windows 下请选择 `.exe` 或 `.com`，运行脚本时先指定解释器。脚本路径等后续参数会原样写入 JSON，相对路径以策略的 `workspace` 为准。不要传入明文凭证。需要保护的变量名用 `--protect-env NAME` 放在分隔符之前。
-- 此命令不启动上游、不读取保护变量的值，也不修改宿主配置。它检查本地声明与快照，无法确认上游实际行为、脚本是否存在或宿主环境是否齐全。代理使用当前解释器的隔离模式，须在同一环境安装项目。环境或目录改变后请重新生成。
-- 成功时退出码为 `0`，标准输出只有 JSON。体检错误返回 `1`，需人工审阅或参数错误返回 `2`。失败时不输出配置。用 `agent-immunity-check --policy examples/readonly.json --catalog examples/catalog.json` 定位工具和字段。若提示快照文件不存在，先检查当前目录与文件名。若提示 `SCHEMA_REVIEW`，请对照[体检说明](doctor.md)核实未覆盖的约束。
+- The first argument after `--` must be the absolute path of a local executable. On Windows, choose an `.exe` or `.com` file. To run a script, specify the interpreter first. Subsequent arguments, including script paths, are copied verbatim to the JSON. Relative paths resolve from the policy workspace. Keep credentials out of the arguments. Put `--protect-env NAME` before `--` to protect a named environment variable.
+- Configuration generation checks the policy and snapshot offline. It neither starts the upstream, reads protected values nor edits the host configuration. Verify the script path, host environment and actual tool behavior separately. The generated command uses the active Python interpreter in isolated mode, so install the gateway into that environment. Regenerate the entry after moving paths or changing environments.
+- Exit `0` produces JSON on stdout. A failed policy check exits `1`. A finding that requires review or a CLI argument error exits `2`. Failures produce no configuration. Run `agent-immunity-check --policy examples/readonly.json --catalog examples/catalog.json` for tool and field details. If the catalog is missing, check the current directory and filename. For `SCHEMA_REVIEW`, check the constraints that need manual review in the [policy diagnostics guide](doctor.md).
 
-### 环境与重连
+<a name="环境与重连"></a>
 
-默认情况下，上游继承代理进程的环境，启动时没有预置凭证，也不写审计文件。需要保护已知值时，由受信启动器提供专用环境变量，在上例的 `--` 前添加 `--protect-env APP_TOKEN`。每个变量只保存一个值，命令行只写名称。可重复指定不同名称，Windows 上名称不区分大小写。缺失、重复或无效的配置会让代理在启动上游前退出。
+### Environment and reconnection
 
-代理从第一次相关调用起检查预置值，只从上游环境副本移除指定名称。同值的别名和其他变量仍会传给上游。请限制宿主账户权限和传入环境，代理不提供操作系统隔离。重连时须重新提供已知值，旧会话从工具结果中学到的凭证不会自动恢复。详见[启动保护与轮换](architecture.md#启动时保护宿主已知的凭证)。
+By default the upstream inherits the proxy's environment, the gateway starts with no preloaded credentials and auditing is off. To protect a known value, have the trusted launcher supply a dedicated variable, then add `--protect-env APP_TOKEN` before `--`. Supply one value per variable, passing only its name on the command line. You can repeat the option with distinct names. Windows treats names case-insensitively. A missing, duplicate or invalid setting stops startup before the proxy launches the upstream.
 
-### 请求与输出超时
+The gateway checks preloaded values from the first relevant call. It removes the named variables from the upstream's copy of the environment. Other names, including aliases with the same value, still pass through. Limit the host account's permissions and the environment it supplies. The proxy provides no OS sandbox. On reconnection, provide known values again. Credentials learned from earlier tool results belong to the previous session. [Startup protection and rotation](architecture.md#启动时保护宿主已知的凭证)
 
-| 选项 | 默认值 | 计时范围 |
+<a name="请求与输出超时"></a>
+
+### Request and output timeouts
+
+| Option | Default | What it measures |
 | --- | --- | --- |
-| `--timeout` | 30 秒 | 从代理安排转发请求起等待上游响应，空闲等待客户端输入时不计时 |
-| `--output-timeout` | 5 秒 | 代理等待写线程完成单帧 stdout 写入和刷新，短写重试共用同一期限 |
+| `--timeout` | 30 seconds | Time waiting for an upstream reply, starting when the proxy schedules the request for forwarding. Idle time waiting for client input is excluded. |
+| `--output-timeout` | 5 seconds | Time allowed for the writer to write and flush one stdout frame. Retries after short writes share the same deadline. |
 
-两项均须大于 0 且不超过 300 秒。客户端应持续读取 stdout。代理按顺序等待每一帧写完，等待期间其他事件的处理可能延后。输出超时或写入失败时，代理关闭会话、尝试回收直接上游并以状态码 1 退出，不再补发错误帧。写入完成不保证客户端已收到消息。这两个时限都不能用作整次调用的端到端时限。
+Both values must be greater than zero and at most 300 seconds. Keep reading stdout. The proxy waits for each frame to finish in order, so other events can be delayed. An output timeout or write failure closes the session. The gateway tries to reap its direct upstream process and exits `1` without sending another error frame. A completed write does not confirm receipt by the client. Neither timeout bounds an entire business operation.
 
-## 官方客户端互操作入口
+<a name="官方客户端互操作入口"></a>
 
-[互操作指南](interop.md)提供 MCP Inspector 2.14.0 的 `mcpdo` 持久连接客户端及官方 Python SDK 1.30.0 上游，包含可复制的配置、安装命令、完整文件/HTTP 业务链和端到端断言。它使用独立的 Python 3.12 测试环境与 Node 24.22.1；核心代理的标准库依赖范围不变。
+## Official client interoperability
 
-该客户端在工具发现中看不到未登记工具时，会自行返回 `tool_not_found`；端到端报告将这种客户端拒绝与代理的 `ARGUMENTS_DENIED`、`SENSITIVE_FLOW` 区分。mcpdo 在连接断开后可以重新连接，但新代理会话不继承旧凭证记录；会话连续性通过上游随机 ID 核对。取消补充验证使用 Python SDK 的公开通知接口，不将其归为 Inspector 的取消能力，也不扩展为其他宿主的兼容性声明。
+The [interoperability guide](interop.md) includes setup and end-to-end checks for MCP Inspector 2.14.0's persistent `mcpdo` client and an upstream built with the official Python SDK 1.30.0. Its file and HTTP workflow uses a separate Python 3.12 environment and Node.js 24.22.1. The core gateway still runs on the Python standard library.
 
-## 手工检查协议
+If a tool is absent from discovery, this client can return `tool_not_found` itself. The test report distinguishes that outcome from gateway decisions such as `ARGUMENTS_DENIED` and `SENSITIVE_FLOW`. After disconnection, `mcpdo` can reconnect. The test uses a random upstream ID to check session identity. A new proxy session does not inherit credentials learned by the previous session. The separate cancellation check uses the Python SDK's public notification interface. Its result applies to that SDK path. Other clients and hosts need their own tests.
 
-终端启动后，先发送一行初始化请求：
+<a name="手工检查协议"></a>
+
+## Check the protocol manually
+
+Start the proxy with the `examples/policy.json` command above and send this initialization request on one line.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"manual-client","version":"1"}}}
 ```
 
-等到收到初始化响应，再发送初始化完成通知：
+Wait for the initialization response, then send the initialized notification.
 
 ```json
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 ```
 
-随后可发送工具发现请求，收到响应后再调用工具：
+Request the tool list. Wait for its response before sending the file read.
 
 ```json
 {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
@@ -87,43 +103,49 @@ agent-immunity config --policy examples/readonly.json --catalog examples/catalog
 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"sample.txt"}}}
 ```
 
-固定版本查询使用 `{"name":"python_version","arguments":{}}`。调用 `write_file` 会实际写入示例工作区，请只提供临时文件名和公开内容。
+For the fixed Python version check, use `{"name":"python_version","arguments":{}}` as the call parameters. `write_file` writes to the example workspace. Use a temporary filename and public content for a write check.
 
-通知不产生响应，因此不要在发送 `notifications/initialized` 后等待一个通知响应。需要等待的是先前的初始化请求。客户端应按响应进行握手，而不是一次性无序发送整套消息。
+Notifications have no response. After receiving the reply to `initialize` and sending `notifications/initialized`, the client can proceed directly to discovery. Sending the entire sequence at once can put requests in the wrong phase.
 
-## 支持范围
+<a name="支持范围"></a>
 
-| 操作 | 当前行为 |
+## Supported operations
+
+| Operation | Gateway behavior |
 | --- | --- |
-| `initialize` | 校验必要形状；向上游固定请求 2025-06-18，要求上游提供 tools 能力；向客户端返回该版本供其判断兼容性 |
-| `notifications/initialized` | 在正确阶段转发，进入就绪状态；不响应通知 |
-| `ping` | 由代理本地回复，不能用它证明上游健康 |
-| `tools/list` | 转发可选 cursor，仅返回上游列出且本地登记的工具；以本地参数定义替换 inputSchema |
-| `tools/call` | 接受 name、arguments 和可选对象类型 _meta；_meta 校验后丢弃，不支持进度输出；单个在途调用；拒绝决定不转发上游 |
-| `notifications/cancelled` | ID 匹配在途请求时关闭整个会话并终止直接上游；不保证取消通知先于终止被上游处理 |
-| `notifications/tools/list_changed` | 就绪后转发不含额外载荷的通知 |
-| 工具结果 | 支持 text 内容列表及可选对象类型 structuredContent；不支持图片、音频、资源链接或嵌入资源 |
-| 其他能力 | 不代理 HTTP/SSE、resources、prompts、sampling、elicitation、roots 回调、批量请求或并行工具调用 |
+| `initialize` | Validates the request shape, requests `2025-06-18` from the upstream and requires the upstream's `tools` capability. Returns the negotiated version for the client to check. |
+| `notifications/initialized` | Forwards the notification in the expected phase and enters the ready state. There is no notification response. |
+| `ping` | Replies locally. Probe the upstream separately to verify its health. |
+| `tools/list` | Forwards the optional cursor, exposes the intersection of upstream and locally registered tools, and replaces each tool's `inputSchema` with the policy's parameter definition. |
+| `tools/call` | Accepts `name`, `arguments` and optional object-valued `_meta`. Discards request metadata after validation. Supports one in-flight call, with no progress reporting. A pre-dispatch denial prevents forwarding. |
+| `notifications/cancelled` | When the ID matches the in-flight request, closes the entire session and terminates the direct upstream. The upstream may terminate before processing the cancellation notice. |
+| `notifications/tools/list_changed` | Forwards a notification without extra payload once the session is ready. |
+| Tool results | Supports a list of text content blocks and an optional object-valued `structuredContent`. Images, audio, resource links and embedded resources are unsupported. |
+| Unsupported features | HTTP/SSE transport, resources, prompts, sampling, elicitation, roots callbacks, batch requests and parallel tool calls. |
 
-请求参数中的 `_meta` 仅接受对象，校验后丢弃，不向上游传递进度令牌等内容；客户端不应等待进度通知。代理不向上游宣告客户端回调能力；收到服务端请求时返回方法不支持。工具描述可以从上游保留，因此它仍应当作不可信输入处理。当前没有描述清洗或提示注入文本检测保证。
+Request `_meta` must be an object. Progress tokens and other request metadata stop at the proxy, so clients should not wait for progress notifications. The gateway advertises no client callback capabilities to the upstream and returns a method error for server-initiated requests. It preserves upstream tool descriptions as untrusted data. It makes no guarantee of sanitizing descriptions or detecting prompt injections.
 
-请求 ID 仅允许字符串或整数。在途时新请求通常返回忙；不同 ID 的 ping 可本地响应。与在途请求重复的 ID 会终止会话。当前代理不维护跨整个会话的历史 ID 集合，客户端仍应自行使用唯一 ID。
+Request IDs must be strings or integers. While another request is in flight, a new request usually receives a busy error. A ping with a different ID can receive a local response. Reusing the in-flight ID closes the session. The proxy keeps no session-wide history of IDs, so clients should assign unique IDs themselves.
 
-## 工具调用结果未知
+<a name="工具调用结果未知"></a>
 
-`tools/call` 已进入上游发送队列、代理尚未取得有效工具结果时，如果会话因断线、超时、取消或协议错误终止，代理会在输出通道仍可用时尝试在原请求 ID 和原错误码旁添加以下字段。
+## When a tool call outcome is unknown
+
+A disconnect, timeout, cancellation or protocol error can end the session after a `tools/call` request enters the upstream send queue and before the proxy obtains a valid result. If the output channel still works, the gateway attempts to return these fields alongside the original request ID and error code.
 
 ```json
 {"jsonrpc":"2.0","id":4,"error":{"code":-32003,"message":"Upstream communication ended. Check the server process and connection. The tool call outcome is unknown. Check the actual operation status. Do not retry automatically.","data":{"agent_immunity":{"outcome":"unknown","automatic_retry":false}}}}
 ```
 
-遇到该标记，应保留业务操作编号，重新连接后先通过受信的只读查询核对实际状态。查到已完成就复用其结果，无法核实时将操作保留为待确认。上游若提供有文档的幂等键，可依照该工具的契约决定是否再次提交。JSON-RPC 请求 ID 只用于关联协议响应，跨会话去重需要业务方支持。
+Keep the business operation ID. After reconnecting, use a trusted read-only query to check the actual state. Reuse the result if the operation completed. If you cannot verify it, leave the operation pending confirmation. When the upstream documents an idempotency key, follow that tool's contract to decide whether resubmission is safe. JSON-RPC request IDs correlate replies within the protocol. Cross-session deduplication requires application support.
 
-权限拒绝和入队前的错误沿用已有响应。客户端自身断线时可能连错误消息也收不到，因此缺少该标记同样不能作为安全重试的依据。
+Policy denials and errors before queuing retain their usual response shape. A disconnected client may never receive an error frame. Absence of the marker gives no assurance that a retry is safe.
 
-## 拒绝与异常
+<a name="拒绝与异常"></a>
 
-网关以英文返回策略拒绝和协议错误。策略拒绝的工具结果带有 `isError: true` 和决定码。需要中文说明时，可运行 `agent-immunity --lang zh explain UNKNOWN_TOOL`。下例是一项调用前拒绝。
+## Refusals and errors
+
+The gateway returns policy denials and protocol errors in English, regardless of the operator's CLI language. For a Chinese explanation, run `agent-immunity --lang zh explain UNKNOWN_TOOL`. A pre-dispatch refusal looks like this.
 
 ```json
 {
@@ -142,10 +164,14 @@ agent-immunity config --policy examples/readonly.json --catalog examples/catalog
 }
 ```
 
-常见调用前拒绝码包括 `UNKNOWN_TOOL`、`ARGUMENTS_DENIED`、`TRANSITION_DENIED` 和 `SENSITIVE_FLOW`。客户端在已有请求在途时又发起工具调用，通常收到 JSON-RPC 错误 `-32000`。载荷超出可完整验证的范围（解压输出被截断）时返回 `UNVERIFIED_PAYLOAD`：它与 `ARGUMENTS_DENIED` 的区别是"没检查完"而不是"参数不合法"，两者都拒绝该调用且都不转发；同一调用里另一段文本已确认含凭证时仍返回 `SENSITIVE_FLOW`，嵌套过深等其他没检查完的情形仍返回 `ARGUMENTS_DENIED`。结果无法跟踪时返回 `RESULT_REJECTED` 并关闭会话。仅看 `isError` 无法区分上游工具错误与代理拒绝，应结合代理保留元数据和调用上下文处理。上游结果的 `_meta` 必须是对象，其中 `agent_immunity` 命名空间会被移除，防止上游冒充代理决定；其他上游元数据仍按不可信数据处理。
+Common pre-dispatch codes include `UNKNOWN_TOOL`, `ARGUMENTS_DENIED`, `TRANSITION_DENIED` and `SENSITIVE_FLOW`. A tool call submitted while another request is in flight normally receives JSON-RPC error `-32000`.
 
-无效参数、未支持方法、解析失败等使用 JSON-RPC 错误。上游响应超时、非 JSON 输出、错误响应 ID、结果形状不支持、通信结束或结果超限会关闭会话。正常工具错误可以继续会话，但不会更新成功状态。
+`UNVERIFIED_PAYLOAD` indicates a payload whose decompressed output was truncated during inspection. Both this case and invalid arguments are refused before forwarding. If another piece of text in the same call already matches a credential, the decision is `SENSITIVE_FLOW`. Other incomplete inspections, such as excessive nesting, still yield `ARGUMENTS_DENIED`. When the proxy cannot track a returned result it emits `RESULT_REJECTED` and closes the session.
 
-stdout 只传输协议消息。代理启动上游失败或无在途请求时通信异常，会在标准错误给出本地提示。已有请求的协议失败通过对应响应报告。见[运行时排障](troubleshooting.md)。上游 stderr 被持续读取并丢弃，避免阻塞及把潜在凭证写进代理日志；因此它不是上游调试日志或审计存档。客户端断开时代理终止直接上游进程；不能由此推断所有子孙进程都已停止。
+Upstream tools can return their own errors with `isError: true`. To identify a gateway refusal, check its reserved decision metadata and the call context. An upstream result's `_meta` must be an object. The proxy strips the reserved `agent_immunity` namespace so the upstream cannot impersonate a gateway decision. Other upstream metadata remains untrusted. When a tool result passes validation, its text, including a tool's own error message, retains its original language.
 
-任何关闭或取消都不保证回滚：上游可能已经写文件或发出请求。发生结果不确定时，应由受信宿主核查真实副作用，不能盲目自动重试有副作用的调用。
+Invalid request parameters, unsupported methods and parse failures produce JSON-RPC errors. Upstream response timeouts, non-JSON output, mismatched response IDs, unsupported result shapes, closed communication channels and over-limit results close the session. An ordinary tool error can leave the session usable and does not advance its successful-call state.
+
+Stdout carries protocol frames only. If the upstream fails to start or communication fails with no request pending, the proxy writes a local diagnostic to stderr. A protocol failure for a pending request is reported in its response. Upstream stderr is drained and discarded to prevent blocking and avoid copying potential credentials into gateway logs. Keep upstream diagnostics or audit records separately if needed. When the client disconnects, the gateway terminates its direct upstream. Descendant processes may survive. [Runtime troubleshooting](troubleshooting.md)
+
+Closing or cancelling a session cannot guarantee rollback. The upstream may already have written a file or sent a request. If an operation's outcome is uncertain, the trusted host should verify its side effects before considering a retry.

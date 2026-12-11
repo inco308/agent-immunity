@@ -52,7 +52,7 @@ docker --host unix:///var/run/docker.sock run --rm -i --pull=never \
   agent-immunity-pilot:local
 ```
 
-最后一条命令可作为 stdio 客户端的服务端命令。直接从终端启动时，它会等待协议初始化。客户端配置若分开填写命令与参数，请使用 `docker` 作命令，并将 UID/GID 和两个挂载的宿主路径替换为实际值。[MCP 协议输入示例](mcp_integration.md#手工检查协议) · [容器内的工具策略](../deploy/container/policy.json)
+最后一条命令可作为 stdio 客户端的服务端命令。直接从终端启动时，它会等待协议初始化。客户端配置若分开填写命令与参数，请使用 `docker` 作命令，并将 UID/GID 和两个挂载的宿主路径替换为实际值。[MCP 协议输入示例](mcp_integration_zh.md#手工检查协议) · [容器内的工具策略](../deploy/container/policy.json)
 
 ## 读验收报告
 

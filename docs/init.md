@@ -1,20 +1,24 @@
-# 从工具目录生成第一份策略
+<a name="从工具目录生成第一份策略"></a>
 
-`agent-immunity init` 可以省去手抄工具名、字段类型和必填项的步骤。它只读取本地快照，不启动工具，也不访问网络。**默认草稿中每个工具的权限都是空列表，代理无法加载。** 可以手工编辑草稿，也可以在生成时用 `--interactive` 逐项授权。
+# Create a policy from a tool catalog
 
-## 只开放示例中的文件读取
+[简体中文](init_zh.md)
 
-从仓库根目录执行以下命令。示例使用已保存的 [工具目录](../examples/catalog.json)，无需安装 MCP SDK。已安装本项目时可直接使用命令行入口。
+`agent-immunity init` reads a local snapshot and copies tool names, parameter types and required fields into a policy draft. It runs offline. **Each tool starts with an empty capability list.** The proxy requires an authorized policy. Review the upstream implementation and either edit the draft or use `--interactive` to grant access.
+
+<a name="只开放示例中的文件读取"></a>
+
+## Authorize the sample file reader
+
+Run the commands below from the repository root with the project installed. The [sample catalog](../examples/catalog.json), upstream script and workspace come from the matching source checkout. Generating and checking a policy from this saved catalog uses only the standard library. To use the source directly, replace `agent-immunity` with `python -X utf8 -m agent_immunity.cli` and `agent-immunity-check` with `python -X utf8 -m agent_immunity.doctor`.
 
 ```sh
 agent-immunity init --catalog examples/catalog.json --tool read_file --output examples/draft.json
 ```
 
-直接在源码目录运行时，可将 `agent-immunity` 替换为 `python -X utf8 -m agent_immunity.cli`，将下文的 `agent-immunity-check` 替换为 `python -X utf8 -m agent_immunity.doctor`。
+The catalog has three tools. Selecting `read_file` leaves the file writer and Python version tool out of the draft. Repeat `--tool` with distinct, exact names to select more tools. Omitting it selects every tool.
 
-目录里还有写文件和执行 Python 版本查询两个工具。它们没有被选中，草稿只包含 `read_file`。要选多个工具，可以重复使用 `--tool` 并给出不同的完整名称。省略时处理全部工具。
-
-先核对[示例上游实现](../examples/local_tools.py)。`read_file` 从 `path` 读取文件。将生成的 `examples/draft.json` 编辑为下列内容，限定读取目录为已有的 `examples/workspace`，并保留结果来源标记。
+Review [the upstream implementation](../examples/local_tools.py). Its `read_file` reads the file named by `path`. Edit `examples/draft.json` to grant read access only within the existing `examples/workspace` directory. Keep the source marked untrusted.
 
 ```json
 {
@@ -33,23 +37,25 @@ agent-immunity init --catalog examples/catalog.json --tool read_file --output ex
 }
 ```
 
-`workspace` 相对策略文件所在目录解析，初始值为 `"."`。`roots` 则相对 `workspace` 解析。不要将策略放在工具能写入的目录内。
+The initial `workspace` value is `"."`. Relative workspaces resolve from the policy file's directory. Relative `roots` resolve from that workspace. Store the policy outside directories writable by the tool.
 
 ```sh
 agent-immunity-check --policy examples/draft.json --catalog examples/catalog.json --json
 ```
 
-预期 `status` 为 `pass`，`registered_tools` 为 1，`hidden_tools` 为 2。编辑前运行同一命令会得到 `POLICY_INVALID`，因为草稿尚未授权。体检只核对声明，实际部署前还应[验证调用和副作用](upgrade-checklist.md)。
+The edited policy should return `status: "pass"`, `registered_tools: 1` and `hidden_tools: 2`. Running the same check before editing returns `POLICY_INVALID` because the draft lacks a capability grant. The checker compares declarations. Before deploying, [verify actual calls and side effects](upgrade-checklist.md).
 
-## 交互式生成同一份只读策略
+<a name="交互式生成同一份只读策略"></a>
 
-核实上游行为后，可以直接运行以下命令，跳过手工编辑草稿的步骤。请在受信目录中指定新文件，命令不会覆盖已有文件。
+## Create the same policy interactively
+
+After reviewing the upstream, run the following command as an alternative to hand-editing the draft. Choose a new output file in a trusted directory. An existing file will cause the command to stop.
 
 ```sh
 agent-immunity init --interactive --catalog examples/catalog.json --tool read_file --output examples/interactive-read.json
 ```
 
-依次输入以下五行，每行按一次回车。
+Answer the prompts with the following five lines, pressing Enter after each line.
 
 ```text
 workspace
@@ -59,50 +65,56 @@ path
 YES
 ```
 
-第一行指定工作区，相对输出文件所在目录解析，留空默认为 `.`。本例的 `workspace` 指向 `examples/workspace`。随后按名称排序逐个询问所选工具的能力。留空跳过当前工具，多种能力用逗号分隔。
+The first line selects the workspace relative to the output directory. Here it selects `examples/workspace`. A blank line uses `.`. For each selected tool, in name order, enter its verified capabilities separated by commas. A blank capability response skips the tool.
 
-| 能力 | 接下来按顺序输入的内容 |
+| Capability | Subsequent inputs in order |
 | --- | --- |
-| `read` 或 `write` | `path_fields` 的参数名，多个用逗号分隔。再为 `roots` 输入一个目录，本例的 `.` 表示整个工作区 |
-| `network` | `url_fields` 的参数名，多个用逗号分隔。再输入一个允许的 origin，如 `https://api.example.org` |
-| `execute` | 一个完整的 JSON 参数对象，作为唯一允许的参数组合 |
+| `read` or `write` | Enter the `path_fields` parameter names, separated by commas. Then enter one directory for `roots`. Here `.` means the entire workspace. |
+| `network` | Enter the `url_fields` parameter names, separated by commas. Then enter one permitted origin, such as `https://api.example.org`. |
+| `execute` | Enter one complete JSON argument object. This becomes the only permitted argument combination. |
 
-执行参数会明文保存在策略文件中，请勿输入凭证。请将策略放在工具不可读写的受信目录。生成的策略不限制调用顺序，也不会自动识别未声明的行为。
+Execution arguments are saved in plaintext. Keep credentials out of them and place the policy in a trusted directory outside the tools' read and write access. The generated policy does not constrain call order. The prompts cannot discover undeclared upstream behavior.
 
-最后核对授权，仅输入大写 `YES` 才会保存。配置无效时需重新运行。如果用管道提供输入，请确保数据来自可信来源，按名称排序核对工具与每一行输入，并使用 UTF-8 编码。保存后可离线核对。
+Review the grants and enter uppercase `YES` to save. If validation fails, run the command again. When piping answers, use trusted UTF-8 input and verify the order of tools and responses. English is the default prompt language. To request Chinese, put `--lang zh` before `init`. The confirmation remains `YES` in both languages.
 
 ```sh
 agent-immunity-check --policy examples/interactive-read.json --catalog examples/catalog.json --json
 ```
 
-交互提示和离线检查都无法验证工具的真实行为。部署前请审查生成的策略，并只连接已核实、可信的上游。
+Review the saved policy before connecting it to a trusted upstream.
 
-## 换成自己的上游
+<a name="换成自己的上游"></a>
 
-已有完整快照时直接使用。没有快照时可按[采集说明](doctor.md)使用 `agent-immunity-capture`。采集会启动上游进程，仅对已经核实的程序执行。生成草稿时请指定受信目录下的全新文件。
+## Use your own upstream
 
-| 核实的实际行为 | 需要补充的设置 |
+Start with a complete snapshot. If you need one, [capture the upstream catalog](doctor.md#capture-and-check-an-upstream-catalog). Capture starts the upstream process. Review the executable first and save the new draft under a trusted directory.
+
+| Verified upstream behavior | Settings to supply |
 | --- | --- |
-| 读写文件 | 声明 `read` 或 `write`，将对应必填字符串列入 `path_fields`，限定 `roots` |
-| 发送网络请求 | 声明 `network`，将对应必填字符串列入 `url_fields`，限定 `origins` |
-| 执行命令 | 声明 `execute`，在 `allowed_arguments` 中逐项列出允许的完整参数对象 |
-| 仅计算 | 只有确认没有上述行为时才使用 `compute` |
+| Reads or writes files | Declare `read` or `write`, add the relevant required string parameters to `path_fields`, and limit `roots`. |
+| Sends network requests | Declare `network`, add the relevant required string parameters to `url_fields`, and limit `origins`. |
+| Executes commands | Declare `execute` and list each complete permitted argument object in `allowed_arguments`. |
+| Performs only computation | Use `compute` only after confirming the tool has none of the preceding behaviors. |
 
-具有多种行为时需同时声明。不要根据工具名、描述或上游提供的只读提示猜测能力。`output_untrusted` 只标记来源，无法隔离上游进程。详见[安全边界](../SECURITY.md)。
+Declare every applicable capability. Verify behavior independently of tool names, descriptions and read-only hints supplied by the upstream. `output_untrusted` marks the source of a result. The upstream retains its operating-system permissions. [Security boundary](../SECURITY.md)
 
-## 输入和失败处理
+<a name="输入和失败处理"></a>
 
-- 输入是完整的 `tools/list` 结果对象，顶层包含 `tools` 数组，使用 UTF-8 JSON，最大 4 MiB。所有工具均需名称唯一、输入为对象，不能含分页游标或重复 JSON 键。
-- 对选中的工具，只提取顶层的 `string`、`integer`、`number`、`boolean`、`object` 和 `array` 单一类型。缺少 `required` 时明确写入空数组。描述、默认值和示例不进入草稿。即使上游允许额外参数，本地仍拒绝未声明的字段。
-- 枚举、范围、嵌套约束、引用和联合类型无法完整表达。遇到这些情况会停止整次生成。可用 `--tool` 选择其他工具，或手工配置并核实剩余约束。诊断中的工具和字段序号按所选名称排序，从 1 开始。
-- 草稿最大 1 MiB。输出目录须已存在，目标文件须不存在。Windows 使用同目录改名，其他系统要求文件系统支持硬链接。成功退出码为 0，读取、转换或写入失败为 1，命令行用法错误为 2。
+## Input requirements and failures
 
-## 保护专用凭证工具的文本结果
+- Supply a complete UTF-8 JSON `tools/list` result up to 4 MiB, with a top-level `tools` array. Each tool needs a unique name and an object input schema. A pagination cursor or duplicate JSON keys make the input invalid.
+- For selected tools, the generator supports one top-level parameter type from `string`, `integer`, `number`, `boolean`, `object` or `array`. Missing `required` becomes an explicit empty array. Descriptions, defaults and examples are omitted. The local policy rejects undeclared parameters even if the upstream permits additional properties.
+- Enums, ranges, nested constraints, references and unions cannot be fully represented. The command stops without emitting a partial draft. Select other tools with `--tool` or review the remaining constraints manually when writing a policy. Tool and field positions in diagnostics start at 1 and follow the sorted names.
+- A draft is limited to 1 MiB. The output directory must exist, and the destination file must be new. Windows publishes the file with a same-directory rename. Other systems require hard-link support on that filesystem. Exit codes are `0` for success, `1` for read, conversion or write failure, and `2` for incorrect command usage.
 
-若已核实某工具每次都返回单独的令牌，可在生成草稿或交互授权时显式指定来源。假设本地快照含 `read_token` 工具，可运行以下命令。
+<a name="保护专用凭证工具的文本结果"></a>
+
+## Track text from a dedicated credential tool
+
+If a verified tool returns a standalone token on every call, explicitly mark it as a source during draft generation or interactive authorization. For example, a local catalog with a `read_token` tool can be used as follows.
 
 ```sh
 agent-immunity init --catalog catalog.json --tool read_token --sensitive-text read_token --output token-draft.json
 ```
 
-`--sensitive-text` 只为该工具写入 `"sensitive_text": true`，不授予任何能力。可重复指定不同工具，每个名称必须精确匹配选中的工具。交互模式下跳过已标记工具会取消保存。确认前请检查该工具的所有文本输出，包括错误消息。通用文档读取器可能返回短词或长篇正文，导致误拦截或关闭会话。详见[文本来源与限制](architecture.md#仅为专门返回凭证的工具开启文本追踪)。
+`--sensitive-text` writes `"sensitive_text": true` for the selected tool. Capability grants are a separate decision. Repeat the option for distinct selected tool names. Skipping a marked tool in interactive mode cancels the save. Check all of the tool's text outputs, including error messages, before confirming. With a general document reader, short words can cause false denials and long documents can close the session when tracking limits are exceeded. [Text sources and limits (Chinese)](architecture.md#仅为专门返回凭证的工具开启文本追踪)

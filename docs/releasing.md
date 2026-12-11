@@ -3,7 +3,7 @@
 定稿前请先完成[候选版本检查表](release-checklist.md)。
 
 这份文档写给维护者：怎样把一个已经合并、CI 通过的状态发成公开版本，发布失败时怎么处置，以及这套流程目前
-还缺什么。日常使用不需要读它，安装与接入见 [README](../README.md) 和[体检说明](doctor.md)。
+还缺什么。日常使用不需要读它，安装与接入见 [README](../README.md) 和[体检说明](doctor_zh.md)。
 
 发行只由 [`.github/workflows/release.yml`](../.github/workflows/release.yml) 完成，触发方式两种：推送 `v*`
 标签，或从同一标签手动重跑已有发行。两种入口执行同一组检查与同一组作业；
@@ -227,6 +227,6 @@ python -X utf8 scripts/check_dist.py dist
 ## 相关文档
 
 - [产品路线图](product-roadmap.md)：阶段验收条件，"稳定发行"一行的完整要求
-- [体检与安全预检](doctor.md)：`agent-immunity-check` 的退出码与诊断码
-- [上游升级前的验收清单](upgrade-checklist.md)：发行之后，使用方如何验证一次升级
+- [体检与安全预检](doctor_zh.md)：`agent-immunity-check` 的退出码与诊断码
+- [上游升级前的验收清单](upgrade-checklist_zh.md)：发行之后，使用方如何验证一次升级
 - [威胁模型与问题报告](../SECURITY.md)

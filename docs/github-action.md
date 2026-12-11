@@ -4,7 +4,7 @@
 
 `inco308/agent-immunity@main` 把 `agent-immunity-check`（升级前体检）和 `agent-immunity-drill`（两版目录漂移演练）包成 composite action，在 PR 里离线回答一个问题：**本地策略是否仍然匹配上游的 `tools/list` 目录**——工具名、必填字段、参数类型。工作流里三行就能用，报告以表格形式写进 step summary，也就是 PR 页面上能直接看到的那份结果。
 
-边界要先说清楚：这个 action 只做**静态核对**。它不启动上游、不代理调用、不拦截任何工具执行；运行时拒绝发生在 `agent-immunity` 代理里。`pass` 的含义是"策略与这份快照的输入描述一致"，不是"这些工具安全"。核对细节与判定规则见[体检与安全预检](doctor.md)，升级全流程见[上游升级前的验收清单](upgrade-checklist.md)。
+边界要先说清楚：这个 action 只做**静态核对**。它不启动上游、不代理调用、不拦截任何工具执行；运行时拒绝发生在 `agent-immunity` 代理里。`pass` 的含义是"策略与这份快照的输入描述一致"，不是"这些工具安全"。核对细节与判定规则见[体检与安全预检](doctor_zh.md)，升级全流程见[上游升级前的验收清单](upgrade-checklist_zh.md)。
 
 ## 快速开始
 
@@ -92,7 +92,7 @@ python -I -X utf8 -m agent_immunity.drill  --policy <policy> --old-catalog <prev
 
 `error` 是合理的默认值：`POLICY_INVALID`、`TOOL_MISSING`、`REQUIRED_MISMATCH`、`FIELD_NOT_ACCEPTED`、`TYPE_MISMATCH` 都表示这份策略在目标版本上确实站不住，必须修。`review` 更严格：`SCHEMA_REVIEW` 表示上游用了枚举、组合条件、`$ref` 等自动比较范围之外的约束，工具**能判**它"看不懂"，不能判它"不兼容"——是否把"看不懂"当阻塞项，取决于团队是愿意人工核对原始 `inputSchema`，还是愿意先合并再验。`never` 只适合把 action 当报告生成器用。
 
-报告字段固定为 `schema_version`、`scope`、`status`、`findings`、`hidden_tools`、`registered_tools`（`policy` 与 `policy_and_catalog` 两种范围）；`hidden_tools` 只统计上游另有、本地未登记的工具，不判错。诊断码与[体检与安全预检](doctor.md)一致：
+报告字段固定为 `schema_version`、`scope`、`status`、`findings`、`hidden_tools`、`registered_tools`（`policy` 与 `policy_and_catalog` 两种范围）；`hidden_tools` 只统计上游另有、本地未登记的工具，不判错。诊断码与[体检与安全预检](doctor_zh.md)一致：
 
 | 诊断码 | 含义 |
 | --- | --- |
@@ -115,4 +115,4 @@ python -I -X utf8 -m agent_immunity.drill  --policy <policy> --old-catalog <prev
 - **快照会过期，action 也不启动上游。** 快照是某个时刻的 `tools/list`；采集由你在本地或有 SDK 的环境里做，上游动态注册工具或换了发行源都要重新采集。
 - **`pass` 不等于安全。** 它只说明本地策略与这份快照的输入形状一致，工具实际读写哪些文件、地址、子进程仍需另行验收。
 
-延伸阅读：[体检与安全预检](doctor.md)、[上游升级前的验收清单](upgrade-checklist.md)、[架构与策略](architecture.md)。
+延伸阅读：[体检与安全预检](doctor_zh.md)、[上游升级前的验收清单](upgrade-checklist_zh.md)、[架构与策略](architecture.md)。

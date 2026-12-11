@@ -1,4 +1,4 @@
-"""验收 wheel 和 sdist，在仓库外分别安装，运行入口后生成 SHA256SUMS。"""
+"""Install the wheel and sdist outside the source tree, check their entry points and write SHA256SUMS."""
 
 import argparse
 from email.parser import BytesHeaderParser
@@ -19,22 +19,22 @@ DATA = {"agent_immunity/dataset/cases.json", "agent_immunity/dataset/policy.json
 
 
 def verify_metadata(raw, license_text, version):
-    """同时核对声明与随包附带的许可证，拒绝重复字段。"""
+    """Check the declared metadata and bundled license, including duplicate fields."""
     headers = BytesHeaderParser().parsebytes(raw)
     expected = {"Name": "agent-immunity", "Version": version,
                 "License-Expression": "Apache-2.0", "License-File": "LICENSE",
-                # 安装冒烟使用 --no-deps，需另查核心零依赖和唯一的 SDK 可选依赖。
+                # The installation uses --no-deps. Check core and optional dependencies here.
                 "Requires-Python": ">=3.10", "Provides-Extra": "interop",
                 "Requires-Dist": 'mcp==1.30.0; extra == "interop"'}
     for field, value in expected.items():
         if headers.get_all(field) != [value]:
-            raise ValueError(f"发行元数据 {field} 应为唯一的 {value}")
+            raise ValueError(f"Expected exactly one {field} header with value {value}")
     if license_text.replace(b"\r\n", b"\n") != (REPO / "LICENSE").read_bytes().replace(b"\r\n", b"\n"):
-        raise ValueError("发行包 LICENSE 与仓库内容不符")
+        raise ValueError("The distribution LICENSE differs from the repository copy")
 
 
 def verify_members(package, runtime):
-    """检查实际归档清单，只允许运行模块、基准数据及各格式需要的打包元数据。"""
+    """Check archive members against the runtime, data and format-specific packaging files."""
     from agent_immunity import __version__ as version
 
     if package.name == f"agent_immunity-{version}-py3-none-any.whl":
@@ -43,13 +43,13 @@ def verify_members(package, runtime):
             files = set()
             for item in archive.infolist():
                 if stat.S_ISLNK(item.external_attr >> 16):
-                    raise ValueError(f"wheel 包含符号链接：{item.filename}")
+                    raise ValueError(f"Symlink in wheel: {item.filename}")
                 if not item.is_dir():
                     if item.filename in files:
-                        raise ValueError(f"wheel 成员重复：{item.filename}")
+                        raise ValueError(f"Duplicate wheel member: {item.filename}")
                     files.add(item.filename)
             if not {prefix + "METADATA", prefix + "licenses/LICENSE"} <= files:
-                raise ValueError("wheel 缺少 METADATA 或 LICENSE")
+                raise ValueError("The wheel is missing METADATA or LICENSE")
             verify_metadata(archive.read(prefix + "METADATA"), archive.read(prefix + "licenses/LICENSE"), version)
         required = runtime | {prefix + tail for tail in ("WHEEL", "RECORD", "entry_points.txt")}
         allowed = required | {prefix + tail for tail in ("METADATA", "licenses/LICENSE", "top_level.txt")}
@@ -61,30 +61,31 @@ def verify_members(package, runtime):
                 if item.isdir():
                     continue
                 if not item.isfile() or not item.name.startswith(prefix):
-                    raise ValueError(f"sdist 成员类型或根路径异常：{item.name}")
+                    raise ValueError(f"Invalid sdist member type or root directory: {item.name}")
                 name = item.name[len(prefix):]
                 if name in files:
-                    raise ValueError(f"sdist 成员重复：{name}")
+                    raise ValueError(f"Duplicate sdist member: {name}")
                 files.add(name)
             if not {"PKG-INFO", "LICENSE"} <= files:
-                raise ValueError("sdist 缺少 PKG-INFO 或 LICENSE")
+                raise ValueError("The sdist is missing PKG-INFO or LICENSE")
             with archive.extractfile(prefix + "PKG-INFO") as info, archive.extractfile(prefix + "LICENSE") as license_file:
                 verify_metadata(info.read(), license_file.read(), version)
         required = runtime | {"README.md", "LICENSE", "pyproject.toml", "PKG-INFO"}
-        # requires.txt 只在声明了可选依赖（extras）时出现，属于正常元数据。
+        # setuptools can include requires.txt when the project declares an optional dependency.
         metadata = {"PKG-INFO", "SOURCES.txt", "dependency_links.txt", "entry_points.txt",
                     "top_level.txt", "requires.txt"}
         allowed = required | {"MANIFEST.in", "setup.cfg"} | {"agent_immunity.egg-info/" + part for part in metadata}
     else:
-        raise ValueError(f"发行文件名不符：{package.name}")
+        raise ValueError(f"Unexpected distribution filename: {package.name}")
     missing, extra = required - files, files - allowed
     if missing or extra:
-        raise ValueError(f"{package.name} 归档内容不符：缺少 {sorted(missing)}，多出 {sorted(extra)}")
+        raise ValueError(f"Unexpected contents of {package.name}: missing {sorted(missing)}, extra {sorted(extra)}")
 
 
 def smoke_install(package, work, *, upgrade_interop=False):
-    """两个发行文件使用不同的全新 venv；工作目录不含源码或其他可导入副本。"""
+    """Install one archive into its own fresh virtual environment outside the checkout."""
     from agent_immunity import __version__
+    from scripts.check_installed_guides import check_core_guides
     from scripts.check_installed_upgrade import check_downstream_ci, check_live_upgrade
 
     work.mkdir()
@@ -107,7 +108,7 @@ def smoke_install(package, work, *, upgrade_interop=False):
     run([checker, "--help"])
     run([python, "-I", "-X", "utf8", "-m", "agent_immunity.doctor", "--help"])
     run([python, "-I", "-X", "utf8", "-m", "agent_immunity.benchmark.run_evaluation", "--output", "benchmark.json", "--repeats", "2"])
-    # 从本地目录生成草稿，只给选中的工具手动授权，再核对上游契约。
+    # Draft a policy from the saved catalog, grant the selected tool and check its contract.
     catalog = {"tools": [
         {"name": "get_time", "inputSchema": {
             "type": "object", "properties": {"timezone": {"type": "string"}, "seconds": {"type": "boolean"}},
@@ -120,55 +121,44 @@ def smoke_install(package, work, *, upgrade_interop=False):
     tool = draft["tools"]["get_time"]
     if (set(draft["tools"]) != {"get_time"} or tool["capabilities"] != [] or tool["output_untrusted"] is not True
             or tool["parameters"] != {"timezone": "string", "seconds": "boolean"} or tool["required"] != ["timezone"]):
-        raise ValueError(f"{package.name} 的策略草稿未保留工具选择、未授权状态或输入契约")
+        raise ValueError(f"{package.name}: the draft changed the tool selection, permissions or input contract")
     tool["capabilities"] = ["compute"]
     run([proxy, "init", "--interactive", "--catalog", "catalog.json", "--output", "policy.json",
          "--tool", "get_time"], input=b".\ncompute\nYES\n")
     if json.loads((work / "policy.json").read_bytes()) != draft:
-        raise ValueError(f"{package.name} 的交互授权结果与手工配置不一致")
+        raise ValueError(f"{package.name}: manual and interactive policies differ")
     checked = run([checker, "--policy", "policy.json", "--catalog", "catalog.json", "--tool", "get_time",
                    "--json"], stdout=subprocess.PIPE)
     report = json.loads(checked.stdout)
     if (report["status"] != "pass" or report["registered_tools"] != 1 or report["hidden_tools"] != 1
             or report["tool_visibility"] != "visible"):
-        raise ValueError(f"{package.name} 安装后的策略体检失败")
-    # 已有可选字段改为必填。候选收紧要求后通过体检，总体仍需检查现有调用。
+        raise ValueError(f"{package.name}: the installed policy check failed")
+    # Make an optional field required. The stricter candidate passes, but existing calls still need review.
     catalog["tools"][0]["inputSchema"]["required"].append("seconds")
     tool["required"].append("seconds")
     (work / "after.json").write_text(json.dumps(catalog), encoding="utf-8")
     (work / "candidate.json").write_text(json.dumps(draft), encoding="utf-8")
     drill = scripts / ("agent-immunity-drill.exe" if windows else "agent-immunity-drill")
-    check_downstream_ci(drill, work / "downstream", env)
+    for language in ("en", "zh"):
+        check_core_guides(python, proxy, checker, work / f"guides-{language}", env, language)
+        check_downstream_ci(drill, work / f"downstream-{language}", env, language=language)
     result = subprocess.run([drill, "--policy", "policy.json", "--candidate-policy", "candidate.json",
                              "--old-catalog", "catalog.json", "--new-catalog", "after.json", "--json"],
                             cwd=work, env=env, timeout=30, stdout=subprocess.PIPE, check=False)
     comparison = json.loads(result.stdout)
     if (result.returncode != 2 or comparison["status"] != "review"
             or comparison["upgraded"]["status"] != "error" or comparison["candidate"]["status"] != "pass"):
-        raise ValueError(f"{package.name} 安装后的候选策略演练结果异常")
+        raise ValueError(f"{package.name}: unexpected outcome from the installed candidate policy drill")
     for prefix, warning in (([], "Do not retry automatically"), (["--lang", "zh"], "勿自动重试")):
         explained = run([proxy, *prefix, "explain", "-32001"], stdout=subprocess.PIPE)
         if warning not in explained.stdout.decode("utf-8"):
             raise ValueError(f"{package.name}: the installed timeout diagnostic omitted the retry warning")
-    # 从仓库外的工作目录运行首页示例，核对安装后的解释器与绝对路径。
-    example = REPO / "examples" / "quickstart.py"
-    fragment = json.loads(run([python, "-I", example, "--config"], stdout=subprocess.PIPE).stdout)
-    if (Path(fragment["command"]) != python.absolute()
-            or Path(fragment["args"][-1]) != example.with_name("local_tools.py")):
-        raise ValueError("只读接入示例未使用当前环境或仓库的绝对路径")
-    generated = run([proxy, "config", "--policy", example.with_name("readonly.json"),
-                     "--catalog", example.with_name("catalog.json"), "--", python,
-                     "-I", "-X", "utf8", example.with_name("local_tools.py")], stdout=subprocess.PIPE)
-    if json.loads(generated.stdout) != fragment:
-        raise ValueError("安装后的 config 命令与只读示例生成的启动配置不一致")
-    # 示例会用完全相同的参数完成真实握手、工具发现和读取。
-    run([python, "-I", example])
-    # ping 由代理本地应答。另起独立客户端和上游，验证首次拒绝、环境过滤与后续写入。
+    # Use an independent client and server to check the first denial, filtered environment and subsequent write.
     run([python, "-I", REPO / "scripts" / "check_installed_proxy.py", proxy])
-    # 真实运行演示，校验退出码和摘要。
+    # Run the demo and check its exit code and summary.
     demo = subprocess.run([proxy, "demo"], cwd=work, env=env, stdout=subprocess.PIPE, timeout=180, check=False)
     if demo.returncode != 0 or b"PASS \xe2\x80\x94" not in demo.stdout:
-        raise ValueError(f"{package.name} 的 demo 未通过（退出码 {demo.returncode}）")
+        raise ValueError(f"{package.name}: demo failed with exit code {demo.returncode}")
     # Exercise both languages without relying on the calling shell's encoding.
     western = dict(env, PYTHONUTF8="0", PYTHONIOENCODING="cp1252")
     commands = [[proxy], [proxy, "proxy"], [proxy, "upgrade"], [checker], [drill]]
@@ -189,28 +179,28 @@ def smoke_install(package, work, *, upgrade_interop=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("dist", type=Path, help="本次构建产物目录")
-    parser.add_argument("--upgrade-interop", action="store_true", help="在 wheel 环境安装锁定 SDK 并实时验收升级")
+    parser.add_argument("dist", type=Path, help="directory containing the distribution archives")
+    parser.add_argument("--upgrade-interop", action="store_true", help="install the pinned SDK in the wheel environment and test a live upgrade")
     args = parser.parse_args()
     directory = args.dist.resolve()
     wheels = sorted(directory.glob("agent_immunity-*.whl"))
     sources = sorted(directory.glob("agent_immunity-*.tar.gz"))
     if len(wheels) != 1 or len(sources) != 1:
-        parser.error("目录应包含一个 agent-immunity wheel 和一个 sdist")
+        parser.error("expected exactly one agent-immunity wheel and one sdist")
     packages = [wheels[0], sources[0]]
     sums = directory / "SHA256SUMS"
     if set(directory.iterdir()) - {*packages, sums}:
-        parser.error("目录含额外文件，请指定仅含本次发行包的目录")
+        parser.error("the directory contains files other than the distributions and their SHA256SUMS")
     runtime = {path.relative_to(REPO).as_posix() for path in (REPO / "agent_immunity").rglob("*.py")} | DATA
     for package in packages:
         verify_members(package, runtime)
     expected = "".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in packages)
     if sums.exists() and sums.read_text(encoding="ascii") != expected:
-        raise ValueError("SHA256SUMS 与发行文件不符")
+        raise ValueError("SHA256SUMS does not match the distribution archives")
     with tempfile.TemporaryDirectory(prefix="agent-immunity-dist-") as tmp:
         outside = Path(tmp).resolve()
         if outside.is_relative_to(REPO):
-            raise ValueError("请将系统临时目录设置在源码仓库之外")
+            raise ValueError("Set the system temporary directory outside the source repository")
         for package, label in zip(packages, ("wheel", "sdist"), strict=True):
             smoke_install(package, outside / label, upgrade_interop=(args.upgrade_interop and label == "wheel"))
     sums.write_bytes(expected.encode("ascii"))

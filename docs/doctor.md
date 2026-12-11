@@ -1,135 +1,143 @@
-# 在接入前核对策略和工具声明
+<a name="在接入前核对策略和工具声明"></a>
 
-开发者预览包提供 `agent-immunity-check`。本地策略决定代理向客户端展示的参数。若上游升级后增加必填参数，代理可以照常启动，但某些调用会到达上游后才失败。检查器比较两侧公开的输入形状，让这类问题可以在部署 CI 中发现。
+# Check a policy against the upstream tool catalog
 
-只检查本地策略时，在源码仓库根目录运行以下命令。安装 wheel 后可用 `agent-immunity-check` 代替 `python -m agent_immunity.doctor`。
+[简体中文](doctor_zh.md)
 
-```text
+`agent-immunity-check` compares the input schemas clients see through the local policy with those the upstream accepts. An upstream upgrade can introduce a required parameter without preventing the proxy from starting. The checker can identify that mismatch before a client calls the tool.
+
+To inspect the policy alone, run this command from the source checkout. The installed wheel also provides the `agent-immunity-check` entry point. Paths under `examples/` refer to the matching checkout.
+
+```sh
 python -m agent_immunity.doctor --policy examples/policy.json
 ```
 
-工具输入根节点声明 `"$schema": "https://json-schema.org/draft/2020-12/schema"` 时，体检继续核对已支持的类型和必填条件。其他方言、嵌套方言标识、引用和超出支持范围的约束仍需人工复核。体检不会下载远程 schema。
+The checker recognizes `"$schema": "https://json-schema.org/draft/2020-12/schema"` on the input schema root and continues checking supported types and required fields. Other dialects, nested dialect identifiers, references and constraints beyond its supported subset require human review. The checker runs offline and does not fetch remote schemas.
 
-## 查询指定工具为何不可见
+<a name="查询指定工具为何不可见"></a>
+
+## Find out why a tool is missing
 
 ```sh
 agent-immunity-check --policy examples/readonly.json --catalog examples/catalog.json --tool read_file --json
 ```
 
-`--tool` 要求提供 `--catalog` 和非空的工具名，按名称精确匹配。仅在使用此选项时，JSON 报告新增 `tool_visibility`。仍会检查整份策略、快照以及可选的基线。
+`--tool` requires `--catalog` and an exact, nonempty tool name. The checker adds `tool_visibility` to the JSON report and still evaluates the full policy, catalog and optional baseline.
 
-| 值 | 判断依据 | 处理 |
+| `tool_visibility` | Evidence | What to do |
 | --- | --- | --- |
-| `visible` | 策略和快照都有该名称 | 保留总体检状态。检查其他诊断、客户端连接、分页及工具列表刷新情况 |
-| `hidden` | 只有快照列出 | `TOOL_HIDDEN`，退出 1。核对预期授权，策略有意隐藏时无需放宽 |
-| `missing` | 快照未列出 | 已登记时为 `TOOL_MISSING`，未登记时为 `TOOL_NOT_LISTED`。退出 1，核对拼写、服务版本和快照来源 |
-| `unknown` | 策略或快照无法加载 | 保留原输入错误，先修复对应文件 |
+| `visible` | Both the policy and snapshot list the name. | Inspect the overall status and other findings. If the client cannot see the tool, check its connection, pagination and tool-list refresh. |
+| `hidden` | Only the snapshot lists it. | `TOOL_HIDDEN`, exit `1`. Check the intended authorization. Tools may be deliberately hidden. |
+| `missing` | The snapshot omits it. | A registered tool yields `TOOL_MISSING`. An unregistered tool yields `TOOL_NOT_LISTED`. Both exit `1`. Check the spelling, server version and snapshot source. |
+| `unknown` | The policy or snapshot could not be checked. | Resolve the reported input error first. |
 
-该检查不会连接实时上游。名称匹配无法证明工具能调用或请求会被放行。其他故障见[运行时排障](troubleshooting.md)。
+This command reads the saved catalog. A name match does not prove that a live call will be allowed or succeed. [Runtime troubleshooting](troubleshooting.md)
 
-## 升级前核对候选策略放宽了哪些授权
+<a name="升级前核对候选策略放宽了哪些授权"></a>
 
-从可信的部署记录取得已验收的策略作为 `--baseline`，把准备上线的策略作为 `--policy`。在能访问两份策略所声明目录的宿主上运行以下命令。检查器只读本地文件，分别以各策略文件的位置解析其工作区，再以工作区解析工具的目录。
+## Compare a candidate policy with its deployed baseline
 
-```text
+Use a verified deployment record for `--baseline` and the proposed policy for `--policy`. Run on a host that can access the directories declared in both policies. Each workspace resolves relative to its own policy file. Tool roots resolve from that workspace.
+
+```sh
 agent-immunity-check --policy candidate.json --baseline deployed.json --json
 ```
 
-检查器会报告授权放宽，以及**保留同名工具却撤回读写、执行或联网能力声明**的情况。撤回声明可能让代理跳过对应检查。例如，工具从 `compute` 和 `execute` 改为仅声明 `compute` 后，代理就不再检查执行参数白名单。请核对上游实现是否已移除执行行为，并在实际宿主上复测原先被拒绝的调用。若上游仍可执行命令，应恢复对应声明和白名单。
+Review expanded permissions and removed capability declarations on tools that remain available. For example, if a tool declaring `compute` and `execute` changes to `compute` alone, the proxy no longer checks the execution allowlist. Inspect the upstream implementation and retest the relevant calls on the deployment host. If the upstream still executes commands, retain the `execute` capability and allowlist.
 
-单独移除工具、撤回 `compute`、收窄目录、删除白名单条目或可选参数、删除状态转移目标都不触发该类审阅。执行白名单条目是完整参数对象，报告只给出新增条数（`count`），条目内容留在本地策略文件里。
+Removing a tool, dropping `compute`, narrowing roots, deleting an allowlist entry or optional parameter, or removing a transition target does not by itself produce a permission-expansion finding. Execution allowlist entries are complete argument objects. The report exposes the number added and keeps their contents in the policy file.
 
-| 诊断码 | 触发条件 |
+| Finding | What changed |
 | --- | --- |
-| `POLICY_TOOL_ADDED` | 候选策略登记了基线没有的工具，`capabilities` 列出它声明的全部能力。 |
-| `POLICY_CAPABILITIES_ADDED` | 已有工具新增了能力。 |
-| `POLICY_CAPABILITIES_REMOVED` | 同名工具撤回了 `read`、`write`、`execute` 或 `network` 声明。`capabilities` 按名称排序列出撤回的这些能力。若同时新增能力，另行报告新增项。 |
-| `POLICY_FILE_ROOTS_EXPANDED` | 两份策略有共同受检的路径字段，候选策略允许访问基线目录之外的位置。 |
-| `POLICY_NETWORK_ORIGINS_EXPANDED` | 两份策略有共同受检的 URL 字段，且候选的 `origins` 不是基线的子集。 |
-| `POLICY_EXEC_ARGUMENTS_ADDED` | 两份策略都保留 `execute`，候选的 `allowed_arguments` 新增条目，`count` 为新增条数。 |
-| `POLICY_PATH_FIELDS_REDUCED` / `POLICY_URL_FIELDS_REDUCED` | 参数仍可传入，但候选策略移除了原有的路径或 URL 检查。`field` 标明失去检查的参数。参数一并删除时只针对丢失的必填要求报告 `POLICY_REQUIRED_REDUCED`。 |
-| `POLICY_SENSITIVE_FIELDS_REDUCED` | 基线的 `sensitive_fields` 在候选策略里被移除，工具结果中的对应凭证不再被跟踪。运行时把策略里的名字小写后与内置名单（`password`、`api_key`、`access_token` 等九个）取并集，因此删掉内置名单里已有的名字、或只改大小写都不产生诊断。 |
-| `POLICY_SENSITIVE_TEXT_DISABLED` | 基线开启了 `sensitive_text`，候选策略关闭了整值跟踪或只跟踪部分目录。 |
-| `POLICY_SENSITIVE_TEXT_ROOTS_REDUCED` | 基线按 `sensitive_text_roots` 跟踪，候选策略未覆盖全部原跟踪目录，或移除、替换了原来能触发跟踪的路径字段。诊断不回显目录。 |
-| `POLICY_PARAMETER_ADDED` / `POLICY_PARAMETER_TYPE_CHANGED` | 候选策略新增参数或改变参数类型。将 `number` 收窄为 `integer` 不触发审阅。 |
-| `POLICY_REQUIRED_REDUCED` | 基线必填参数变成可选参数或被整个删除。两种情况下，原先因缺少该参数而被拒绝的调用都可能通过。 |
-| `POLICY_STATE_CHANGED` | 基线有状态表时，工具映射到的状态名发生变化。 |
-| `POLICY_TRANSITIONS_EXPANDED` | 基线拒绝、候选允许的状态转移；基线有状态表而候选整表为空等于放行全部转移，`field` 为来源状态。 |
-| `POLICY_LIMITS_RAISED` | `max_bytes` 或 `max_secrets` 高于基线，`field` 为上限名。`max_events` 只决定内存里保留多少条事件，没有任何判定读它，因此不比较。 |
+| `POLICY_TOOL_ADDED` | The candidate registers a tool absent from the baseline. `capabilities` lists all capabilities declared for it. |
+| `POLICY_CAPABILITIES_ADDED` | A retained tool gains capabilities. |
+| `POLICY_CAPABILITIES_REMOVED` | A retained tool drops `read`, `write`, `execute` or `network`. `capabilities` lists the removed capabilities in name order. Additions are reported separately. |
+| `POLICY_FILE_ROOTS_EXPANDED` | Both policies check a path field in common and the candidate permits locations outside the baseline roots. |
+| `POLICY_NETWORK_ORIGINS_EXPANDED` | Both policies check a URL field in common and the candidate permits an origin outside the baseline set. |
+| `POLICY_EXEC_ARGUMENTS_ADDED` | Both policies retain `execute` and the candidate adds entries to `allowed_arguments`. `count` gives the number added. |
+| `POLICY_PATH_FIELDS_REDUCED` / `POLICY_URL_FIELDS_REDUCED` | The candidate still accepts the parameter but drops its path or URL check. `field` names the parameter. If the parameter itself was removed, the loss of a requirement is reported under `POLICY_REQUIRED_REDUCED`. |
+| `POLICY_SENSITIVE_FIELDS_REDUCED` | A baseline `sensitive_fields` name loses tracking in tool results. Names are compared in lowercase together with nine built-in names, including `password`, `api_key` and `access_token`. Case changes and removal of an already built-in name do not trigger this finding. |
+| `POLICY_SENSITIVE_TEXT_DISABLED` | The baseline tracks whole text blocks with `sensitive_text`. The candidate disables that tracking or limits it to some directories. |
+| `POLICY_SENSITIVE_TEXT_ROOTS_REDUCED` | The baseline uses `sensitive_text_roots`. The candidate omits part of its tracking scope or removes or replaces a triggering path field. The report omits directory values. |
+| `POLICY_PARAMETER_ADDED` / `POLICY_PARAMETER_TYPE_CHANGED` | The candidate adds a parameter or changes its type. Narrowing `number` to `integer` does not trigger review. |
+| `POLICY_REQUIRED_REDUCED` | A required parameter becomes optional or is removed. Calls that previously failed because the parameter was absent may now pass. |
+| `POLICY_STATE_CHANGED` | The baseline uses a transition table and the tool's state mapping changes. |
+| `POLICY_TRANSITIONS_EXPANDED` | The candidate permits a transition the baseline denied. `field` identifies the source state when applicable. Replacing a nonempty baseline table with an empty table permits all transitions. |
+| `POLICY_LIMITS_RAISED` | `max_bytes` or `max_secrets` increased. `field` identifies the limit. `max_events` controls retained history independently of decisions. |
 
-任一必填路径字段落在 `sensitive_text_roots` 内就会触发整值跟踪。候选策略开启 `sensitive_text`，或跟踪目录已覆盖全部允许读取的 `roots` 时，所有获准的调用都会触发跟踪，不报告上述两项变化。其他情况下，检查器按声明的跟踪范围比较。即使同时收紧了读取权限，移除原跟踪目录也可能触发复核。
+A match on any required path field under `sensitive_text_roots` triggers whole-text tracking. If the candidate uses `sensitive_text` or its tracking roots cover all permitted read roots, every authorized call triggers tracking. Neither text-tracking finding then applies. Otherwise the checker compares declared scope. Removing a tracking root can warrant review even when read access also narrows. Whole-text tracking trims surrounding whitespace from each top-level MCP text block. Tracking `text` by name in `sensitive_fields` preserves the value and also applies to nested keys. Those differences matter for short values and nested results.
 
-整值跟踪会去除顶层 MCP 文本块的首尾空白。`sensitive_fields` 中的 `text` 按键提取并保留原文，短值匹配可能改变。整值跟踪也无法代替对嵌套对象中 `text` 字段的检查。
+The proxy checks `path_fields` and `url_fields` even on compute-only tools. Findings about expanded roots or origins, or the loss of a field check, carry `capabilities` only when the two policies share a relevant capability. A removed capability and a removed field check can generate separate findings.
 
-代理按 `path_fields` 和 `url_fields` 检查参数，即使工具只声明 `compute` 也会执行。目录扩大、网络目标增加和字段失去检查的诊断只在两份策略共同声明相关能力时附带 `capabilities`。撤回能力声明和移除字段检查可分别触发审阅。
+The host resolves roots at check time. Identical relative paths can resolve to different roots after a workspace move. A baseline file alone cannot reconstruct an earlier symlink target. Origins use scheme, lowercased IDNA-normalized host and effective port. An explicit default port, reordered origins or removal of an origin does not expand the set. An empty baseline transition table already permits all transitions, so adding a table or changing a state name in that case does not warrant review by itself.
 
-目录比较依据是检查时宿主解析出的实际目录。迁移工作区后，即使两份策略里的相对路径相同，也可能指向旧范围以外的目录。若符号链接在部署后被改指，仅凭旧策略文件无法还原它当时指向的位置。检查器按协议、经 IDNA 规范化的小写主机名和有效端口比较 `origins`。仅显式写出默认端口、调整顺序或删除目标都不触发。
+The report identifies its comparison in `comparison.scope` as `added_tools_capabilities_roots_origins_execute_allowlist_checked_fields_parameters_state_transitions_and_limits`. `comparison.not_compared` lists the remaining boundaries. `output_untrusted` supplies a taint tag and does not take part in decisions. The policy does not interpret tool descriptions or results, the proxy does not sanitize them, and the comparison cannot observe behavior outside policy declarations. When both policies load, `comparison.status` is `compared`. Otherwise it is `not_compared`, and `policy_role` identifies the affected `candidate` or `baseline`. Add `--catalog` to check the candidate against the upstream snapshot. A valid candidate still receives its regular checks if the baseline is invalid.
 
-基线没有状态表时，任何状态名都不影响判定，候选策略加表或改状态名都只能收紧，因此不产生诊断。
+Verify DNS resolution, HTTP redirects, actual requests and allowed or denied operations in the deployment environment. An offline comparison covers the declared targets.
 
-JSON 中的 `comparison.scope` 为 `added_tools_capabilities_roots_origins_execute_allowlist_checked_fields_parameters_state_transitions_and_limits`，`comparison.not_compared` 列出明确没有比较的东西：`output_untrusted`（当前只写入污点标记，不参与任何判定）、工具描述与结果内容（策略不解释，代理也不清洗）、策略之外的上游行为。两份策略均加载成功时 `comparison.status` 为 `compared`；任一份加载失败时为 `not_compared`，对应诊断的 `policy_role` 为 `candidate` 或 `baseline`。可同时加上 `--catalog`，使用上游快照检查候选策略。基线文件有误时，已加载的候选策略仍接受常规检查。
+<a name="升级后策略加载失败"></a>
 
-离线对比只使用策略声明的目标。DNS 解析结果、HTTP 重定向和上游实际发出的请求需在部署环境中验证，上线前仍要用实际宿主验证允许和拒绝的操作。
+## Diagnose a policy that fails to load after an upgrade
 
-## 升级后策略加载失败
+In the affected gateway environment, run `agent-immunity-check --policy FILE --json` and examine `findings[].code`. The policy's top-level `version` identifies its permission format. The currently supported value is the integer `1`. The report's `schema_version` identifies the report format.
 
-在发生问题的网关环境中运行 `agent-immunity-check --policy <策略文件> --json`，查看 `findings[].code`。策略的顶层字段 `version` 指定权限配置的格式，目前支持整数 `1`。体检报告的 `schema_version` 指定报告自身的格式。
-
-| 诊断码 | 触发条件 | 处理方式 |
-| --- | --- | --- |
-| `POLICY_VERSION_UNSUPPORTED` | 文件能按严格 UTF-8 JSON 解析，策略对象声明了当前网关不支持的整数版本。新格式可以包含当前网关不认识的字段。 | 恢复与当前网关配套、最近通过验收的策略，或选择明确支持目标格式的网关。迁移时逐项核对工具权限、参数、目录与状态转换。 |
-| `POLICY_INVALID` | 文件无法读取、JSON 截断或有重复键、`version` 缺失或类型错误，以及当前格式下的字段或目录无效等。 | 先确认文件可读并检查完整 UTF-8 JSON，再核对整数版本、策略字段和本地目录。字符串 `"1"`、浮点数 `1.0` 和布尔值 `true` 均不符合版本字段要求。 |
-
-配置权限时，`POLICY_INVALID` 会在可定位的情况下附上 `tool` 和 `field`。检查器报告第一个加载错误，修正后重新运行。工具名会清洗控制字符并截短，字段为固定的策略键。未知能力以及未声明的路径或 URL 参数按列表位置定位，从第 1 项开始，不显示原值。加载失败时不会用未完成的配置进行策略比较。
-
-| 提示的字段 | 应核对的配置 |
+| Finding | Cause and next step |
 | --- | --- |
-| `capabilities` | 默认草稿未授权。请验证上游实际行为后填写能力，或使用 [交互式初始化](init.md) 从目录重新生成。 |
-| `path_fields`、`roots` | 只选必填字符串路径参数，并指定工作区内已有的目录。 |
-| `url_fields`、`origins` | 只选必填字符串 URL 参数。来源只写协议、主机和可选端口，不含凭证、业务路径或查询字符串。 |
-| `allowed_arguments` | 指定允许执行的完整参数对象列表。无参数调用需要显式配置 `[{}]`，且必须符合工具的输入要求。 |
+| `POLICY_VERSION_UNSUPPORTED` | The file is valid UTF-8 JSON and declares an unsupported integer version. It may contain fields introduced by another format. Restore the last verified policy compatible with the gateway, or use a gateway that supports the intended format. Review grants, parameters, roots and transitions during migration. |
+| `POLICY_INVALID` | The file is unreadable, JSON is incomplete or contains duplicate keys, `version` is missing or invalid, or a field or directory is invalid for the current format. Check file access, JSON, version type, fields and local paths. The string `"1"`, the float `1.0` and the boolean `true` are invalid versions. |
 
-两类错误的体检退出码都是 `1`。代理直接启动时会在创建上游进程前退出，退出码为 `2`，诊断写到 stderr。恢复策略后，用实际部署所用的工具目录再次运行 `--catalog` 检查，并在新会话中验证一次允许调用和一次预期拒绝。
+Where available, `POLICY_INVALID` includes `tool` and `field`. Fix the first load error and rerun. Tool names are bounded and control characters sanitized. A field locator identifies a policy key. Reports withhold configuration values such as unknown capability names, roots and origins. A policy that only partially loaded cannot be used for a comparison.
 
-## 核对上游工具目录
+| Field to inspect | What to verify |
+| --- | --- |
+| `capabilities` | A default draft has no grants. Review the actual upstream behavior and grant only the needed capabilities, or [create an authorized policy interactively](init.md#create-the-same-policy-interactively). |
+| `path_fields`, `roots` | Use required string path parameters and existing directories within the workspace. |
+| `url_fields`, `origins` | Use required string URL parameters. Origins contain a scheme, host and optional port. Omit credentials, business paths and query strings. |
+| `allowed_arguments` | Supply complete allowed argument objects. A no-argument tool needs `[{}]` and must satisfy the declared input requirements. |
 
-要核对上游，将所有分页中的工具名和 `inputSchema` 存为 UTF-8 JSON，传给 `--catalog`。采集器直接连接上游，因为代理返回的列表已经用本地策略替换了输入描述。快照会在已识别的 schema 节点去掉文档注解，包括描述、示例和默认值。
+Both load errors exit `1` in the checker. Starting the proxy directly with such a policy exits `2` before the upstream starts and writes a diagnostic to stderr. After restoring the policy, recheck it with the catalog used in deployment and verify one allowed call and one expected denial in a new session.
 
-采集需要官方 MCP SDK，核心运行时不需要。执行 `python -m pip install 'mcp==1.30.0'`（或已安装包的 `agent-immunity[interop]` extra）即可使用 `agent-immunity-capture`；仓库内也可用 `python -m agent_immunity.capture`，或按 [互操作指南](interop.md) 用哈希锁定依赖。缺少 SDK 时采集器会给出安装提示并以退出码 2 结束。下面的示例从源码仓库运行，示例上游只依赖标准库。
+<a name="核对上游工具目录"></a>
 
-```text
-python -m interop.capture_catalog --output artifacts/upstream-tools.json -- python examples/local_tools.py
-python -m agent_immunity.doctor --policy examples/policy.json --catalog artifacts/upstream-tools.json --json
+## Capture and check an upstream catalog
+
+Capture a complete UTF-8 `tools/list` result, including tool names and input schemas from every page, and pass it to `--catalog`. Capture connects directly to the upstream. A list observed through the proxy contains the local policy's rewritten input schemas. The capture removes documentation annotations such as descriptions, examples and defaults from recognized schema nodes.
+
+The optional capture tool uses the official MCP Python SDK. From the matching checkout, install `python -m pip install ".[interop]"`. If the package is already installed, `python -m pip install "mcp==1.30.0"` supplies the SDK. The [interop guide](interop.md) also provides hash-locked installation instructions. Without the SDK, capture prints an installation hint and exits `2`. The checker itself uses the standard library.
+
+```sh
+agent-immunity-capture --output artifacts/upstream-tools.json -- python examples/local_tools.py
+agent-immunity-check --policy examples/policy.json --catalog artifacts/upstream-tools.json --json
 ```
 
-离线检查本身只读文件。采集命令会启动指定的上游进程，使用固定版本的 stdio 握手和工具发现。上线前请核对命令、工作目录和宿主权限。上游进程启动时就能自行执行代码。快照中的参数名或 schema 常量可能包含内部信息，应在本地保存并审查后分享。
+Run this example from the source root. The example upstream uses only the standard library. You can replace the capture entry point with `python -m agent_immunity.capture`. Capture starts the supplied upstream process, performs the supported stdio handshake and discovers tools. Verify the executable, working directory and host permissions before starting it. Schema constants and parameter names can carry internal information. Review snapshots before sharing them.
 
-| 退出码 | 状态 | 行动 |
+| Exit | Status | Interpretation |
 | --- | --- | --- |
-| 0 | `pass` | 所选范围的检查通过。仅给策略时范围为 `policy`；提供目录后为 `policy_and_catalog`。 |
-| 1 | `error` | 修正无效输入、策略落在声明的可写根内、无法匹配的执行白名单条目、缺少登记工具或输入描述冲突。`POLICY_INVALID` 的 `message` 会指出具体字段或工具（例如"工具 convert_time 含不支持的字段: typo_field"），但**不回显配置取值**——版本号、参数类型、路径、限额和命令行都只报字段名，请对照策略文件自行核对。 |
-| 2 | `review` | 审阅候选策略相对基线放宽的授权、保留工具却撤回读写、执行或联网能力声明的变更，以及上游超出自动检查范围的 schema 约束。有任何检查错误时优先返回 1。CLI 参数错误也遵循 argparse 的退出码 2。 |
+| `0` | `pass` | All checks in scope passed. The scope is `policy` for a policy alone or `policy_and_catalog` when a catalog is supplied. |
+| `1` | `error` | Resolve invalid input, a policy within a tool's writable root, an invalid execution allowlist entry, a missing tool or an input-schema conflict. Diagnostic messages can identify a tool and field. They omit configured values such as command lines, paths, limits and parameter-type or version values. |
+| `2` | `review` | Inspect candidate permission changes, removed capabilities on retained tools, or upstream schema constraints the checker cannot assess. A check error takes precedence and exits `1`. Invalid CLI usage can also exit `2` before a report is produced. |
 
-例如，上游接受 number 时，本地只公开 integer 属于合理收窄。上游明确禁止额外属性时，本地多公开一个字段会给出 `FIELD_NOT_ACCEPTED`。上游增加必填字段会给出 `REQUIRED_MISMATCH`。枚举、嵌套对象限制、引用或组合条件会给出 `SCHEMA_REVIEW`。默认情况下，上游另行公开但本地未登记的工具只计入 `hidden_tools`。显式用 `--tool` 查询其中某个工具时，还会报告 `TOOL_HIDDEN` 并退出 1。有限规则检查的是**本地公开输入描述**与上游声明的关系，执行白名单的取值限制另行校验。
+An upstream `number` accepting a local `integer` is compatible. A locally exposed field that the upstream explicitly forbids yields `FIELD_NOT_ACCEPTED`. A required upstream field missing from the local requirements yields `REQUIRED_MISMATCH`. Enums, nested constraints, references and combinations can yield `SCHEMA_REVIEW`. Unregistered upstream tools count toward `hidden_tools`. Querying one by name with `--tool` produces `TOOL_HIDDEN` and exits `1`. The checker compares the local input schema with the upstream declaration. Execution allowlist entries are validated separately.
 
-报告含本地登记的工具名、字段名和固定诊断码。它不包含参数实值、完整命令或整份目录。通过检查后仍需要验证工具实际使用哪些文件、地址或子进程，以及运行账户能做什么。采集完到实际调用之间的上游变化，需要在升级时重新检查。[上游升级前的验收清单](upgrade-checklist.md)把这项检查连同业务验收与副作用验收固定成步骤，并给出 `agent-immunity-drill`（仓库内为 `python -m agent_immunity.drill`）：它把升级前后的两份目录放在一起比较，因此能报出 doctor 单独运行时不报的变化（例如上游放松必填字段）。
+Reports contain local tool names, field names and diagnostic codes. They omit argument values, full commands and the full catalog. Check which files, addresses and subprocesses the upstream actually uses, and what the service account is allowed to do. Recheck when the upstream changes. The [upgrade checklist](upgrade-checklist.md) covers business assertions and side effects, and shows how `agent-immunity-drill` compares two snapshots. For example, it can flag a parameter becoming optional when both snapshots pass the single-version check.
 
-## 安装与获取发行包
+<a name="安装与获取发行包"></a>
 
-**目前还没有 PyPI 发行**，仓库也没有发行标签，所以现在从源码安装：
+## Install the package or verify a CI distribution
 
-```text
-python -m pip install "agent-immunity @ git+https://github.com/inco308/agent-immunity"
+For this developer preview, install from the reviewed source checkout or a CI artifact from that commit. From the checkout root, run the following commands.
+
+```sh
+python -m pip install .
 agent-immunity demo
 agent-immunity-check --help
 ```
 
-也可以用 CI 产物：在对应提交的 GitHub Actions `verify` 页面下载 `agent-immunity-dist` 并解压，在该目录用 `sha256sum -c SHA256SUMS`，或在 PowerShell 中用 `Get-FileHash -Algorithm SHA256` 核对 wheel 与源码包摘要，然后离线安装。wheel 文件名随版本变化：
+You can also install from the repository URL with `python -m pip install "agent-immunity @ git+https://github.com/inco308/agent-immunity@COMMIT"`, replacing `COMMIT` with the intended full SHA. For CI packages, download `agent-immunity-dist` from that commit's `verify` run, extract it and verify the wheel and sdist against `SHA256SUMS`. For example, use `sha256sum -c SHA256SUMS` on Linux, `shasum -a 256 -c SHA256SUMS` on macOS or `Get-FileHash -Algorithm SHA256` to compare each digest on Windows. Then install the verified wheel by its actual filename. For example, install the 0.3.0 wheel from the extracted directory.
 
-```text
-python -m pip install --no-index --no-deps ./agent_immunity-<版本>-py3-none-any.whl
+```sh
+python -m pip install --no-index --no-deps ./agent_immunity-0.3.0-py3-none-any.whl
 ```
 
-候选版请从已核对的源码或对应 CI 产物安装。维护者配置 PyPI 受信任发布者及 `pypi` 环境后，还要核对项目归属、版本和实际发行文件。仓库的配置状态无法说明同名包是否存在。发布条件及失败恢复见[发行流程](releasing.md)。
-
-CI 产物有保留期限。安装本地 wheel 可使用上面的离线命令，安装源码包还需要构建后端。示例策略与上游脚本保存在对应提交的 `examples/` 目录。SHA-256 用来核对文件内容，GitHub 构建来源证明只覆盖对应的构建产物。可复现构建与独立安全复核仍在[产品路线图](product-roadmap.md)中。
+CI artifacts expire. Installing from the sdist also requires a build backend. The package supplies the `agent-immunity-check` and `agent-immunity-capture` commands. Keep the matching checkout for example policies, scripts and guides. SHA-256 checks file integrity. GitHub build attestations cover the artifacts they identify. Check the actual package owner, version and files when obtaining a published release. See [the release procedure](releasing.md) for Trusted Publishing, the `pypi` environment and recovery, and the [product roadmap](product-roadmap.md) for reproducible builds and independent security review.

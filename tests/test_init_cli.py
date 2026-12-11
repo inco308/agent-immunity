@@ -79,8 +79,10 @@ class InitCliTests(unittest.TestCase):
         policy["workspace"] = "workspace"
         (self.output.parent / "workspace").mkdir()
         policy["tools"]["read_file"].update(capabilities=["read"], roots=["."], path_fields=["path"])
-        guide = (repo / "docs/init.md").read_text(encoding="utf-8")
-        self.assertEqual(policy, json.loads(guide.split("```json", 1)[1].split("```", 1)[0]))
+        for filename in ("init.md", "init_zh.md"):
+            with self.subTest(guide=filename):
+                guide = (repo / "docs" / filename).read_text(encoding="utf-8")
+                self.assertEqual(policy, json.loads(guide.split("```json", 1)[1].split("```", 1)[0]))
         self.output.write_text(json.dumps(policy), encoding="utf-8")
         report = check(self.output, catalog)
         self.assertEqual((report["status"], report["registered_tools"], report["hidden_tools"]), ("pass", 1, 2))
