@@ -10,7 +10,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from agent_immunity import drill as upgrade_drill
+from agent_immunity import drill as upgrade_drill, probe
 
 FIXTURES = Path(__file__).parent / "fixtures" / "upgrade"
 POLICY = FIXTURES / "policy.json"
@@ -84,6 +84,97 @@ class ObservationChangeTests(unittest.TestCase):
         other = [observation("c", {"report": "object", "report.id": "number", "report.time": "string"})]
         self.assertEqual(self.kinds(self.changes(before, other, ["report.date"])),
                          [("FIELD_ADDED", "report.time")])
+
+
+class ProbeResultComparisonTests(unittest.TestCase):
+    def compare(self, before, after, **rules):
+        return upgrade_drill.observation_changes({"c": before}, {"c": after}, **rules)
+
+    def test_root_json_values_and_empty_containers(self):
+        for before, after, kind in (
+            ("41", "42", "VALUE_CHANGED"), ('"left"', '"right"', "VALUE_CHANGED"),
+            ("true", "false", "VALUE_CHANGED"), ("true", "1", "OBSERVATION_TYPE_CHANGED"),
+            ("null", "false", "OBSERVATION_TYPE_CHANGED"), ("{}", "[]", "OBSERVATION_TYPE_CHANGED"),
+        ):
+            with self.subTest(before=before, after=after):
+                changes = self.compare(probe.summarize(False, [before], None), probe.summarize(False, [after], None))
+                self.assertEqual([(c["kind"], c.get("path")) for c in changes], [(kind, "$")])
+        for before, after in (("1", "1.0"), ("null", " null\n"), ("{}", "{}"), ("[]", "[]")):
+            self.assertEqual(self.compare(probe.summarize(False, [before], None),
+                                          probe.summarize(False, [after], None)), [])
+
+    def test_structured_presence_and_nested_values(self):
+        empty = probe.summarize(False, ["ok"], {})
+        absent = probe.summarize(False, ["ok"], None)
+        for before, after, kind in ((absent, empty, "STRUCTURED_ADDED"), (empty, absent, "STRUCTURED_REMOVED")):
+            with self.subTest(kind=kind):
+                change, = self.compare(before, after)
+                self.assertEqual((change["kind"], change["source"]), (kind, "structured"))
+        left = probe.summarize(False, ["ok"], {"items": [{"count": 1}], "other": False})
+        right = probe.summarize(False, ["ok"], {"items": [{"count": 2}], "other": 0})
+        changes = self.compare(left, right)
+        self.assertEqual([(c["kind"], c["path"], c["source"]) for c in changes],
+                         [("VALUE_CHANGED", "items.0.count", "structured"),
+                          ("OBSERVATION_TYPE_CHANGED", "other", "structured")])
+        self.assertEqual(self.compare(empty, empty), [])
+
+    def test_source_specific_ignores_and_literal_keys(self):
+        left = {"a.b": 1, "a": {"b": 1}, "": 1}
+        right = {"a.b": 2, "a": {"b": 2}, "": 2}
+        before = probe.summarize(False, [json.dumps(left)], left)
+        after = probe.summarize(False, [json.dumps(right)], right)
+        changes = self.compare(before, after, ignore=["a"], ignore_structured=['["a.b"]'])
+        self.assertEqual({(c.get("source", "text"), c["path"]) for c in changes},
+                         {("text", '["a.b"]'), ("text", '[""]'), ("structured", "a.b"), ("structured", '[""]')})
+
+    def test_ignores_match_real_members_and_their_descendants(self):
+        left = {"$": {"id": 1}, "parent": {"a.b": {"id": 1}}, "other": None}
+        right = {"$": {"id": 2}, "parent": {"a.b": {"id": 2}}, "other": {}}
+        before = probe.summarize(False, [json.dumps(left)], left)
+        after = probe.summarize(False, [json.dumps(right)], right)
+        for nested in ("parent", 'parent["a.b"]'):
+            with self.subTest(nested=nested):
+                changes = self.compare(before, after, ignore=["$", nested], ignore_structured=["$.id", nested])
+                self.assertEqual([(c.get("source", "text"), c["path"]) for c in changes],
+                                 [("structured", "other"), ("text", "other")])
+        fields = self.compare(probe.summarize(False, ["1"], None), probe.summarize(False, ["2"], {}),
+                              ignore=["$"], ignore_structured=["$"])
+        self.assertEqual([(c["kind"], c.get("path")) for c in fields],
+                         [("STRUCTURED_ADDED", None), ("VALUE_CHANGED", "$")])
+
+    def test_structured_field_addition_and_removal(self):
+        before = probe.summarize(False, ["unchanged"], {"a": [1, 2], "b": {"old": 0}})
+        after = probe.summarize(False, ["unchanged"], {"a": [1], "b": {"new": None}})
+        changes = self.compare(before, after)
+        self.assertEqual([(c["kind"], c["path"]) for c in changes],
+                         [("FIELD_REMOVED", "a.1"), ("FIELD_REMOVED", "b.old"), ("FIELD_ADDED", "b.new")])
+        self.assertTrue(all(c["source"] == "structured" for c in changes))
+
+    def test_shape_only_dollar_member_is_not_the_root(self):
+        before = {"shape": {"$": "number", "stable": "number"}}
+        after = {"shape": {"stable": "number"}}
+        self.assertEqual([(c["kind"], c["path"]) for c in self.compare(before, after)],
+                         [("FIELD_REMOVED", '["$"]')])
+        changed = {"shape": {"$": "boolean", "stable": "string"}}
+        self.assertEqual([c["path"] for c in self.compare(before, changed, ignore=["$"])], ["stable"])
+        self.assertEqual(self.compare(before, probe.summarize(False, ['{"$":1,"stable":2}'], None)), [])
+
+    def test_shape_only_root_scalar_matches_complete_record(self):
+        old = {"shape": {"": "number"}}
+        new = probe.summarize(False, ["1"], None)
+        self.assertEqual(self.compare(old, new), [])
+        self.assertEqual(self.compare(new, old), [])
+        changed = self.compare(old, probe.summarize(False, ["false"], None), ignore=["$"])
+        self.assertEqual([(c["kind"], c["path"]) for c in changed], [("OBSERVATION_TYPE_CHANGED", "$")])
+
+    def test_text_recovers_missing_parsed_document(self):
+        old = {"shape": {"quantity": "number"}, "text": '{"quantity":1}'}
+        new = probe.summarize(False, ['{"quantity":2}'], None)
+        change, = self.compare(old, new)
+        self.assertEqual((change["kind"], change["path"], change["before"], change["after"]),
+                         ("VALUE_CHANGED", "quantity", "1", "2"))
+        plain, = self.compare({"text": "north"}, probe.summarize(False, ["south"], None))
+        self.assertEqual((plain["kind"], plain["path"]), ("VALUE_CHANGED", "text"))
 
 
 class ObservationLoadingTests(unittest.TestCase):

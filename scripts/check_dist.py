@@ -82,9 +82,10 @@ def verify_members(package, runtime):
         raise ValueError(f"{package.name} 归档内容不符：缺少 {sorted(missing)}，多出 {sorted(extra)}")
 
 
-def smoke_install(package, work):
+def smoke_install(package, work, *, upgrade_interop=False):
     """两个发行文件使用不同的全新 venv；工作目录不含源码或其他可导入副本。"""
     from agent_immunity import __version__
+    from scripts.check_installed_upgrade import check_downstream_ci, check_live_upgrade
 
     work.mkdir()
     subprocess.run([sys.executable, "-I", "-m", "venv", "env"], cwd=work, check=True)
@@ -137,6 +138,7 @@ def smoke_install(package, work):
     (work / "after.json").write_text(json.dumps(catalog), encoding="utf-8")
     (work / "candidate.json").write_text(json.dumps(draft), encoding="utf-8")
     drill = scripts / ("agent-immunity-drill.exe" if windows else "agent-immunity-drill")
+    check_downstream_ci(drill, work / "downstream", env)
     result = subprocess.run([drill, "--policy", "policy.json", "--candidate-policy", "candidate.json",
                              "--old-catalog", "catalog.json", "--new-catalog", "after.json", "--json"],
                             cwd=work, env=env, timeout=30, stdout=subprocess.PIPE, check=False)
@@ -176,12 +178,18 @@ def smoke_install(package, work):
                                    stdout=subprocess.PIPE, timeout=30).stdout.decode("utf-8")
         if "--help" not in help_text or help_text.isascii():
             raise ValueError(f"{package.name} 的 {command[0].name} 缺少 UTF-8 帮助")
+    if upgrade_interop:
+        run([python, "-I", "-m", "pip", "install", "--disable-pip-version-check", "--require-hashes",
+             "-r", REPO / "interop/requirements.lock"])
+        check_live_upgrade(proxy, python, work / "live-upgrade", env)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dist", type=Path, help="本次构建产物目录")
-    directory = parser.parse_args().dist.resolve()
+    parser.add_argument("--upgrade-interop", action="store_true", help="在 wheel 环境安装锁定 SDK 并实时验收升级")
+    args = parser.parse_args()
+    directory = args.dist.resolve()
     wheels = sorted(directory.glob("agent_immunity-*.whl"))
     sources = sorted(directory.glob("agent_immunity-*.tar.gz"))
     if len(wheels) != 1 or len(sources) != 1:
@@ -201,7 +209,7 @@ def main():
         if outside.is_relative_to(REPO):
             raise ValueError("请将系统临时目录设置在源码仓库之外")
         for package, label in zip(packages, ("wheel", "sdist"), strict=True):
-            smoke_install(package, outside / label)
+            smoke_install(package, outside / label, upgrade_interop=(args.upgrade_interop and label == "wheel"))
     sums.write_bytes(expected.encode("ascii"))
     print(expected, end="")
 

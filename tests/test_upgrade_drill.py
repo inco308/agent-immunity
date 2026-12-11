@@ -11,9 +11,13 @@ doctor 单独运行时对这对真实版本都判 pass，只有当上游变严�
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from agent_immunity import drill as upgrade_drill
 
@@ -126,24 +130,72 @@ class CliTests(unittest.TestCase):
         self.assertEqual(len(report["changes"]), 4)
 
     def test_missing_catalog_file_is_a_clean_error_not_a_traceback(self):
-        # 快照路径不存在时给出一行用法错误（退出码 2），与快照格式错误一致；
-        # 否则 OSError 会带着 traceback 冒出去，而在 CI 里只看到空报告。
+        # 缺少输入时没有本次报告，不能误将历史报告识别为新的人工复核结果。
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        target = Path(temporary.name) / "report.json"
+        target.write_bytes(b'{"status": "pass"}')
         stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as caught:
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as caught:
             upgrade_drill.main([
                 "--policy", str(POLICY),
                 "--old-catalog", str(fixture("does-not-exist.json")),
                 "--new-catalog", str(fixture("catalog-2026.11.18.json")),
-                "--json",
+                "--json", "--output", str(target),
             ])
-        self.assertEqual(caught.exception.code, 2)
+        self.assertEqual(caught.exception.code, 1)
         self.assertIn("无法读取目录快照", stderr.getvalue())
+        self.assertIn("本次未写入报告", stderr.getvalue())
         self.assertNotIn("Traceback", stderr.getvalue())
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertEqual(target.read_bytes(), b'{"status": "pass"}')
+
+    def test_failed_report_replace_preserves_previous_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "report.json"
+            target.write_bytes(b"previous")
+            args = ["--policy", str(POLICY), "--old-catalog", str(fixture("catalog-2025.9.25.json")),
+                    "--new-catalog", str(fixture("catalog-2025.9.25.json")), "--output", str(target)]
+            with patch("agent_immunity.capture.os.replace", side_effect=PermissionError), self.assertRaises(SystemExit) as caught:
+                self.main(args)
+            self.assertEqual(caught.exception.code, 1)
+            self.assertEqual(target.read_bytes(), b"previous")
+            self.assertEqual(list(Path(directory).iterdir()), [target])
+
+    def test_error_verdict_writes_a_current_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "report.json"
+            target.write_bytes(b"previous")
+            self.assertEqual(self.main(["--policy", str(POLICY), "--old-catalog", str(fixture("catalog-2025.9.25.json")),
+                                        "--new-catalog", str(fixture("catalog-synthetic-strictened.json")),
+                                        "--output", str(target)]), 1)
+            self.assertEqual(json.loads(target.read_bytes())["status"], "error")
+
+    def test_closed_stdout_fails_after_current_report_is_saved(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "report.json"
+            read_fd, write_fd = os.pipe()
+            os.close(read_fd)
+            with os.fdopen(write_fd, "wb") as sink:
+                result = subprocess.run(
+                    [sys.executable, "-B", "-X", "utf8", "-m", "agent_immunity.drill",
+                     "--policy", str(POLICY), "--old-catalog", str(fixture("catalog-2025.9.25.json")),
+                     "--new-catalog", str(fixture("catalog-2026.11.18.json")), "--output", str(target), "--json"],
+                    stdout=sink, stderr=subprocess.PIPE, timeout=15, check=False,
+                )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("本次报告已写入", result.stderr.decode("utf-8"))
+            self.assertEqual(json.loads(target.read_bytes())["status"], "review")
 
     def test_catalogs_are_required(self):
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(SystemExit) as caught:
             self.main(["--policy", str(POLICY),
                        "--old-catalog", str(fixture("catalog-2025.9.25.json"))])
+        self.assertEqual(caught.exception.code, 1)
+        with self.assertRaises(SystemExit) as help_exit:
+            self.main(["--help"])
+        self.assertEqual(help_exit.exception.code, 0)
 
 
 if __name__ == "__main__":

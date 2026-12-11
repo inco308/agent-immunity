@@ -67,7 +67,7 @@ class CandidateDrillTests(unittest.TestCase):
                 drill.main(["--policy", str(self.policy), "--candidate-policy", str(self.candidate),
                             "--old-catalog", str(self.old), "--new-catalog", str(self.new),
                             "--output", str(source)])
-            self.assertEqual(error.exception.code, 2)
+            self.assertEqual(error.exception.code, 1)
             self.assertEqual(source.read_bytes(), before)
 
     def test_output_alias_cannot_overwrite_candidate(self):

@@ -124,10 +124,9 @@ def main(argv=None):
         data = json.dumps(report, ensure_ascii=True, sort_keys=True)
         capture.write_atomic(args.output_dir / "report.json", (data + "\n").encode("utf-8"))
     except ValueError as exc:
-        print(f"升级验收中止：{exc}", file=sys.stderr)
+        print(f"升级验收中止：{exc}\n本次未写入报告，请勿使用已有报告作为本次结果。", file=sys.stderr)
         return 1
     except (OSError, RuntimeError):
-        print("升级验收中止，请检查输入和输出路径、权限与已执行的调用", file=sys.stderr)
+        print("升级验收中止，请检查输入和输出路径、权限与已执行的调用。本次未写入报告，请勿使用已有报告作为本次结果。", file=sys.stderr)
         return 1
-    drill.print_report(report, args.json)
-    return drill.EXIT_CODES[report["status"]]
+    return drill.display_result(report, args.json, "本次报告已写入 --output-dir 内的 report.json。")

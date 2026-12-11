@@ -15,7 +15,7 @@ agent-immunity upgrade --policy pilot/codex_time/policy.json --calls tests/fixtu
 - **执行范围**。旧版和新版分别直连启动一次采集完整目录。体检发现错误时写出报告并停止，未执行业务调用。体检要求复核时继续收集行为证据。随后分别经代理启动一次，按顺序执行同一份调用清单，自动启用 `--record-evidence` 和 `--require-evidence`。执行过程不会自动重试、切换部署或恢复文件。
 - **工作区**。默认复用原策略。通过 `--candidate-policy` 指定新版策略时，上游从对应策略的 `workspace` 启动。上游脚本请用绝对路径。两版会实际执行清单中的操作。含写入时请给两版准备相同初始状态的独立测试目录，避免先执行的旧版改变新版的输入。
 - **参数**。验收选项均放在 `--old` 前，之后顺序给出两个可执行文件及各自的参数，不解析 shell 字符串。若上游也使用 `--timeout` 等同名参数，写成 `--old -- 旧命令 --timeout 10 --new -- 新命令 --timeout 10`。独立的 `--old` 和 `--new` 是保留分隔符。`--watch` 可重复，搭配 `--watch-content` 进行有界内容比对。
-- **判定**。`0` 通过，`2` 需人工复核，`1` 失败。新旧两侧都必须符合清单中的调用 ID、顺序、工具和参数。放行后上游报错、未在 `--expect` 中明确预期的拒绝、任一侧快照不完整都会判错。业务值、`exists` 和禁止路径断言针对新版，`ignore` 用于两侧比较。不提供断言时，无法验证具体业务值是否正确。
+- **判定**。`0` 通过，`2` 需人工复核，`1` 失败。新旧两侧都必须符合清单中的调用 ID、顺序、工具和参数。放行后上游报错、未在 `--expect` 中明确预期的拒绝、任一侧快照不完整都会判错。业务值、`exists` 和禁止路径断言针对新版。`ignore` 用于比较两版文本返回，`ignore_structured` 单独用于比较两版结构化返回。不提供断言时，无法验证具体业务值是否正确。
 - **文件**。`--output-dir` 要求全新目录，放在监控范围和上游可写范围之外。成功采集后包含 `old-catalog.json`、`new-catalog.json`、`old-observations.json`、`new-observations.json` 和 `report.json`。加 `--json` 可在标准输出读取报告。中途失败时可能只有部分文件；先检查调用副作用，再用新目录重跑。命令、路径、参数、返回值和报告可能敏感，请勿公开上传。
 
 `upgrade --timeout` 默认为 30 秒，最长 300 秒。每次直连目录采集、代理握手及列目录、每次业务调用分别计时。该值也会传给代理。单独使用 `agent-immunity-probe` 时，SDK 默认等待 60 秒，代理单次请求最多等待 300 秒。超时不能证明操作未发生，先核对上游状态。
@@ -142,6 +142,7 @@ agent-immunity-probe --calls calls.json --output artifacts/obs-after.json  -- <�
 ```json
 {"version": 1,
  "ignore": ["source.datetime", "target.datetime"],
+ "ignore_structured": ["source.datetime", "target.datetime"],
  "expect": [
    {"id": "convert-tokyo", "path": "time_difference", "equals": "+9.0h"},
    {"id": "convert-tokyo", "contains": "T18:00:00+09:00"}]}
@@ -164,7 +165,11 @@ agent-immunity-drill \
 
 判定分三种：**断言失败**直接判错（退出码 1）；字段增删、类型或取值变化判 `review`（退出码 2），需要人确认是否可接受；两者都没有才是 `pass`。观测文件可能包含上游返回的真实数据，按敏感材料保存。
 
-`ignore` 只对路径生效（前缀匹配也生效），用来排除时间戳、随机 id 之类每次都会变的值。未声明的新增字段只触发差异复核。若客户端依赖某个字段，即使取值每天变化，也可以用 `exists` 明确检查它。
+`ignore` 沿用文本返回路径，`ignore_structured` 匹配 MCP `structuredContent` 内的路径。两者分别匹配列出的路径及其子路径，默认均为空。例中的日期同时出现在两种返回里，因此分别列出。仅保留 `ignore` 时，结构化日期的变化仍会要求复核。可在报告的 `observations.ignored_paths` 和 `observations.ignored_structured_paths` 核对生效的规则。
+
+结构化字段差异带有 `source: "structured"`，`path` 保留业务路径，例如 `source.datetime`。差异中的 `$` 表示整份返回值的根位置。对字段差异和忽略规则，`["a.b"]` 指名称中含点号的单个成员，`a.b` 指成员 `a` 下的成员 `b`。忽略列表中的 `$` 沿用原有的同名字段含义。
+
+采集器拼接 MCP 文本块后只保留前 262144 个字符，再尝试解析 JSON。比较和断言仅覆盖保存的观测。若客户端依赖文本中的某个字段，即使取值每天变化，也可以用 `exists` 明确检查它。
 
 人工仍要确认的是**语义**：字段没变、断言也通过，不代表业务含义没变（例如时区名从 IANA 改成别名、排序规则变化）。
 
@@ -258,19 +263,42 @@ agent-immunity-drill \
 
 ## 接入 CI
 
-把演练作为升级 PR 的必过项，只在目录变化时报红：
+从已安装候选 wheel 的下游项目运行以下示例。`policy.json`、`fixtures/` 中的快照和观测，以及 `expectations.json` 均由下游提供。每次作业使用新的报告目录，方便区分本次结果与先前的报告。
 
 ```yaml
-- name: 升级漂移演练
+- name: 复核上游工具目录与本地策略
+  shell: bash
   run: |
-    python -m scripts.upgrade_drill \
+    agent-immunity-drill \
       --policy policy.json \
       --old-catalog fixtures/catalog-before.json \
       --new-catalog fixtures/catalog-after.json \
-      --output artifacts/upgrade-drill.json --json
+      --output artifacts/catalog-report.json --json
 ```
 
-退出码 `2`（需要复核）在 CI 里等价于失败：它要求人在合并前看一眼 `changes`。若团队接受自动放行 `review`，请在同一份报告里保留变化清单，不要只把退出码当结论。
+目录检查能发现工具及输入声明变化。要识别“目录相同，返回值改变”的升级，可用下面的作业回放按第 6 步在同一组业务调用上采集的前后观测。它同时核对目录和策略，可以单独作为升级作业。
+
+```yaml
+- name: 复核实际返回和业务断言
+  shell: bash
+  run: |
+    agent-immunity-drill \
+      --policy policy.json \
+      --old-catalog fixtures/catalog-before.json \
+      --new-catalog fixtures/catalog-after.json \
+      --old-observations fixtures/obs-before.json \
+      --new-observations fixtures/obs-after.json \
+      --expect expectations.json \
+      --output artifacts/behavior-report.json --json
+```
+
+需要在 CI 实时采集时，安装 wheel 的 `interop` 可选依赖，再使用本页开头的 `agent-immunity upgrade` 运行两个已固定版本的上游。`agent-immunity-drill` 与 `agent-immunity upgrade` 的退出码一致。
+
+| 退出码 | 含义及 CI 处理 |
+| --- | --- |
+| `0` | 本次提供的检查通过。仅提供目录时，报告的 `not_measured` 列出未验收的业务行为。 |
+| `2` | 有改动待复核。保留本次报告，在合并前查看 `changes` 中的来源和路径。 |
+| `1` | 执行或验收失败。业务断言失败时查看 `observations.expectation_failures`。缺少输入文件时查看该次错误输出，报告可能尚未生成。 |
 
 ## 实测记录
 

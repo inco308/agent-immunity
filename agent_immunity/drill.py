@@ -27,6 +27,7 @@
 工具只负责把它们列出来提醒。
 """
 import argparse
+from contextlib import suppress
 from functools import lru_cache
 import json
 import math
@@ -35,6 +36,7 @@ import sys
 
 from . import doctor
 from ._cli_encoding import configure_cli_output
+from .capture import write_atomic
 from .core.policy import strict_json
 from .evidence import check_evidence
 
@@ -233,10 +235,6 @@ def _field_present(record, path):
     return None
 
 
-def _ignored(path, patterns):
-    return any(path == pattern or path.startswith(pattern + ".") for pattern in patterns)
-
-
 def load_observation_document(path):
     """读取 agent-immunity-probe 产出的完整观测文档。"""
     try:
@@ -274,7 +272,95 @@ def _index_calls(calls):
     return indexed
 
 
-def observation_changes(old_calls, new_calls, ignore=()):
+_JSON_TYPES = {dict: "object", list: "array", str: "string", bool: "boolean",
+               int: "number", float: "number", type(None): "null"}
+
+
+def _ignore_paths(patterns):
+    # 历史配置中的 $ 是普通字段名。根位置仅用于展示，不能借此忽略整个返回。
+    return {('["$"]' + p[1:]) if p == "$" or p.startswith(("$.", "$[")) else p for p in patterns}
+
+
+def _member_path(parent, key):
+    # 点号仍用于常规成员和数组下标。括号中的 JSON 字符串保留复杂键的准确边界。
+    if not key or any(c in key for c in ".[]") or (parent is None and key == "$"):
+        return (parent or "") + "[" + json.dumps(key, ensure_ascii=False) + "]"
+    return parent + "." + key if parent is not None else key
+
+
+def _json_fields(document, ignored):
+    """直接遍历观测保存的 JSON，避免从有歧义的点号路径反向取值。"""
+    fields = {}
+    pending = [(None, document)]
+    while pending:
+        path, value = pending.pop()
+        if path in ignored:
+            continue
+        fields["$" if path is None else path] = (_JSON_TYPES[type(value)], value)
+        if isinstance(value, dict):
+            pending.extend((_member_path(path, key), item) for key, item in value.items())
+        elif isinstance(value, list):
+            pending.extend((_member_path(path, str(i)), item) for i, item in enumerate(value))
+    return fields
+
+
+def _text_fields(record, ignored):
+    document, text = record.get("json"), record.get("text")
+    raw_only = "json" not in record and isinstance(text, str)
+    if raw_only:
+        try:
+            document = strict_json(text)
+        except (ValueError, RecursionError):
+            document = None
+    # v1 探针把纯文本和合法的 JSON null 都存成 json: null，原始文本可区分二者。
+    if document is not None or (isinstance(text, str) and text.strip() == "null"):
+        return _json_fields(document, ignored)
+    shape = record.get("shape") or {}
+    if isinstance(text, str) and (shape == {"text": "string"} or (raw_only and not shape)):
+        fields = {"$": ("text", _MISSING)}
+        if "text" not in ignored:
+            fields["text"] = ("string", text)
+        return fields
+    # 早期 shape 用空路径记根标量，其余路径中的 $ 是普通成员。缺少原 JSON 时只能核对类型。
+    if set(shape) == {""}:
+        return {"$": (shape[""], _MISSING)}
+    fields = {}
+    for old_path, kind in shape.items():
+        path = None
+        for key in old_path.split("."):
+            path = _member_path(path, key)
+            if path in ignored:
+                break
+        else:
+            fields[path] = (kind, _MISSING)
+    return fields
+
+
+def _field_changes(before, after):
+    """字段增删、类型和值使用同一组报告代码；根位置只在有可比较的文档时使用。"""
+    for path in sorted(before.keys() - after.keys() - {"$"}):
+        yield {"kind": "FIELD_REMOVED", "path": path}
+    for path in sorted(after.keys() - before.keys() - {"$"}):
+        yield {"kind": "FIELD_ADDED", "path": path}
+    old_plain = before.get("$", (None,))[0] == "text"
+    new_plain = after.get("$", (None,))[0] == "text"
+    for path in sorted(before.keys() & after.keys()):
+        old_kind, old_value = before[path]
+        new_kind, new_value = after[path]
+        if old_kind != new_kind:
+            # 旧报告用字段增删表示纯文本和 JSON 的切换；同名字段无法表达切换时才补根类型。
+            if path == "$" and old_plain != new_plain and before.keys() != after.keys():
+                continue
+            yield {"kind": "OBSERVATION_TYPE_CHANGED", "path": path, "before": old_kind, "after": new_kind}
+        elif (old_kind not in ("object", "array") and old_plain == new_plain
+              and old_value is not _MISSING and new_value is not _MISSING and not _json_equal(old_value, new_value)):
+            change = {"kind": "VALUE_CHANGED", "path": path}
+            if not old_plain:
+                change.update(before=_preview(old_value), after=_preview(new_value))
+            yield change
+
+
+def observation_changes(old_calls, new_calls, ignore=(), ignore_structured=()):
     """比较两份观测：字段增删、类型变化、取值变化与调用集合差异。"""
     changes = []
 
@@ -285,6 +371,8 @@ def observation_changes(old_calls, new_calls, ignore=()):
         entry.update(extra)
         changes.append(entry)
 
+    ignore = _ignore_paths(ignore)
+    ignore_structured = _ignore_paths(ignore_structured)
     for call_id in sorted(set(old_calls) | set(new_calls)):
         before, after = old_calls.get(call_id), new_calls.get(call_id)
         if before is None or after is None:
@@ -295,35 +383,15 @@ def observation_changes(old_calls, new_calls, ignore=()):
         old_decision, new_decision = before.get("decision"), after.get("decision")
         if old_decision is not None and new_decision is not None and old_decision != new_decision:
             add("DECISION_CHANGED", call_id, before=old_decision, after=new_decision)
-        if bool(before.get("structured")) != bool(after.get("structured")):
-            add("STRUCTURED_ADDED" if after.get("structured") else "STRUCTURED_REMOVED", call_id)
-        shape_before, shape_after = before.get("shape") or {}, after.get("shape") or {}
-        for path in sorted(set(shape_before) - set(shape_after)):
-            if not _ignored(path, ignore):
-                add("FIELD_REMOVED", call_id, path)
-        for path in sorted(set(shape_after) - set(shape_before)):
-            if not _ignored(path, ignore):
-                add("FIELD_ADDED", call_id, path)
-        for path in sorted(set(shape_before) & set(shape_after)):
-            if _ignored(path, ignore):
-                continue
-            if shape_before[path] != shape_after[path]:
-                add("OBSERVATION_TYPE_CHANGED", call_id, path,
-                    before=shape_before[path], after=shape_after[path])
-                continue
-            if shape_after[path] in ("object", "array"):
-                continue
-            old_json, new_json = before.get("json"), after.get("json")
-            # JSON 与纯文本的差异会表现为字段增删（text 与具体字段），这里只比较同形态取值。
-            if old_json is None and new_json is None:
-                if before.get("text") != after.get("text"):
-                    add("VALUE_CHANGED", call_id, "text")
-                break
-            old_value = _value_at(old_json, path)
-            new_value = _value_at(new_json, path)
-            if old_value is not _MISSING and new_value is not _MISSING and not _json_equal(old_value, new_value):
-                add("VALUE_CHANGED", call_id, path,
-                    before=_preview(old_value), after=_preview(new_value))
+        old_structured, new_structured = before.get("structured"), after.get("structured")
+        if (old_structured is None) != (new_structured is None):
+            add("STRUCTURED_ADDED" if new_structured is not None else "STRUCTURED_REMOVED", call_id, source="structured")
+        elif old_structured is not None:
+            for change in _field_changes(_json_fields(old_structured, ignore_structured),
+                                         _json_fields(new_structured, ignore_structured)):
+                add(call=call_id, source="structured", **change)
+        for change in _field_changes(_text_fields(before, ignore), _text_fields(after, ignore)):
+            add(call=call_id, **change)
     return changes
 
 
@@ -334,20 +402,23 @@ def _preview(value, limit=120):
 
 
 def load_expectations(path):
-    """读取断言文件：ignore 路径列表与 expect 断言列表。"""
+    """读取业务断言以及分别用于文本与结构化结果的忽略路径。"""
     try:
         data = strict_json(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError) as exc:
         raise ValueError(f"断言文件无法读取: {Path(path).name}") from exc
     if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1:
         raise ValueError("断言文件必须是 version=1 的对象")
-    unknown = set(data) - {"version", "ignore", "expect", "forbid_effects", "note"}
+    unknown = set(data) - {"version", "ignore", "ignore_structured", "expect", "forbid_effects", "note"}
     if unknown:
         raise ValueError(f"断言文件含不支持的字段: {', '.join(sorted(unknown))}")
-    ignore = data.get("ignore", [])
+    paths = {}
+    for key in ("ignore", "ignore_structured", "forbid_effects"):
+        entries = data.get(key, [])
+        if not isinstance(entries, list) or any(not isinstance(item, str) or not item for item in entries):
+            raise ValueError(f"{key} 必须是非空字符串列表")
+        paths[key] = entries
     expect = data.get("expect", [])
-    if not isinstance(ignore, list) or any(not isinstance(item, str) or not item for item in ignore):
-        raise ValueError("ignore 必须是非空字符串列表")
     if not isinstance(expect, list):
         raise ValueError("expect 必须是列表")
     for index, item in enumerate(expect):
@@ -370,10 +441,7 @@ def load_expectations(path):
                 raise ValueError(f"expect 第 {index + 1} 项的 exists 需要非空 path，各段不能为空")
         elif ("path" in item) != ("equals" in item) or ("path" in item and not isinstance(item["path"], str)):
             raise ValueError(f"expect 第 {index + 1} 项需要同时指定字符串 path 和 equals")
-    forbid = data.get("forbid_effects", [])
-    if not isinstance(forbid, list) or any(not isinstance(item, str) or not item for item in forbid):
-        raise ValueError("forbid_effects 必须是非空字符串列表")
-    return {"ignore": ignore, "expect": expect, "forbid_effects": forbid}
+    return {**paths, "expect": expect}
 
 
 def _relative_effect_path(value):
@@ -539,6 +607,7 @@ def run(policy_path, old_catalog_path, new_catalog_path,
     failures = []
     if new_observations is not None:
         spec = expectations or {"ignore": [], "expect": []}
+        structured_ignores = spec.get("ignore_structured", [])
         # 只给新版观测时做单版本断言（例如升级后核对"该被拒的确实被拒了"）。
         before = {}
         evidence = {}
@@ -560,7 +629,7 @@ def run(policy_path, old_catalog_path, new_catalog_path,
         # 仅在记录有效时比较输出。工具、参数和调用顺序均会影响有状态的策略判定。
         observation_changes_list = []
         if old_observations is not None and all(item["status"] != "invalid" for item in evidence.values()):
-            observation_changes_list = observation_changes(before, after, spec["ignore"])
+            observation_changes_list = observation_changes(before, after, spec["ignore"], structured_ignores)
             if all(item["status"] == "matched" for item in evidence.values()):
                 if list(before) != list(after):
                     failures.append({"reason": "两份观测的调用集合或执行顺序不同"})
@@ -585,6 +654,7 @@ def run(policy_path, old_catalog_path, new_catalog_path,
             "changes": observation_changes_list,
             "expectation_failures": failures,
             "ignored_paths": spec["ignore"],
+            "ignored_structured_paths": structured_ignores,
             "effects": document.get("effects", []),
             "proxied": proxied,
             "evidence": evidence,
@@ -641,16 +711,36 @@ def _write_report(args, payload):
             if source is not None and (destination == source.resolve() or
                                        (target.exists() and source.exists() and target.samefile(source))):
                 raise ValueError("--output 不能覆盖策略、目录快照、观测或断言文件")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(payload + "\n", encoding="utf-8")
+        write_atomic(destination, (payload + "\n").encode("utf-8"))
     except (OSError, RuntimeError):
         raise ValueError("无法写入 --output，请检查报告路径和写入权限") from None
 
 
+class _DrillParser(argparse.ArgumentParser):
+    def error(self, message):
+        # 只有完成比较且需要人工复核的报告才返回 2。
+        self.print_usage(sys.stderr)
+        self.exit(1, f"{self.prog}: {message}\n本次未写入报告，请勿使用已有报告作为本次结果。\n")
+
+
+def display_result(report, as_json, saved):
+    """两个升级入口都要在终端输出完成后才返回验收结论。"""
+    try:
+        print_report(report, as_json)
+        sys.stdout.flush()
+    except (OSError, ValueError) as error:
+        if isinstance(error, OSError) and sys.stdout is sys.__stdout__:
+            # 真实管道写入失败时避免解释器退出再刷新一次，覆盖约定的失败码。
+            with suppress(OSError, ValueError):
+                sys.stdout.close()
+        print(f"无法输出升级验收结果。{saved}", file=sys.stderr)
+        return 1
+    return EXIT_CODES[report["status"]]
+
+
 def main(argv=None):
     configure_cli_output(argv)
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = _DrillParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--policy", required=True, type=Path, help="升级前已验收的本地策略")
     parser.add_argument("--candidate-policy", type=Path, help="可选，核对候选策略与新快照，并与原策略比较授权")
     parser.add_argument("--old-catalog", required=True, type=Path, help="升级前的 tools/list 快照")
@@ -669,21 +759,17 @@ def main(argv=None):
         parser.error("--expect 必须与观测一起使用")
     try:
         expectations = load_expectations(args.expect) if args.expect else None
-    except ValueError as error:
-        parser.error(str(error))
-    try:
         report = run(args.policy, args.old_catalog, args.new_catalog,
                      args.old_observations, args.new_observations, expectations, candidate_policy=args.candidate_policy,
                      require_evidence=args.require_evidence)
-    except ValueError as error:
-        parser.error(str(error))
-    if args.output:
-        try:
+        if args.output:
             _write_report(args, json.dumps(report, ensure_ascii=True, sort_keys=True))
-        except ValueError as error:
-            parser.error(str(error))
-    print_report(report, as_json=args.json)
-    return EXIT_CODES[report["status"]]
+    except ValueError as error:
+        parser.exit(1, f"升级比较中止：{error}\n本次未写入报告，请勿使用已有报告作为本次结果。\n")
+    except (OSError, RuntimeError):
+        parser.exit(1, "升级比较中止，请检查输入文件和运行环境。本次未写入报告，请勿使用已有报告作为本次结果。\n")
+    saved = "本次报告已写入 --output。" if args.output else "本次未写入报告。"
+    return display_result(report, args.json, saved)
 
 
 def print_report(report, as_json=False):
@@ -714,11 +800,17 @@ def print_report(report, as_json=False):
                 location = change.get("field") or change.get("path") or ""
                 subject = change.get("tool") or change.get("call") or ""
                 labels = [json.dumps(value, ensure_ascii=True) for value in (subject, location) if value]
-                print(f"  - {title} " + " ".join([change["kind"], *labels]))
+                source = title
+                if change.get("source") == "structured":
+                    source = "structuredContent"
+                elif "call" in change and "path" in change:
+                    source = "返回文本"
+                print(f"  - {source} " + " ".join([change["kind"], *labels]))
         observations = report.get("observations")
         if observations is not None:
             print(f"  观测调用 {len(observations['calls'])} 个，"
-                  f"忽略路径 {len(observations['ignored_paths'])} 条，"
+                  f"文本忽略路径 {len(observations['ignored_paths'])} 条，"
+                  f"结构化忽略路径 {len(observations.get('ignored_structured_paths', []))} 条，"
                   f"断言失败 {len(observations['expectation_failures'])} 条")
             for side, result in observations["evidence"].items():
                 label = "旧观测" if side == "old" else "新观测"
