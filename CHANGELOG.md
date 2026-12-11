@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+- Issues, PRs and reviews are welcome in English or Chinese. Before merge, the author or a maintainer supplies an English PR title and summary. New commit subjects use English. See the [migration inventory](docs/english-first-inventory.md).
+
 尚未开始的公开承诺，列在这里是为了不让"稳定发行"看起来比实际更完整（见
 [产品路线图](docs/product-roadmap.md) 的"稳定发行"一行）：
 

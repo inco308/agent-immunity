@@ -5,6 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
+        You can write this issue in English or Chinese.
+
         **Do not paste real credentials.** Use fake values such as `sk-test-0000` or the placeholder
         `[REDACTED]`, and trim policies and upstream catalogs to the smallest excerpt that shows the
         problem. Issues containing real tokens, passwords, customer data or a full third-party tool

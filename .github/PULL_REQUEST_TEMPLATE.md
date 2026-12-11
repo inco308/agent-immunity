@@ -1,18 +1,21 @@
 # Pull request
 
 <!--
-Thanks for the PR. Keep it small and complete; if it adds a policy field, an API or an entry point,
-an issue should exist first. Issues and PR descriptions are welcome in Chinese or English.
+You can open issues and PRs, discuss changes and review code in English or Chinese.
+Before merge, the author or a maintainer supplies an English PR title and the English summary
+below. Use English for the first line of each new commit message.
+If the change adds a policy field, an API or an entry point, link the issue opened for it.
 -->
 
-## What this changes
+## English summary
 
-<!-- One or two sentences. Link the issue: "Fixes #123". -->
+- **Change** — <!-- What changed? Link the issue, if applicable. -->
+- **Impact** — <!-- Who is affected and how? For a policy change, name the capability and destination. -->
+- **Validation** — <!-- Which check did you run, and what did you observe? Note any checks still pending. -->
 
-## Why
+## Additional details
 
-<!-- What goes wrong without this? If it is a behaviour change, what breaks for existing users?
-     For a refusal becoming possible or impossible, name the capability and the sink. -->
+<!-- Optional. English or Chinese is welcome here and in the review discussion. -->
 
 ## Checklist
 

@@ -5,6 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
+        You can describe your proposed case in English or Chinese.
+
         The rule dataset (`agent_immunity/dataset/cases.json`) is data, not code: the simulated
         benchmark replays it, CI runs it on every OS and Python version, and
         `tests/test_benchmark.py` asserts invariants on top of it. A good proposal is one fixed
