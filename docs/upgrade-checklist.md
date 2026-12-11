@@ -223,7 +223,9 @@ agent-immunity-probe --calls side-calls.json --policy <你的策略>.json \
 
 默认 `mode=metadata` 只比较大小和修改时间。若要发现同大小且修改时间被恢复的改写，在上面的 `--` 前加 `--watch-content`。该选项对所有 `--watch` 目录生效，额外读取普通文件并比较 SHA-256（`mode=sha256`）。文件内容和摘要不进入快照差异，调用参数、上游返回和路径仍可能敏感。
 
-每个根目录每次最多扫描 2,000 个目录项（含子目录），内容模式每文件最多 8 MiB，每根每次合计最多 64 MiB。超限、遇到链接或特殊文件、读取失败或发现扫描期间文件变化时，`probe` 在 `effects` 中标记 `truncated=true`，用 `incomplete.before` 或 `incomplete.after` 指出原因，清空该根的差异列表。采集成功不代表验收通过，`drill` 会判错。根目录本身不可访问或为链接时采集直接失败。
+每个根目录每次最多扫描 2,000 个目录项（含子目录），内容模式每文件最多 8 MiB，每根每次合计最多 64 MiB。超限、遇到链接或特殊文件、读取失败或发现扫描期间文件变化时，`probe` 在 `effects` 中标记 `truncated=true`，用 `incomplete.before` 或 `incomplete.after` 指出这一次采集里哪次扫描不完整，清空该根的差异列表。根目录本身不可访问或为链接时采集直接失败。
+
+对照两个版本时，`agent-immunity-drill` 和 `agent-immunity upgrade` 都会检查已提供的两侧快照。任一侧截断即退出 `1`，在 `observations.expectation_failures` 中标明“旧观测”或“新观测”和对应的监控目录。两侧都截断时分别列出。即使没有配置禁止路径，也会执行完整性检查；`forbid_effects` 仍只约束新版。
 
 仅用于路径可信、没有其他进程同时改写的普通磁盘目录，避免经过链接、挂载点和虚拟文件系统。快照不提供原子隔离。
 

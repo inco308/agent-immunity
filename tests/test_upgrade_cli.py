@@ -7,7 +7,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from agent_immunity import capture, cli, probe
+from agent_immunity import capture, cli, drill, probe
 from tests.support import temporary_directory
 from tests.test_drill_provenance import CATALOG, FIXTURES, POLICY, UPGRADED, document
 
@@ -31,6 +31,7 @@ class UpgradeCliTests(unittest.TestCase):
         self.fail_at = None
         self.new_catalog = CATALOG
         self.drop_evidence = False
+        self.snapshot_overrides = {}
         self.after_old_probe = None
         self.new_version = "2025.9.25"
 
@@ -61,7 +62,8 @@ class UpgradeCliTests(unittest.TestCase):
             data["calls"] = [dict(fixture["calls"][0], decision="PASS")]
             if "--watch" in options:
                 data["effects"] = [{"root": options[options.index("--watch") + 1], "mode": "sha256",
-                                    "created": [], "modified": [], "removed": [], "truncated": False}]
+                                    "created": [], "modified": [], "removed": [], "truncated": False,
+                                    **self.snapshot_overrides.get(side, {})}]
             if self.drop_evidence and side == "new":
                 del data["evidence"]
             path.write_text(json.dumps(data), encoding="utf-8")
@@ -69,7 +71,7 @@ class UpgradeCliTests(unittest.TestCase):
                 self.after_old_probe()
         return 0
 
-    def invoke(self, *options):
+    def invoke(self, *options, stdout=None):
         args = ["upgrade", "--policy", str(POLICY), "--calls", str(self.calls),
                 "--output-dir", str(self.output), *options]
         if self.candidate:
@@ -78,7 +80,7 @@ class UpgradeCliTests(unittest.TestCase):
         with (
             patch.object(capture, "main", side_effect=lambda argv: self.collect("catalog", argv)),
             patch.object(probe, "main", side_effect=lambda argv: self.collect("observations", argv)),
-            redirect_stdout(StringIO()), redirect_stderr(StringIO()),
+            redirect_stdout(stdout if stdout is not None else StringIO()), redirect_stderr(StringIO()),
         ):
             return cli.main(args)
 
@@ -158,6 +160,52 @@ class UpgradeCliTests(unittest.TestCase):
             self.assertIn("--watch-content", options)
             self.assertEqual(Path(options[options.index("--watch") + 1]), root)
             self.assertEqual(float(options[options.index("--timeout") + 1]), 12)
+
+    def snapshot_reports(self, *options):
+        """用离线 CLI 重放一键验收刚生成的两份目录、两份观测；两边都读取公开 JSON 输出。"""
+        self.candidate = None
+        self.new_version = "2025.8.4"
+        watch = self.root / "watch"
+        watch.mkdir(exist_ok=True)
+        output = StringIO()
+        upgrade_code = self.invoke("--watch", str(watch), "--watch-content", "--json", *options, stdout=output)
+        upgrade_report = json.loads(output.getvalue())
+        self.assertEqual(upgrade_report, json.loads((self.output / "report.json").read_bytes()))
+        argv = ["--policy", str(POLICY), "--require-evidence", "--json", *options]
+        for side in ("old", "new"):
+            for kind in ("catalog", "observations"):
+                argv.extend([f"--{side}-{kind}", str(self.output / f"{side}-{kind}.json")])
+        with redirect_stdout(StringIO()) as offline:
+            offline_code = drill.main(argv)
+        return (("upgrade", upgrade_code, upgrade_report), ("drill", offline_code, json.loads(offline.getvalue())))
+
+    def test_snapshot_completeness_for_both_upgrade_commands(self):
+        for old_bad, new_bad in ((False, False), (True, False), (False, True), (True, True)):
+            self.output = self.root / f"observation-{old_bad}-{new_bad}"
+            self.snapshot_overrides = {"old": {"truncated": old_bad}, "new": {"truncated": new_bad}}
+            sides = [label for label, bad in (("旧观测", old_bad), ("新观测", new_bad)) if bad]
+            for name, code, report in self.snapshot_reports():
+                with self.subTest(command=name, old_bad=old_bad, new_bad=new_bad):
+                    self.assertEqual((code, report["status"]), (1, "error") if sides else (0, "pass"))
+                    obs = report["observations"]
+                    self.assertEqual({side: value["status"] for side, value in obs["evidence"].items()},
+                                     {"old": "matched", "new": "matched"})
+                    reasons = [item["reason"] for item in obs["expectation_failures"]]
+                    self.assertEqual(len(reasons), len(sides))
+                    for label in sides:
+                        self.assertTrue(any(label in reason and "截断" in reason for reason in reasons), reasons)
+
+    def test_forbidden_effects_still_apply_only_to_candidate(self):
+        spec = self.root / "expect.json"
+        spec.write_text(json.dumps({"version": 1, "forbid_effects": ["report.txt"]}), encoding="utf-8")
+        for side in ("old", "new"):
+            self.output = self.root / f"forbidden-{side}"
+            self.snapshot_overrides = {side: {"created": ["report.txt"]}}
+            for name, code, report in self.snapshot_reports("--expect", str(spec)):
+                with self.subTest(command=name, side=side):
+                    self.assertEqual((code, report["status"]), (1, "error") if side == "new" else (0, "pass"))
+                    paths = [item["path"] for item in report["observations"]["expectation_failures"]]
+                    self.assertEqual(paths, ["report.txt"] if side == "new" else [])
 
     def test_invalid_monitoring_or_assertion_stops_before_launch(self):
         spec = self.root / "expect.json"

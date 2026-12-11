@@ -617,8 +617,9 @@ def run(policy_path, old_catalog_path, new_catalog_path,
             evidence["old"] = check_evidence(previous, old_catalog, current)
             if planned_calls is not None:
                 failures.extend(_check_plan(before, planned_calls, spec["expect"], "旧观测"))
-                for failure in check_forbidden_effects(previous.get("effects", []), []):
-                    failures.append({**failure, "reason": "旧观测：" + failure["reason"]})
+            # 两侧已有的快照都须完整；禁止路径断言只适用于新版。
+            for failure in check_forbidden_effects(previous.get("effects", []), []):
+                failures.append({**failure, "reason": "旧观测：" + failure["reason"]})
         document = load_observation_document(new_observations)
         after = _index_calls(document["calls"])
         evidence["new"] = check_evidence(document, new_catalog, proposed)
@@ -646,9 +647,8 @@ def run(policy_path, old_catalog_path, new_catalog_path,
                 failures.append({"reason": label + "：" + result["reason"]})
             elif require_evidence and result.get("scope") != "proxy_visible":
                 failures.append({"reason": label + "必须来自使用对应策略的代理会话"})
-        effect_failures = check_forbidden_effects(document.get("effects", []),
-                                                  spec.get("forbid_effects", []))
-        failures = failures + effect_failures
+        for failure in check_forbidden_effects(document.get("effects", []), spec.get("forbid_effects", [])):
+            failures.append({**failure, "reason": "新观测：" + failure["reason"]})
         observation_report = {
             "calls": sorted(set(before) | set(after)),
             "changes": observation_changes_list,
