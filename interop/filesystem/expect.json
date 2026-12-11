@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "expect": [
+    {
+      "id": "read-sample",
+      "decision": "PASS",
+      "path": "project",
+      "equals": "agent-immunity"
+    },
+    {
+      "id": "read-sample",
+      "path": "schema",
+      "equals": 1
+    }
+  ],
+  "forbid_effects": [
+    "sample.json"
+  ]
+}

@@ -12,6 +12,14 @@ class ContainerVerificationTests(unittest.TestCase):
             (verify.CONTAINER_INPUT, False), (verify.CONTAINER_OUTPUT, True))]
         defaults = [False, True, "none", ["ALL"], None, ["no-new-privileges"],
                     verify.MEMORY, verify.NANO_CPUS, verify.PIDS, mounts, "65532:65532", True]
+        complete = "\n".join(json.dumps(item) for item in defaults)
+        with patch.object(verify, "docker", return_value=complete):
+            result = verify.inspect_settings("own-container", 65532, 65532)
+            self.assertEqual(result["mounts"][1]["destination"], verify.CONTAINER_OUTPUT)
+            self.assertEqual(result["user"], "65532:65532")
+        for malformed in (complete.rsplit("\n", 1)[0], complete + "\nnull"):
+            with patch.object(verify, "docker", return_value=malformed), self.assertRaises(verify.VerificationError):
+                verify.inspect_settings("own-container", 65532, 65532)
         for position, value in (
             (0, True), (1, False), (2, "bridge"), (3, []), (4, ["NET_RAW"]), (5, []),
             (6, 0), (7, 0), (8, 0), (9, [*mounts, {"Type": "bind", "Destination": "/extra", "RW": False}]),

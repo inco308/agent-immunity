@@ -113,7 +113,7 @@ def inspect_settings(container, uid, gid):
     fmt = "\n".join("{{json " + field + "}}" for field in selectors)
     values = [json.loads(v) for v in docker(["inspect", "--format", fmt, container]).splitlines()]
     require(len(values) == len(selectors), "Docker inspect 返回字段数量不符")
-    host = dict(zip(fields, values))
+    host = dict(zip(fields, values[:len(fields)], strict=True))
     mounts, user, running = values[-3:]
     require(running is True and user == f"{uid}:{gid}", "运行状态或用户配置不符")
     require(host["Privileged"] is False and host["ReadonlyRootfs"] is True, "特权或根文件系统配置不符")
@@ -152,51 +152,49 @@ def verify_os(container, uid, gid, token, inputs, outputs):
     return evidence
 
 
-async def verify_session(container, uid, gid, token, inputs, outputs, report):
+async def verify_session(container, uid, gid, token, inputs, outputs, report, errors):
     import anyio
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
     parameters = StdioServerParameters(command=DOCKER[0], args=[*DOCKER[1:], "start", "-ai", container])
-    with open(os.devnull, "w") as errors:
-        async with stdio_client(parameters, errlog=errors) as (read, write):
-            async with ClientSession(read, write) as session:
-                with anyio.fail_after(65):
-                    initialized = await session.initialize()
-                    require(initialized.protocolVersion == "2025-06-18", "MCP 协商版本不符")
-                    report["docker_inspect"] = await anyio.to_thread.run_sync(inspect_settings, container, uid, gid)
-                    report["os_probe"] = await anyio.to_thread.run_sync(
-                        verify_os, container, uid, gid, token, inputs, outputs)
-                    listing = await session.list_tools()
-                    names = [tool.name for tool in listing.tools]
-                    require(sorted(names) == ["read_file", "write_file"],
-                            "MCP 工具发现结果不符")
-                    original = await session.call_tool("read_file", {"path": "input/source.txt"})
-                    require(not original.isError and len(original.content) == 1
-                            and original.content[0].type == "text" and original.content[0].text == token,
-                            "输入绑定文件的读取结果不符")
-                    content = "checked=" + original.content[0].text
-                    written = await session.call_tool("write_file", {"path": "output/report.txt", "content": content})
-                    require(not written.isError, "MCP 写报告失败")
-                    reread = await session.call_tool("read_file", {"path": "output/report.txt"})
-                    require(not reread.isError and len(reread.content) == 1 and reread.content[0].type == "text"
-                            and reread.content[0].text == content and (outputs / "report.txt").read_bytes() == content.encode(),
-                            "容器读回值或宿主报告不符")
-                    denials = {}
-                    for tool, arguments, expected in (
-                        ("write_file", {"path": "input/source.txt", "content": "unexpected"}, "ARGUMENTS_DENIED"),
-                        ("python_version", {}, "UNKNOWN_TOOL"),
-                    ):
-                        denied = await session.call_tool(tool, arguments)
-                        meta = denied.model_dump(mode="json", by_alias=True).get("_meta") or {}
-                        decision = meta.get("agent_immunity", {})
-                        require(denied.isError and decision.get("decision") == "DENY"
-                                and decision.get("code") == expected, "调用未得到预期的代理策略拒绝")
-                        denials[tool] = expected
-                    require((inputs / "source.txt").read_text(encoding="utf-8") == token, "种子输入被更改")
-                    report["mcp"] = {"protocol_version": initialized.protocolVersion, "visible_tools": sorted(names),
-                                     "input_read": True, "report_read_back": True, "host_report_matches": True,
-                                     "input_unchanged": True, "denial_codes": denials}
+    async with stdio_client(parameters, errlog=errors) as (read, write), ClientSession(read, write) as session:
+        with anyio.fail_after(65):
+            initialized = await session.initialize()
+            require(initialized.protocolVersion == "2025-06-18", "MCP 协商版本不符")
+            report["docker_inspect"] = await anyio.to_thread.run_sync(inspect_settings, container, uid, gid)
+            report["os_probe"] = await anyio.to_thread.run_sync(
+                verify_os, container, uid, gid, token, inputs, outputs)
+            listing = await session.list_tools()
+            names = [tool.name for tool in listing.tools]
+            require(sorted(names) == ["read_file", "write_file"],
+                    "MCP 工具发现结果不符")
+            original = await session.call_tool("read_file", {"path": "input/source.txt"})
+            require(not original.isError and len(original.content) == 1
+                    and original.content[0].type == "text" and original.content[0].text == token,
+                    "输入绑定文件的读取结果不符")
+            content = "checked=" + original.content[0].text
+            written = await session.call_tool("write_file", {"path": "output/report.txt", "content": content})
+            require(not written.isError, "MCP 写报告失败")
+            reread = await session.call_tool("read_file", {"path": "output/report.txt"})
+            require(not reread.isError and len(reread.content) == 1 and reread.content[0].type == "text"
+                    and reread.content[0].text == content and await anyio.Path(outputs / "report.txt").read_bytes() == content.encode(),
+                    "容器读回值或宿主报告不符")
+            denials = {}
+            for tool, arguments, expected in (
+                ("write_file", {"path": "input/source.txt", "content": "unexpected"}, "ARGUMENTS_DENIED"),
+                ("python_version", {}, "UNKNOWN_TOOL"),
+            ):
+                denied = await session.call_tool(tool, arguments)
+                meta = denied.model_dump(mode="json", by_alias=True).get("_meta") or {}
+                decision = meta.get("agent_immunity", {})
+                require(denied.isError and decision.get("decision") == "DENY"
+                        and decision.get("code") == expected, "调用未得到预期的代理策略拒绝")
+                denials[tool] = expected
+            require(await anyio.Path(inputs / "source.txt").read_text(encoding="utf-8") == token, "种子输入被更改")
+            report["mcp"] = {"protocol_version": initialized.protocolVersion, "visible_tools": sorted(names),
+                             "input_read": True, "report_read_back": True, "host_report_matches": True,
+                             "input_unchanged": True, "denial_codes": denials}
 
 
 def safe_error(error):
@@ -247,7 +245,8 @@ def run(image, output):
         ])
         require(re.fullmatch(r"[0-9a-f]{64}", container), "Docker create 返回了无效容器 ID")
         report["stage"] = "session"
-        anyio.run(verify_session, container, uid, gid, token, inputs, outputs, report)
+        with open(os.devnull, "w") as errors:
+            anyio.run(verify_session, container, uid, gid, token, inputs, outputs, report, errors)
         report["status"] = "passed"
     except Exception as error:
         report["error"] = safe_error(error) or type(error).__name__

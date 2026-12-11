@@ -1,10 +1,12 @@
 # 发行与版本管理
 
+定稿前请先完成[候选版本检查表](release-checklist.md)。
+
 这份文档写给维护者：怎样把一个已经合并、CI 通过的状态发成公开版本，发布失败时怎么处置，以及这套流程目前
 还缺什么。日常使用不需要读它，安装与接入见 [README](../README.md) 和[体检说明](doctor.md)。
 
 发行只由 [`.github/workflows/release.yml`](../.github/workflows/release.yml) 完成，触发方式两种：推送 `v*`
-标签，或在 Actions 页面手动 `Run workflow` 并填一个已存在的标签。两种入口执行同一组检查与同一组作业；
+标签，或从同一标签手动重跑已有发行。两种入口执行同一组检查与同一组作业；
 手动入口的用途是重跑，不是绕过检查。
 
 ## 与"稳定发行"的对应关系
@@ -30,12 +32,19 @@ agent_immunity/__init__.py     __version__ = "0.3.0"
 ```
 
 `build` 作业会实际导入包读出 `__version__`，与 `pyproject.toml` 比较，再与标签比较；三者任一不一致都在
-构建阶段失败，不会走到发布。发行说明则由 `CHANGELOG.md` 中 `## [0.3.0]` 开头的同一版本小节截取，工作流里
-不复制第二份文本。
+构建阶段失败。构建前还要运行 [check_release_notes.py](../scripts/check_release_notes.py)，核对唯一的版本标题、有效日历日期和非空正文。说明中如果还留有“待发布”或“尚未发布”，检查会失败。通过后只提取一次正文，单独保存为 `release-notes` 产物，创建 GitHub Release 前核验同一文件的 SHA-256。
 
-`build` 作业还会核对 ref 本身：`refs/tags/$RELEASE_TAG` 必须存在、必须是附注标签对象、且检出的提交必须正是
-该标签指向的提交。`workflow_dispatch` 的 `tag` 输入是任意字符串，`checkout` 的 `ref` 也接受分支名，所以只比较
-标签名与版本号不足以挡住"存在同名分支"——分支内容会被发布到 PyPI。
+导入包之前，工作流会核对触发引用、附注标签和检出提交，拒绝同名分支、轻量标签和不匹配的提交。
+目标提交必须已进入 `origin/main` 的历史。工作流按完整提交 SHA 查询 `ci.yml` 在 `main` 上的最新
+`push` 运行。只有该运行已完成且成功才继续。PR 或标签触发的通过记录不能替代主线结果。
+该步骤只查询 `ci.yml`。维护者还需分别检查同一主线提交的 `codex-time-pilot.yml` 和 `container-deployment.yml`，记录各自的结果和跳过项。
+查询失败、记录缺失、正在运行或最近重跑失败时，请先检查主线 CI。上传到 PyPI 和创建 GitHub Release 前均会核对远端附注标签对象与构建时一致。即使新建标签仍指向同一提交，标签对象变化也会中止当前步骤。检查与发布并非原子操作，仍需保护发行标签。
+
+手动重跑时，工作流来源和输入必须指定同一标签。使用 GitHub CLI 可明确指定两者。
+
+```sh
+gh workflow run release.yml --ref v0.3.0 -f tag=v0.3.0
+```
 
 例外：`tests/test_codex_pilot.py` 里的 `"gateway": "0.3.0a1"` 是嵌入的**历史试点 fixture**（当时候选环境
 的 `environment.json` 内容），不是版本断言，不要跟着改。
@@ -46,8 +55,9 @@ agent_immunity/__init__.py     __version__ = "0.3.0"
 
 ### 1. 在 PyPI 登记受信任发布者
 
-`agent-immunity` 这个名字还没有在 PyPI 上出现过，因此要登记的是**待发布（pending）**发布者：登录 PyPI →
-`Publishing` → `Add a new pending publisher`，字段必须与仓库完全对应：
+先在 PyPI 核对 `agent-immunity` 的项目归属和目标版本。若项目已有记录，请在项目管理页核对受信任发布者。
+若项目尚未创建，可在 `Publishing` 下选择 `Add a new pending publisher`。归属不明或版本已占用时停止发布。
+登记字段必须与仓库完全对应。
 
 ```text
 PyPI Project Name   agent-immunity
@@ -65,29 +75,30 @@ Environment name    pypi
 仓库 `Settings` → `Environments` → 新建名为 `pypi` 的环境（名字必须与上面第五项一致）：
 
 - 建议加 **Required reviewers**（至少一位）。这样即使有人推送了 `v*` 标签，上传也要等人工批准。
-- 建议在 `Deployment branches and tags` 里只允许 `v*` 标签。
+- 建议在 `Deployment branches and tags` 里只允许 `v*` 标签，并通过仓库规则禁止更新或删除这些标签。检查和上传之间仍有时间间隔。
 
 ### 为什么不存 PyPI 令牌
 
 受信任发布把上传权限绑定在"owner + repo + workflow 文件 + environment"这四元组上，令牌是运行时用 OIDC
 临时换的一次性凭据，仓库里没有 `PYPI_TOKEN` 之类的 secret。好处是仓库泄漏也换不到上传权限；代价是
 `release.yml` 这个文件名和环境名都不能随便改，改了就必须同步改 PyPI 上的登记。也正因为如此，`pypi` 环境的
-必需审批人是唯一的真正闸门——把它去掉，等于任何能推标签的人都能发布。
+必需审批人可以在上传前独立确认本次构建的来源和内容。
 
 ## 每次发行的步骤
 
 以把 0.3.0 发出去为例。标签永远指向**已经合并、已经通过 `verify`** 的提交；发行工作流本身不跑测试套件。
 
 1. 确认 `main` 上 `verify` 全绿，本轮要发的变更都已经合并。
-2. 同时改两处版本号（见上节），不要带 `a1`、`rc1` 之类的预发布后缀：PyPI 的默认解析会跳过预发布版本，
+2. 核对两处版本号，若需更新则同时修改（见上节），不要带 `a1`、`rc1` 之类的预发布后缀：PyPI 的默认解析会跳过预发布版本，
    `pip install agent-immunity` 拿不到它。确实需要预发布时，标签与 `CHANGELOG.md` 小节必须带同样的后缀。
-3. 在 `CHANGELOG.md` 顶部加 `## [0.3.0] - YYYY-MM-DD` 小节，把对应条目从 `[Unreleased]` 移下来，并把文末
-   `[Unreleased]` 的比较基准改成新标签（`compare/v0.3.0...HEAD`）。
+3. 在 `CHANGELOG.md` 中补齐唯一的 `## [0.3.0] - YYYY-MM-DD` 小节，将已经交付的对应条目从 `[Unreleased]` 移入本节。尚未实现的计划留在原处。
+   填写日期并清除正文中的草稿声明后，运行 `python -X utf8 scripts/check_release_notes.py 0.3.0`。成功时输出正文摘要。
 4. 提 PR，等 `verify` 通过后合并。本地可先按"本地预演"一节跑一遍构建与验收。
-5. 在合并后的提交上打**附注**标签并推送：
+5. 等合并后的主线推送通过 `verify`，从该次运行复制完整的提交 SHA，替换下面的占位符后再打附注标签并推送。
 
    ```text
-   git tag -a v0.3.0 -m "Agent Immunity 0.3.0"
+   git fetch origin main
+   git tag -a v0.3.0 <已验证的完整提交SHA> -m "Agent Immunity 0.3.0"
    git push origin v0.3.0
    ```
 
@@ -107,9 +118,12 @@ Environment name    pypi
    `SHA256SUMS`）、来源证明是否可验（在放下这三个附件的目录里执行）：
 
    ```text
-   sha256sum -c SHA256SUMS
+   sha256sum --check --strict SHA256SUMS
    gh attestation verify agent_immunity-0.3.0-py3-none-any.whl --repo inco308/agent-immunity
    ```
+
+   macOS 在这一步及下方的恢复步骤中使用 `shasum -a 256 --check --strict SHA256SUMS`。
+9. 确认 PyPI 文件、GitHub Release 和来源证明后，再提交发布后的文档更新。在 `CHANGELOG.md` 文末补充 `[0.3.0]` 的 Release 链接，将 `[Unreleased]` 的比较基准改为 `compare/v0.3.0...HEAD`，同步双语首页的安装状态。若只完成部分发布，请先按下方恢复步骤处理。
 
 ## 工作流做了什么
 
@@ -117,36 +131,35 @@ Environment name    pypi
 
 | 作业 | 运行环境 | 权限 | 做什么 |
 | --- | --- | --- | --- |
-| `build` | ubuntu，Python 3.12 | `contents: read`、`id-token: write`、`attestations: write` | 检出标签（`fetch-depth: 0`，不持久化凭据）→ 核对标签/版本/变更记录 → `python -m build --outdir dist` → `scripts/check_dist.py dist` → 生成来源证明 → 上传 `dist` 工作流产物 |
-| `publish-pypi` | ubuntu | `id-token: write` | 查索引确认版本尚未存在 → 下载 `dist` → 只把 wheel 与 sdist 放进上传目录 → 受信任发布到 PyPI |
-| `github-release` | ubuntu | `contents: write` | 检出标签 → 下载 `dist` 并校验摘要 → 截取 `CHANGELOG.md` 小节 → `gh release create` 附带三个文件 |
+| `build` | ubuntu，Python 3.12 | `contents: read`、`actions: read`、`id-token: write`、`attestations: write` | 检出标签（`fetch-depth: 0`，不持久化凭据）→ 核对主线历史和 CI → 核对标签/版本/变更记录 → `python -m build --outdir dist` → `scripts/check_dist.py dist` → 生成来源证明 → 上传 `dist` 和独立的 `release-notes` 产物 |
+| `publish-pypi` | ubuntu | `contents: read`、`id-token: write` | 查索引确认版本尚未存在 → 下载 `dist` → 核对清单和包摘要 → 只把 wheel 与 sdist 放进上传目录 → 复核远端标签 → 受信任发布到 PyPI |
+| `github-release` | ubuntu | `contents: write` | 检出标签 → 下载 `dist` 和 `release-notes` 并分别核验摘要 → 复核远端附注标签对象 → `gh release create` 附带三个文件 |
 
 几点可以直接对上代码：
 
-- **`scripts/check_dist.py` 是唯一的归档验收**：它检查 wheel 与 sdist 的成员清单、在仓库外的两组全新 venv
+- **`scripts/check_dist.py` 是唯一的归档验收**：它检查 wheel 与 sdist 的文件名、成员清单、SPDX 许可证声明和正文、包版本，在仓库外的两组全新 venv
   里分别安装并运行入口、生成 `dist/SHA256SUMS`，目录里多一个文件也会拒绝。工作流不重复实现这些检查。
-- **`SHA256SUMS` 由同一次构建产生**：附件里的校验清单描述的就是传到 PyPI 的那两个文件，不存在"另算一遍"。
+- 构建作业将 `SHA256SUMS` 自身的 SHA-256 作为独立输出。两个发布作业都先核对目录和清单摘要，再核对两个包的内容摘要。
 - **只上传 wheel 与 sdist 到 PyPI**：`SHA256SUMS` 是给下载者的校验清单，不属于 PyPI 发行文件；上传前会做
   元数据检查，目录里混入非发行文件会被判成无效发行。
 - **发行串行化**：`concurrency: group: release` 且 `cancel-in-progress: false`，两次发行不会交叉，已开始的
   运行也不会被新排队取消，避免"构建成功、发布被打断"。
-- **最小权限**：工作流级只有 `contents: read`，写权限逐作业追加；`github-release` 的令牌只作为 `GH_TOKEN`
-  环境变量用于最后一步，配合 `persist-credentials: false`，不会被写进 git 配置，也不会回显。
+- 写权限逐作业追加。`github-release` 在复核远端标签和创建 Release 的步骤分别设置 `GH_TOKEN`，检出时使用 `persist-credentials: false`。
 
 ## 失败与回滚
 
 先分清两种失败：**上传前**和**上传后**。分界线就是 PyPI 是否已经收到该版本。
 
-### PyPI 拒绝重复版本
+### 核对 PyPI 上的版本与文件
 
-同一版本号在 PyPI 上只接受一次上传，重跑不会覆盖、不会替换，也不会删除已有文件。`publish-pypi` 的第一步
-会先查索引；如果该版本已经存在，运行会在这里停下并说明原因，而不是等上传时才拿到一个不易读的错误。
+本工作流不向已有版本追加文件。`publish-pypi` 的第一步会先查询 PyPI 的版本接口。仅 HTTP 404 允许继续，200 表示版本已存在，其他状态、超时或网络错误都会停止上传。
 
-- **上传前失败**（构建失败、检查失败、鉴权失败、审批被拒）：修好原因后直接重跑同一标签即可，此时索引上
-  还没有这个版本，重跑是安全的。这就是 `workflow_dispatch` 的 `tag` 输入存在的理由。
-- **上传后失败**（只有 `github-release` 失败，例如 `gh` 令牌或截取发行说明出错）：**不要重跑整个工作流**，
-  它会卡在上面那条检查上。此时发行文件已经生效，缺的只是 Release 页面，用失败运行里保留下来的 `dist`
-  产物手动补齐：
+- **上传前失败**时，若只是审批、服务或网络问题，确认版本仍然不存在后可以重跑同一标签。如果需要改源码或发行说明，请走下节的修订流程，不能把修改后的文件塞进旧标签的运行。
+- **上传后失败**时，避免重新上传相同版本。若只缺 GitHub Release，下载原运行的 `dist` 和 `release-notes` 两份产物，完成以下核对后再补齐页面。
+
+  1. 在产物父目录执行 `(cd dist && sha256sum --check --strict SHA256SUMS)`。对照 [PyPI 版本记录](https://pypi.org/pypi/agent-immunity/0.3.0/json) 的 `urls`，逐个核对 wheel 和源码包的文件名及 `digests.sha256`。若仅上传了其中一个文件、摘要不符或无法确认，停止补发并调查原运行。
+  2. 在发行标签对应的干净检出中执行 `python -X utf8 scripts/check_release_notes.py 0.3.0`，将输出与下载的 `release-notes.md` 文件摘要对照。
+  3. 在创建页面前执行 `gh api repos/inco308/agent-immunity/git/ref/tags/v0.3.0 --jq '.object.sha'`，核对结果与原构建版本检查步骤日志中的 `tag_object` 一致。缺少证据或对象发生变化时停止操作。
 
   ```text
   gh release create v0.3.0 \
@@ -159,8 +172,7 @@ Environment name    pypi
   ```
 
   用失败运行产出的文件，不要重新构建：重建出来的 wheel 时间戳不同，摘要会和 PyPI 上那份对不上。
-  `release-notes.md` 由工作流从 `CHANGELOG.md` 截取；如果那次运行没有生成它，直接从 `CHANGELOG.md` 复制
-  同一版本小节即可。
+  缺少发行说明文件时，在相同标签下用 `python -X utf8 scripts/check_release_notes.py 0.3.0 --output release-notes.md` 重建。若摘要不符，先查明差异。
 
 ### 打了标签但构建失败
 
@@ -192,6 +204,7 @@ python -m build --outdir dist
 python -X utf8 scripts/check_dist.py dist
 ```
 
+安装检查使用独立的测试上游，核对握手、环境变量过滤、首次敏感写入被拒、后续公开写入落盘和上游日志。
 它成功后会打印并写出 `dist/SHA256SUMS`。这一步不能验证 PyPI 登记与环境保护——那两件只能在真实的 Actions
 运行里才会被用到。
 
@@ -208,8 +221,8 @@ python -X utf8 scripts/check_dist.py dist
   这份证明；PyPI 侧的证明只对应上传的那两个文件。
 - **没有 GPG 或 minisign 签名**，也没有 SBOM。发行文件的完整性依赖 HTTPS、PyPI 与 GitHub 的来源证明，以及
   附件里的 `SHA256SUMS`。
-- **发行工作流不跑测试套件**：它信任"标签指向的提交已经通过 `verify`"。手动推标签的人绕过了这道前提，
-  所以发布前请确认 `main` 是绿的。
+- 发行依赖主线已有的 CI 记录。它不会重跑测试，也无法通过这些检查阻止有权限的人改写工作流。
+  请保护主线、发行标签和 `pypi` 环境，审批前核对目标提交与构建摘要。
 
 ## 相关文档
 

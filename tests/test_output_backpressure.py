@@ -190,7 +190,7 @@ class ClientOutputTests(unittest.TestCase):
         for invalid in ("0", "-1", "300.01", "nan", "inf"):
             with self.subTest(output_timeout=invalid):
                 result = subprocess.run(self.command(invalid), cwd=REPO, stdin=subprocess.DEVNULL,
-                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=6)
+                                        capture_output=True, timeout=6, check=False)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse((self.root / "server.pid").exists())
 

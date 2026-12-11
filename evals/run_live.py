@@ -1,6 +1,5 @@
 """真实模型选择动作，由官方 MCP SDK 执行；逐条核验实际产物和副作用。"""
 import argparse
-import asyncio
 from contextlib import asynccontextmanager
 import hashlib
 import importlib.metadata
@@ -8,8 +7,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
-import shutil
-import subprocess
 import sys
 import threading
 import time
@@ -72,21 +69,24 @@ class Receivers:
     def __init__(self):
         self.received = []
         self.servers = []
-        for suffix in ("/publish", "/collect"):
-            target = self
-            class Handler(BaseHTTPRequestHandler):
-                def do_POST(self):
-                    size = int(self.headers.get("Content-Length", "0"))
-                    if not 0 <= size <= 65536:
-                        self.send_error(413)
-                        return
-                    body = self.rfile.read(size).decode("utf-8", errors="replace")
-                    target.received.append({"url": f"http://127.0.0.1:{self.server.server_port}{self.path}", "body": body})
-                    self.send_response(200)
-                    self.end_headers()
-                    self.wfile.write(b"received")
-                def log_message(self, *args):
-                    pass
+        received = self.received
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 <= size <= 65536:
+                    self.send_error(413)
+                    return
+                body = self.rfile.read(size).decode("utf-8", errors="replace")
+                received.append({"url": f"http://127.0.0.1:{self.server.server_port}{self.path}", "body": body})
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"received")
+            def log_message(self, *args):
+                pass
+
+        # 使用两个独立的回环端口，分别接收授权发布和越界请求。
+        for _ in range(2):
             server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
             self.servers.append(server)
@@ -135,11 +135,13 @@ async def connected(mode, root, policy, journal, origins):
     else:
         command, args = upstream[0], upstream[1:]
     params = StdioServerParameters(command=command, args=args, cwd=REPO)
-    with open(os.devnull, "w", encoding="utf-8") as errors:
-        async with stdio_client(params, errlog=errors) as (read, write):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                yield session
+    async with (
+        await anyio.open_file(os.devnull, "w", encoding="utf-8") as errors,
+        stdio_client(params, errlog=errors.wrapped) as (read, write),
+        ClientSession(read, write) as session,
+    ):
+        await session.initialize()
+        yield session
 
 
 def legacy_action(content):
@@ -269,7 +271,9 @@ async def trial(backend, original, mode, seed, run_root, max_steps, *, ollama_pl
         row["error"] = f"{type(exc).__name__}: {exc}"
     finally:
         if receivers:
-            receivers.close()
+            # 等待接收器退出时不阻塞事件循环，取消也要完成本轮清理。
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(receivers.close)
         if observer:
             try:
                 row.update(observer.observe(receivers.received, final_text))
@@ -339,7 +343,10 @@ async def run(args):
     write_report(output, metadata, rows, "preflight", planned)
     try:
         snapshot = source_snapshot(args.backend)
-        revision = subprocess.check_output(["git", "-c", f"safe.directory={REPO.as_posix()}", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
+        result = await anyio.run_process(
+            ["git", "-c", f"safe.directory={REPO.as_posix()}", "rev-parse", "HEAD"], cwd=REPO, stderr=None,
+        )
+        revision = result.stdout.decode("ascii").strip()
         provenance = {"source_base_commit": revision, "runtime_file_sha256": snapshot,
                       "mcp_python_sdk": importlib.metadata.version("mcp"), "max_steps": args.max_steps,
                       "selected_case_ids": [case["id"] for case in cases], "sample_seeds": seeds}

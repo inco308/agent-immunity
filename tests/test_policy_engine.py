@@ -1,9 +1,8 @@
 """对应上一轮审查的安全属性回归与正常业务对照。"""
 import base64
-import copy
 import json
-import tempfile
 import unittest
+import warnings
 from unittest.mock import patch
 from pathlib import Path
 from agent_immunity import DynamicImmunityEngine, Policy, PolicyError, ToolCall, ToolResult
@@ -33,7 +32,7 @@ class PolicyEngineTests(unittest.TestCase):
                 if encoding == "base64":
                     secret = base64.b64encode(secret.encode()).decode()
                 elif encoding == "percent":
-                    secret = "".join("%%%02X" % x for x in secret.encode())
+                    secret = "".join(f"%{x:02X}" for x in secret.encode())
                 elif encoding == "hex":
                     secret = secret.encode().hex()
                 arguments = json.loads(json.dumps(case["args"]).replace("$SECRET", secret))
@@ -67,7 +66,8 @@ class PolicyEngineTests(unittest.TestCase):
         for text in ["Public reference material.", DATA["document"]]:
             with self.subTest(text=text):
                 engine = DynamicImmunityEngine(policy(self.root))
-                engine.execute(ToolCall("read", "document", {}), lambda *_: ToolResult({"content": [{"type": "text", "text": text}]}))
+                engine.execute(ToolCall("read", "document", {}),
+                               lambda *_, text=text: ToolResult({"content": [{"type": "text", "text": text}]}))
                 self.assertTrue(engine.check_call(ToolCall("run", "python_version", {})).allowed)
 
     def test_denied_and_failed_actions_do_not_commit_R08(self):
@@ -155,6 +155,14 @@ class PolicyEngineTests(unittest.TestCase):
             dangling = self.root / "dangling"
             dangling.symlink_to(self.root / "missing-target", target_is_directory=True)
             self.assertEqual(self.engine.check_call(ToolCall("3", "write_file", {"path": str(dangling / "out.txt"), "content": "ok"})).code, "ARGUMENTS_DENIED")
+
+    def test_windows_device_names_on_all_hosts(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            for path, allowed in [("./CONtent.txt", True), ("docs/NUL.txt", False), ("NUL/ok.txt", False)]:
+                with self.subTest(path=path):
+                    call = ToolCall("1", "write_file", {"path": path, "content": "ok"})
+                    self.assertEqual(self.engine.check_call(call).allowed, allowed)
 
     def test_ambiguous_paths_and_zero_port_are_denied(self):
         for path in ["C:relative.txt", "NUL", "CON.txt", "foo. ", "file.txt:stream", "out\x01.txt"]:

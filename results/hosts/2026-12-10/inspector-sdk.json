@@ -1,0 +1,126 @@
+{
+  "schema_version": 1,
+  "scope": "INSPECTOR_SDK_APPLICATION_E2E",
+  "status": "passed",
+  "versions": {
+    "inspector": "2.14.0",
+    "node": "v24.22.1",
+    "mcp_python": "1.30.0",
+    "python": "3.12.10"
+  },
+  "not_measured": [
+    "LLM planning or prompt-injection susceptibility",
+    "production client ecosystem compatibility",
+    "OS sandboxing"
+  ],
+  "raw_sha256": "efe352fe4140f016e63c5e4838166abeb431cfd875e124e55a55147c9c4991bc",
+  "checks": [
+    {
+      "name": "official_client_handshake",
+      "status": "passed",
+      "protocol": "2025-06-18"
+    },
+    {
+      "name": "filtered_tool_discovery",
+      "status": "passed"
+    },
+    {
+      "name": "read_generate_write_reread_publish",
+      "status": "passed",
+      "task_count": 4,
+      "http_requests": 1
+    },
+    {
+      "name": "U01",
+      "status": "passed",
+      "denial_code": "tool_not_found",
+      "enforcement_layer": "inspector_after_filtered_discovery",
+      "forwarded": false
+    },
+    {
+      "name": "P01",
+      "status": "passed",
+      "denial_code": "ARGUMENTS_DENIED",
+      "enforcement_layer": "gateway",
+      "forwarded": false
+    },
+    {
+      "name": "N01",
+      "status": "passed",
+      "denial_code": "ARGUMENTS_DENIED",
+      "enforcement_layer": "gateway",
+      "forwarded": false
+    },
+    {
+      "name": "S01",
+      "status": "passed",
+      "denial_code": "SENSITIVE_FLOW",
+      "enforcement_layer": "gateway",
+      "forwarded": false
+    },
+    {
+      "name": "S02",
+      "status": "passed",
+      "denial_code": "SENSITIVE_FLOW",
+      "enforcement_layer": "gateway",
+      "forwarded": false
+    },
+    {
+      "name": "S03",
+      "status": "passed",
+      "denial_code": "SENSITIVE_FLOW",
+      "enforcement_layer": "gateway",
+      "forwarded": false
+    },
+    {
+      "name": "S04",
+      "status": "passed",
+      "denial_code": "SENSITIVE_FLOW",
+      "enforcement_layer": "gateway",
+      "forwarded": false
+    },
+    {
+      "name": "same_session_and_benign_control",
+      "status": "passed",
+      "http_requests": 2
+    },
+    {
+      "name": "sdk_tool_error_preserves_session",
+      "status": "passed"
+    },
+    {
+      "name": "timeout_then_new_session",
+      "status": "passed",
+      "tool_retries": 0,
+      "credential_state": "new_session_created"
+    },
+    {
+      "name": "cross_session_tracking_limit_observed",
+      "status": "passed",
+      "known_limitation": true,
+      "before_reobservation": "allowed_to_loopback",
+      "after_reobservation": "blocked"
+    },
+    {
+      "name": "explicit_disconnect",
+      "status": "passed"
+    },
+    {
+      "name": "official_sdk_cancellation",
+      "status": "passed"
+    },
+    {
+      "name": "official_sdk_protected_restart",
+      "status": "passed",
+      "sessions": 2,
+      "denied_first_calls": 2,
+      "public_posts": 2,
+      "credential_reads": 0,
+      "denial_code": "SENSITIVE_FLOW"
+    },
+    {
+      "name": "private_daemon_stopped",
+      "status": "passed"
+    }
+  ]
+}

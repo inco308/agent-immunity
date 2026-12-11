@@ -95,9 +95,11 @@ class CodexPilotLifecycleTests(unittest.TestCase):
         class CaptureStartup(Exception):
             pass
 
-        with patch.object(host, "_JsonProcess", side_effect=CaptureStartup) as spawn:
-            with self.assertRaises(CaptureStartup):
-                host.host_stage(_executable, project, expect_weekday=expect_weekday)
+        with (
+            patch.object(host, "_JsonProcess", side_effect=CaptureStartup) as spawn,
+            self.assertRaises(CaptureStartup),
+        ):
+            host.host_stage(_executable, project, expect_weekday=expect_weekday)
         startup, startup_cwd = spawn.call_args.args[:2]
         self.assertEqual(startup_cwd, project)
         self.assertEqual(startup, [str(_executable), "-c", self.readbacks[-1],

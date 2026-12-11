@@ -11,6 +11,7 @@ import tempfile
 import time
 from urllib.parse import unquote, urlsplit
 
+from ._cli_encoding import configure_cli_output
 
 PROTOCOL_VERSION = "2025-06-18"
 MAX_PAGES = 32
@@ -93,36 +94,34 @@ async def collect_pages(list_page, deadline, max_pages=MAX_PAGES, max_tools=MAX_
     raise CatalogError("目录页数超过采集上限")
 
 
-async def _capture(command, cwd, timeout):
+async def _capture(command, cwd, timeout, errlog):
     import anyio
     from mcp import ClientSession, StdioServerParameters, types
     from mcp.client.stdio import stdio_client
 
     deadline = time.monotonic() + timeout
     parameters = StdioServerParameters(command=command[0], args=command[1:], cwd=cwd)
-    with open(os.devnull, "w", encoding="utf-8") as errlog:
-        async with stdio_client(parameters, errlog=errlog) as (read, write):
-            async with ClientSession(read, write) as session:
-                # 整个握手和所有分页共享同一时限，超时后由外层 SDK 收回直接上游进程。
-                with anyio.fail_after(max(0, deadline - time.monotonic())):
-                    # 1.30.0 的 initialize() 固定请求 SDK 默认版本，使用公开的类型化接口指定代理版本。
-                    request = types.InitializeRequest(params=types.InitializeRequestParams(
-                        protocolVersion=PROTOCOL_VERSION,
-                        capabilities=types.ClientCapabilities(),
-                        clientInfo=types.Implementation(name="agent-immunity-catalog", version="1"),
-                    ))
-                    result = await session.send_request(types.ClientRequest(request), types.InitializeResult)
-                    if result.protocolVersion != PROTOCOL_VERSION:
-                        raise CatalogError("上游没有协商到所需的 MCP 2025-06-18")
-                    if result.capabilities.tools is None:
-                        raise CatalogError("上游没有声明 tools 能力")
-                    await session.send_notification(types.ClientNotification(types.InitializedNotification()))
+    async with stdio_client(parameters, errlog=errlog) as (read, write), ClientSession(read, write) as session:
+        # 整个握手和所有分页共享同一时限，超时后由外层 SDK 收回直接上游进程。
+        with anyio.fail_after(max(0, deadline - time.monotonic())):
+            # 1.30.0 的 initialize() 固定请求 SDK 默认版本，使用公开的类型化接口指定代理版本。
+            request = types.InitializeRequest(params=types.InitializeRequestParams(
+                protocolVersion=PROTOCOL_VERSION,
+                capabilities=types.ClientCapabilities(),
+                clientInfo=types.Implementation(name="agent-immunity-catalog", version="1"),
+            ))
+            result = await session.send_request(types.ClientRequest(request), types.InitializeResult)
+            if result.protocolVersion != PROTOCOL_VERSION:
+                raise CatalogError("上游没有协商到所需的 MCP 2025-06-18")
+            if result.capabilities.tools is None:
+                raise CatalogError("上游没有声明 tools 能力")
+            await session.send_notification(types.ClientNotification(types.InitializedNotification()))
 
-                    async def list_page(cursor):
-                        params = types.PaginatedRequestParams(cursor=cursor) if cursor is not None else None
-                        return await session.list_tools(params=params)
+            async def list_page(cursor):
+                params = types.PaginatedRequestParams(cursor=cursor) if cursor is not None else None
+                return await session.list_tools(params=params)
 
-                    return await collect_pages(list_page, deadline)
+            return await collect_pages(list_page, deadline)
 
 
 def write_atomic(output, data):
@@ -152,6 +151,7 @@ def _safe_reason(error):
 
 
 def main(argv=None):
+    configure_cli_output(argv)
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
         "用法：--output 快照.json [--timeout 秒] [--cwd 目录] -- 可执行程序 [参数...]。"
         "启动受信上游时，其自身可能执行初始化副作用。输入 schema 可包含敏感常量，请妥善保存快照。"
@@ -180,7 +180,8 @@ def main(argv=None):
     try:
         # SDK 的畸形输入诊断可能包含整行原文。CLI 仅输出已知的固定失败说明。
         logging.disable(logging.CRITICAL)
-        data = anyio.run(_capture, command, args.cwd, args.timeout)
+        with open(os.devnull, "w", encoding="utf-8") as errlog:
+            data = anyio.run(_capture, command, args.cwd, args.timeout, errlog)
         write_atomic(args.output, data)
     except Exception as exc:
         print(_safe_reason(exc) or "目录采集失败，请检查上游协议、启动环境和输出位置", file=sys.stderr)

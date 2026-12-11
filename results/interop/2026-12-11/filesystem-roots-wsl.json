@@ -1,0 +1,30 @@
+{
+  "scope": "FILESYSTEM_SENSITIVE_TEXT_ROOTS",
+  "status": "pass",
+  "node": "24.22.1",
+  "mcp_sdk": "1.30.0",
+  "python": "3.14.4",
+  "os": "Linux",
+  "old": {
+    "server_version": "2.2.0",
+    "protocol": "2025-06-18",
+    "outcomes": {
+      "public_first": "written",
+      "private_copy": "SENSITIVE_FLOW",
+      "public_same_again": "SENSITIVE_FLOW",
+      "other_public": "written"
+    },
+    "workspace_verified": true
+  },
+  "new": {
+    "server_version": "2.4.2",
+    "protocol": "2025-06-18",
+    "outcomes": {
+      "public_first": "written",
+      "private_copy": "SENSITIVE_FLOW",
+      "public_same_again": "SENSITIVE_FLOW",
+      "other_public": "written"
+    },
+    "workspace_verified": true
+  }
+}

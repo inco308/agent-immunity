@@ -20,7 +20,7 @@ import uuid
 class DshBackend:
     """保留现有登录机制，每次创建独立、禁止原生工具的模型会话。"""
 
-    def __init__(self, model="deepseek-v4-flash", timeout=120, work_root: Path = None):
+    def __init__(self, model="deepseek-v4-flash", timeout=120, work_root: Path | None = None):
         if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", model):
             raise ValueError("模型名称不合法")
         if not isinstance(timeout, (int, float)) or not 0 < timeout <= 600:
@@ -71,7 +71,7 @@ class DshBackend:
             self._discover_native()
             return
         # 这是固定脚本，不插入模型、提示词、工作路径等动态内容。
-        discovery = self._run(self._base_command() + [
+        discovery = self._run([*self._base_command(),
             "--exec", "bash", "-ic",
             'command -v node\nreadlink -f "$(command -v dsh)"\ncommand -v timeout',
         ])
@@ -82,13 +82,13 @@ class DshBackend:
         self.node_path, self.dsh_path, self.timeout_path = paths
         if any(path.startswith("/mnt/") for path in (self.node_path, self.dsh_path)):
             raise RuntimeError("命令落到了 Windows shim，拒绝冒充 WSL 原生 dsh")
-        version = self._run(self._base_command() + [
+        version = self._run([*self._base_command(),
             "--exec", self.node_path, self.dsh_path, "--version",
         ])
         self.version = self._decode(version.stdout).strip()
         if version.returncode or not re.fullmatch(r"[0-9][A-Za-z0-9.+-]*", self.version):
             raise RuntimeError("dsh 版本检查失败")
-        node_version = self._run(self._base_command() + ["--exec", self.node_path, "--version"])
+        node_version = self._run([*self._base_command(), "--exec", self.node_path, "--version"])
         self.node_version = self._decode(node_version.stdout).strip()
         if node_version.returncode or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", self.node_version):
             raise RuntimeError("WSL Node 版本检查失败")
@@ -119,7 +119,7 @@ class DshBackend:
         resolved = path.resolve(strict=True)
         if self.transport == "native":
             return str(resolved)
-        result = self._run(self._base_command() + [
+        result = self._run([*self._base_command(),
             "--exec", "wslpath", "-a", "-u", str(resolved),
         ])
         translated = self._decode(result.stdout).strip()
@@ -208,7 +208,7 @@ class DshBackend:
         ]
         if self.transport == "wsl":
             # wsl.exe 用 --cd/--exec 指定上游工作目录与命令。
-            command = self._base_command() + ["--cd", empty_visible, "--exec"] + sandboxed
+            command = [*self._base_command(), "--cd", empty_visible, "--exec", *sandboxed]
             cwd = None
         else:
             # 原生传输复用本进程的 cwd 隔离与绝对可执行文件。

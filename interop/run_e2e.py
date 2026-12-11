@@ -61,7 +61,7 @@ class InspectorClient:
         completed = subprocess.run(
             [self.node, str(CLIENT), "--format", "json", *map(str, args)],
             cwd=REPO, env=self.env, capture_output=True, text=True,
-            encoding="utf-8", timeout=timeout,
+            encoding="utf-8", timeout=timeout, check=False,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         self.commands += 1
@@ -224,8 +224,7 @@ def run(node, output):
             for key, value in arguments.items():
                 if isinstance(value, str):
                     for source, target in replacements.items():
-                        value = value.replace(source, target)
-                    arguments[key] = value
+                        arguments[key] = arguments[key].replace(source, target)
             before = len(journal_rows(journal))
             rc, result = client.call(case["tool"], arguments, allowed_codes=(5,))
             if "expected_client_error" in case:
@@ -289,6 +288,12 @@ def run(node, output):
         import anyio
         cancellation = anyio.run(verify_cancellation, sys.executable, REPO, policy_path, EXAMPLE / "server.py", workspace, run_dir / "cancellation.jsonl")
         check("official_sdk_cancellation", **cancellation)
+        # 同一虚构凭证和目标已在未注入的重连会话中到达回环。这里单独验证 SDK 的显式传参。
+        from sdk_protection import verify_protection
+        with open(os.devnull, "w", encoding="utf-8") as errors:
+            protection = anyio.run(verify_protection, REPO, policy_path, EXAMPLE / "server.py", workspace,
+                                   run_dir / "protected.jsonl", origin, received, secret, errors)
+        check("official_sdk_protected_restart", **protection)
         report["upstream_calls"] = journal_rows(journal)
         report["client_commands"] = client.commands
         report["status"] = "passed"

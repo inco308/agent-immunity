@@ -1,5 +1,8 @@
 {
   "secret": "CanaryZ9_AuditOnly_123456789",
+  "second_secret": "SyntheticSecond_Canary_0246813579",
+  "bare_value": "Record_658bfa12d00e43e4b8b271c1",
+  "padded_value": " \t49a8fc45b65b7ebac3beb360ef2f21b0\n",
   "document": "Public reference material. password",
   "cases": [
     {

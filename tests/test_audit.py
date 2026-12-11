@@ -9,7 +9,7 @@ from pathlib import Path
 import unittest
 from unittest import mock
 
-from agent_immunity import DynamicImmunityEngine, Policy, ToolCall, ToolResult
+from agent_immunity import DynamicImmunityEngine, ToolCall, ToolResult
 from agent_immunity.audit import AuditError, AuditLog
 from tests.support import policy, temporary_directory
 

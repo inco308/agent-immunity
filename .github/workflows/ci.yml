@@ -20,20 +20,34 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       # README 教贡献者用的是 verify.sh；此前两个系统都跑 verify.ps1，POSIX 脚本从未被 CI 执行。
-      - name: 测试与模拟规则基准（POSIX）
+      - name: 测试、模拟规则基准与多步流程（POSIX）
         if: runner.os != 'Windows'
         shell: bash
         run: ./verify.sh
-      - name: 测试与模拟规则基准（Windows）
+      - name: 测试、模拟规则基准与多步流程（Windows）
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./verify.ps1
+      - name: 检查长会话凭证保留与清空并记录性能
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: python -X utf8 -m scripts.profile_session --output artifacts/session.json
+      - name: 保存评测报告
+        if: always() && matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: evaluation-reports
+          path: |
+            artifacts/benchmark.json
+            artifacts/pairs.json
+            artifacts/session.json
+            artifacts/workflows.json
+          if-no-files-found: warn
       - name: 安装构建前端
         run: python -m pip install build==1.6.1
       - name: 构建源码分发包及其 wheel
         run: python -m build --outdir dist
       - name: 检查归档内容、独立安装和 SHA-256
-        run: python -X utf8 scripts/check_dist.py dist
+        run: python -X utf8 scripts/check_dist.py dist ${{ matrix.os == 'ubuntu-latest' && matrix.python == '3.12' && '--upgrade-interop' || '' }}
       - name: 保存可下载的发行文件
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
         uses: actions/upload-artifact@v7.0.2
@@ -66,10 +80,7 @@ jobs:
       - name: 安全扫描（全部等级，仅报告）
         continue-on-error: true
         run: python -m bandit -q -r agent_immunity
-      - name: 静态检查（仅报告，暂不阻断）
-        # 现有 87 条基线，其中 B023、ASYNC230、PLW1510 是真实缺陷类别，需要逐条判断
-        # 而不是顺手改。拿到稳定基线后再把这一步转成门禁。
-        continue-on-error: true
+      - name: 全仓静态检查
         run: python -m ruff check .
       - name: 覆盖率（仅报告，暂不阻断）
         # 只统计 tests/ 下的单元与进程内集成测试。mcp_stdio.py 等入口的真实子进程路径由
@@ -102,6 +113,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm ci --prefix interop --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm ci --prefix interop/filesystem --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: 只读文件服务的双版本升级验收
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          python -I -B interop/check_filesystem_upgrade.py > artifacts/filesystem-upgrade.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: 真实文件服务的敏感目录跟踪验证
+        shell: pwsh
+        run: python -X utf8 -m interop.check_filesystem_roots > artifacts/filesystem-roots.json
       - name: 真实客户端与 SDK 上游端到端验证
         run: python -X utf8 interop/run_e2e.py
       - name: 上游目录采集与预部署检查
@@ -121,6 +143,8 @@ jobs:
         with:
           name: interop-${{ matrix.os }}
           path: |
+            artifacts/filesystem-upgrade.json
+            artifacts/filesystem-roots.json
             artifacts/interop/report.json
             artifacts/interop/status-report.md
           if-no-files-found: warn

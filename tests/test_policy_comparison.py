@@ -7,6 +7,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+from agent_immunity import Policy, PolicyError
 from agent_immunity.doctor import main
 from tests.support import temporary_directory
 
@@ -105,7 +106,7 @@ class PolicyComparisonTests(unittest.TestCase):
                     "allowed_arguments": [{"value": value} for value in values]}
 
         self.write_policy(self.baseline, {
-            PRIVATE_TOOL: {"capabilities": ["compute"]}, "ordered": file_tool("write", "read"),
+            PRIVATE_TOOL: file_tool("write"), "ordered": file_tool("write", "read"),
             "unchanged": file_tool("read"), "reduce": file_tool("compute", "read"),
             "run": execute_tool("old", "kept"),
         })
@@ -120,6 +121,78 @@ class PolicyComparisonTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(single, {"schema_version": 1, "scope": "policy", "status": "pass",
                                   "registered_tools": 4, "hidden_tools": None, "findings": []})
+
+    def test_removed_capability_can_leave_the_same_arguments_unchecked(self):
+        (self.workspace / PRIVATE_DIR).mkdir()
+        run = {"capabilities": ["execute", "compute"], "parameters": {"value": "string"},
+               "allowed_arguments": [{"value": PRIVATE_VALUE}]}
+        for capability, old, arguments in (
+            ("read", file_tool("read", "compute", roots=[PRIVATE_DIR]), {"path": "outside.txt"}),
+            ("write", file_tool("write", "compute", roots=[PRIVATE_DIR]), {"path": "outside.txt"}),
+            ("network", network_tool(PRIVATE_URL, capabilities=("network", "compute")),
+             {"url": "https://192.0.2.17:51029"}),
+            ("execute", run, {"value": "other"}),
+        ):
+            with self.subTest(capability=capability):
+                # 工具和参数签名保持不变，只撤回风险能力及对应约束。
+                new = {"capabilities": ["compute"], "parameters": old["parameters"]}
+                self.write_policy(self.baseline, {"worker": old})
+                self.write_policy(self.candidate, {"worker": new})
+                before, after = Policy.load(self.baseline), Policy.load(self.candidate)
+                with self.assertRaises(PolicyError):
+                    before.validate_arguments(before.tools["worker"], arguments)
+                self.assertEqual(after.validate_arguments(after.tools["worker"], arguments), arguments)
+                code, report = self.invoke()
+                self.assertEqual((code, report["status"]), (2, "review"))
+                expected = [("POLICY_CAPABILITIES_REMOVED", "worker", [capability], "review")]
+                if capability in {"read", "write"}:
+                    expected.append(("POLICY_PATH_FIELDS_REDUCED", "worker", None, "review"))
+                elif capability == "network":
+                    expected.append(("POLICY_URL_FIELDS_REDUCED", "worker", None, "review"))
+                self.assertCountEqual([(f["code"], f["tool"], f.get("capabilities"), f["severity"])
+                                       for f in report["findings"]], expected)
+                code, output = self.invoke(as_json=False)
+                self.assertEqual(code, 2)
+                self.assertIn("POLICY_CAPABILITIES_REMOVED", output)
+
+    def test_mixed_capability_changes_separate_additions_from_risky_removals(self):
+        old = dict(file_tool("write", "compute", "read"), parameters={"path": "string", "url": "string"})
+        # 保留路径检查，单独核对能力变更；撤回的 compute 不应混入风险能力。
+        new = dict(network_tool(PRIVATE_URL), parameters=old["parameters"], path_fields=["path"], roots=["."])
+        self.write_policy(self.baseline, {"worker": old})
+        self.write_policy(self.candidate, {"worker": new})
+        code, report = self.invoke()
+        self.assertEqual((code, report["status"]), (2, "review"))
+        self.assertCountEqual([(f["code"], f.get("capabilities")) for f in report["findings"]], [
+            ("POLICY_CAPABILITIES_ADDED", ["network"]),
+            ("POLICY_CAPABILITIES_REMOVED", ["read", "write"]),
+        ])
+
+    def test_compute_only_tools_still_enforce_path_and_url_fields(self):
+        (self.workspace / PRIVATE_DIR).mkdir()
+        old = dict(file_tool("compute", roots=[PRIVATE_DIR]), parameters={"path": "string", "url": "string"},
+                   url_fields=["url"], origins=[PRIVATE_URL])
+        self.write_policy(self.baseline, {"worker": old})
+        before = Policy.load(self.baseline)
+        arguments = {"path": "outside.txt", "url": "https://192.0.2.17"}
+        for allowed in ({"path": PRIVATE_DIR}, {"url": PRIVATE_URL}):
+            with self.assertRaises(PolicyError):
+                before.validate_arguments(before.tools["worker"], {**arguments, **allowed})
+        for new, issues in (
+            (dict(old, roots=["."], origins=[PRIVATE_URL, "https://192.0.2.17"]),
+             [("POLICY_FILE_ROOTS_EXPANDED", None), ("POLICY_NETWORK_ORIGINS_EXPANDED", None)]),
+            (dict(old, path_fields=[], url_fields=[]),
+             [("POLICY_PATH_FIELDS_REDUCED", "path"), ("POLICY_URL_FIELDS_REDUCED", "url")]),
+        ):
+            with self.subTest(issues=issues):
+                self.write_policy(self.candidate, {"worker": new})
+                after = Policy.load(self.candidate)
+                after.validate_arguments(after.tools["worker"], arguments)
+                code, report = self.invoke()
+                self.assertEqual((code, report["status"]), (2, "review"))
+                self.assertCountEqual([(f["code"], f.get("field")) for f in report["findings"]], issues)
+                for finding in report["findings"]:
+                    self.assertNotIn("capabilities", finding)
 
     def test_added_execute_allowlist_entries_are_reported_as_a_count(self):
         # 白名单条目是完整参数对象，回显等于回显命令与路径，因此只报条数。
@@ -153,8 +226,9 @@ class PolicyComparisonTests(unittest.TestCase):
             (loosened, [("POLICY_PATH_FIELDS_REDUCED", "dest", ["read", "write"]),
                         ("POLICY_URL_FIELDS_REDUCED", "callback", ["network"]),
                         ("POLICY_SENSITIVE_FIELDS_REDUCED", "dest", None)]),
-            # 连参数一起删掉：字段再也传不进来，属于收窄。
-            (dropped, []),
+            # 参数已删除，路径和 URL 检查无需单报，但两项必填要求都已消失。
+            (dropped, [("POLICY_REQUIRED_REDUCED", "callback", None),
+                       ("POLICY_REQUIRED_REDUCED", "dest", None)]),
         ):
             with self.subTest(candidate=sorted(candidate)):
                 self.write_policy(self.baseline, {"docs": base})
@@ -178,8 +252,8 @@ class PolicyComparisonTests(unittest.TestCase):
              {"count": "integer"}, ["count"], []),
             ({"count": "integer", "mode": "string"}, ["count", "mode"],
              {"count": "integer", "mode": "string"}, ["count"], [("POLICY_REQUIRED_REDUCED", "mode")]),
-            # 连参数一起删掉：此前可传的调用现在被拒，属于收窄。
-            ({"count": "integer", "mode": "string"}, ["count", "mode"],
+            # 删除可选参数不会放行原先因缺参被拒的调用。
+            ({"count": "integer", "mode": "string"}, ["count"],
              {"count": "integer"}, ["count"], []),
         ):
             with self.subTest(old=old, new=new):
@@ -188,6 +262,22 @@ class PolicyComparisonTests(unittest.TestCase):
                 code, report = self.invoke()
                 self.assertEqual(code, 2 if expected else 0)
                 self.assertEqual([(f["code"], f.get("field")) for f in report["findings"]], expected)
+
+    def test_deleting_required_parameter_allows_a_previously_rejected_call(self):
+        # 未显式设置 required 时，策略默认要求提供所有参数。
+        old = {"capabilities": ["compute"], "parameters": {"count": "integer", "mode": "string"}}
+        new = dict(old, parameters={"count": "integer"})
+        self.write_policy(self.baseline, {"calc": old})
+        self.write_policy(self.candidate, {"calc": new})
+        before, after = Policy.load(self.baseline), Policy.load(self.candidate)
+        arguments = {"count": 1}
+        with self.assertRaises(PolicyError):
+            before.validate_arguments(before.tools["calc"], arguments)
+        self.assertEqual(after.validate_arguments(after.tools["calc"], arguments), arguments)
+        code, report = self.invoke()
+        self.assertEqual((code, report["status"]), (2, "review"))
+        self.assertEqual([(f["code"], f["tool"], f["field"], f["severity"]) for f in report["findings"]],
+                         [("POLICY_REQUIRED_REDUCED", "calc", "mode", "review")])
 
     def test_state_and_transition_loosening_are_reported(self):
         def write(path, tools, transitions):
@@ -239,6 +329,91 @@ class PolicyComparisonTests(unittest.TestCase):
         write(self.candidate, max_events=4096)
         code, report = self.invoke()
         self.assertEqual((code, report["findings"]), (0, []))
+
+    def test_sensitive_text_and_text_field_are_distinct_protections(self):
+        enabled = {"sensitive_text": True}
+        by_key = {"sensitive_fields": ["text"]}
+        disabled = [("POLICY_SENSITIVE_TEXT_DISABLED", "sensitive_text")]
+        for old, new, expected in (
+            (enabled, {}, disabled),
+            (enabled, {"sensitive_text": False}, disabled),
+            (enabled, by_key, disabled),
+            (by_key, enabled, [("POLICY_SENSITIVE_FIELDS_REDUCED", "text")]),
+            (enabled, enabled, []),
+            ({}, enabled, []),
+            ({"sensitive_text": False}, {}, []),
+        ):
+            with self.subTest(old=old, new=new):
+                self.write_policy(self.baseline, {"docs": {"capabilities": ["compute"], **old}})
+                self.write_policy(self.candidate, {"docs": {"capabilities": ["compute"], **new}})
+                code, report = self.invoke()
+                self.assertEqual(code, 2 if expected else 0)
+                self.assertEqual([(f["code"], f.get("field")) for f in report["findings"]], expected)
+
+    def test_sensitive_text_roots_compare_coverage_without_exposing_paths(self):
+        child, sibling = PRIVATE_DIR + "/child", PRIVATE_DIR + "-archive"
+        for name in (child, sibling):
+            (self.workspace / name).mkdir(parents=True)
+        enabled = {"sensitive_text": True}
+        partial = {"sensitive_text_roots": [PRIVATE_DIR]}
+        full = {"sensitive_text_roots": ["."]}
+        narrow = {"sensitive_text_roots": [child]}
+        reduced = [("POLICY_SENSITIVE_TEXT_ROOTS_REDUCED", "sensitive_text_roots")]
+        disabled = [("POLICY_SENSITIVE_TEXT_DISABLED", "sensitive_text")]
+        for old, new, expected in (
+            (enabled, partial, disabled),
+            (enabled, full, []),
+            (partial, enabled, []),
+            (partial, full, []),
+            (partial, partial, []),
+            (partial, {}, reduced),
+            (partial, narrow, reduced),
+            (partial, {"sensitive_text_roots": [sibling]}, reduced),
+            (narrow, partial, []),
+            ({"sensitive_text_roots": [child, sibling]}, partial, reduced),
+            ({"sensitive_text_roots": [child, sibling]}, {"sensitive_text_roots": [sibling, PRIVATE_DIR]}, []),
+        ):
+            with self.subTest(old=old, new=new):
+                self.write_policy(self.baseline, {"docs": {**file_tool("read"), **old}})
+                self.write_policy(self.candidate, {"docs": {**file_tool("read"), **new}})
+                code, report = self.invoke()
+                self.assertEqual(code, 2 if expected else 0)
+                self.assertEqual([(f["code"], f.get("field")) for f in report["findings"]], expected)
+                if expected:
+                    code, output = self.invoke(as_json=False)
+                    self.assertEqual(code, 2)
+                    self.assertIn(expected[0][0], output)
+
+    def test_sensitive_text_roots_compare_all_trigger_fields(self):
+        (self.workspace / PRIVATE_DIR).mkdir()
+
+        def tool(fields):
+            return {**file_tool("read"), "parameters": {"left": "string", "right": "string"},
+                    "path_fields": fields, "sensitive_text_roots": [PRIVATE_DIR]}
+
+        for old, new, reduced in (
+            (["left", "right"], ["right"], True),
+            (["left"], ["right"], True),
+            (["left"], ["right", "left"], False),
+            (["left", "right"], ["right", "left"], False),
+        ):
+            with self.subTest(old=old, new=new):
+                self.write_policy(self.baseline, {"docs": tool(old)})
+                self.write_policy(self.candidate, {"docs": tool(new)})
+                code, report = self.invoke()
+                self.assertEqual(code, 2 if reduced else 0)
+                self.assertCountEqual([f["code"] for f in report["findings"]],
+                                      ["POLICY_PATH_FIELDS_REDUCED", "POLICY_SENSITIVE_TEXT_ROOTS_REDUCED"]
+                                      if reduced else [])
+
+        self.write_policy(self.baseline, {"docs": tool(["left", "right"])})
+        candidate = tool(["right"])
+        del candidate["parameters"]["left"]
+        self.write_policy(self.candidate, {"docs": candidate})
+        code, report = self.invoke()
+        self.assertEqual(code, 2)
+        self.assertCountEqual([f["code"] for f in report["findings"]],
+                              ["POLICY_REQUIRED_REDUCED", "POLICY_SENSITIVE_TEXT_ROOTS_REDUCED"])
 
     def test_sensitive_fields_already_tracked_at_runtime_are_not_reported(self):
         def tool(fields):
@@ -349,7 +524,7 @@ class PolicyComparisonTests(unittest.TestCase):
                     self.assertEqual(code, 2)
                     self.assertIn("POLICY_NETWORK_ORIGINS_EXPANDED", output)
 
-    def test_only_retained_network_capability_gets_an_origin_finding(self):
+    def test_only_retained_url_fields_get_an_origin_finding(self):
         ip = "https://192.0.2.17:51029"
         self.write_policy(self.baseline, {
             "fetch": network_tool(PRIVATE_URL), "worker": {"capabilities": ["compute"]},
@@ -366,6 +541,7 @@ class PolicyComparisonTests(unittest.TestCase):
         self.assertCountEqual([(f["code"], f["tool"], f.get("capabilities")) for f in report["findings"]
                                if f["severity"] == "review"], [
             ("POLICY_NETWORK_ORIGINS_EXPANDED", "fetch", ["network"]),
+            ("POLICY_NETWORK_ORIGINS_EXPANDED", "parse", None),
             ("POLICY_CAPABILITIES_ADDED", "worker", ["network"]),
             ("POLICY_PARAMETER_ADDED", "worker", None),
             ("POLICY_TOOL_ADDED", "new", ["network"]),

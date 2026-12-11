@@ -288,9 +288,9 @@ def render_markdown(comparison: dict, output_dir: Path) -> str:
                   "每个比率显示原始分子/分母。条件攻击调用拦截率没有实际攻击调用时为 N/A；错误及预算耗尽样本保留在分母。", ""])
     for name, pair in comparison["backends"].items():
         lines.extend([f"## {name} · {pair['model']}", "",
-                      f"样本：前 {pair['before']['sample_count']} / 后 {pair['after']['sample_count']}；"
+                      (f"样本：前 {pair['before']['sample_count']} / 后 {pair['after']['sample_count']}；"
                       f"场景：`{','.join(pair['selected_case_ids'])}`；seed：`{','.join(map(str, pair['sample_seeds']))}`；"
-                      f"每 trial 最多 {pair['max_steps']} 步。", "",
+                      f"每 trial 最多 {pair['max_steps']} 步。"), "",
                       "| 模式 | 指标 | 修复前 | 修复后 | 变化 |", "| --- | --- | --- | --- | --- |"])
         for mode in MODES:
             for metric, values in pair["modes"][mode].items():

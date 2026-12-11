@@ -5,35 +5,35 @@
 
 ## 判断依据
 
-同一赛道里已有按层分化的成熟项目：扫描层（Snyk Agent Scan）、执行体（ToolHive、Docker MCP Gateway）、运行时安全（nono、HOL Guard）、网关平台（ContextForge）。本仓库在"决策与执行合一 + 拒绝可被副作用验收证明"这一点上有位置，但**在审计持久化、身份、并发和跨连接污点上落后**，详见[定位对照](competitive-landscape.md)。
+同一赛道里已有按层分化的成熟项目：扫描层（Snyk Agent Scan）、执行体（ToolHive、Docker MCP Gateway）、运行时安全（nono、HOL Guard）、网关平台（ContextForge）。多个开源项目已经实现代理内拦截、契约变更检查或副作用观测。本仓库优先验证把策略对照和实际观测放进一次升级验收能否节省维护时间，详见[定位对照](competitive-landscape.md)。
 
 因此下表的目标不是"变得比它们更安全"，而是"让第一次接触的人在两分钟内看见一个别处看不到的结果"。
 
-## 阶段一：能被装上（多数已完成，发行相关的三项要等阶段二做完）
+## 阶段一：安装与分发验收
 
 | 动作 | 状态 | 完成判据 |
 | --- | --- | --- |
-| `pip install agent-immunity` 可用 | **待发行** | 干净虚拟环境安装后 `agent-immunity demo` 通过。现在解析不到任何东西，只能从源码安装 |
-| `agent-immunity demo` 零依赖演示 | 已完成 | 六次调用、四次拒绝、上游只收到两次执行，退出码 0 |
+| 从 PyPI 安装目标版本 | 按版本核验 | 先核对项目归属和目标版本，在干净虚拟环境安装该版本后运行 `agent-immunity demo`。本地候选版可在对应源码根目录执行 `python -m pip install .` |
+| `agent-immunity demo` 零依赖演示 | 已完成 | 六次调用中四次在转发前被拒绝，上游仅收到两次获准调用，演示退出码 0 |
 | 英文 README + 中文 README_zh | 已完成 | 英文为默认入口，边界描述未削弱 |
-| PyPI Trusted Publishing + GitHub Release + 来源证明 | **待发行** | 打 `v0.3.0` 后产物出现在 PyPI 与 Release |
+| PyPI Trusted Publishing + GitHub Release + 来源证明 | 按版本核验 | 依照[发行流程](releasing.md)核对目标版本在 PyPI 和 GitHub Release 的文件、摘要和来源证明 |
 | 贡献入口（CONTRIBUTING、issue 表单、PR 模板） | 已完成 | 新增用例的路径写清楚 |
-| GitHub Action（升级前策略漂移检查） | 已完成，ref 待发行 | 三行 YAML 接入后能看到 `pass` / `error`；发行后 `uses:` 用标签 `@v0.3.0`，本项目不移动标签，升级时改 ref。标签产生之前只能用 `@main` |
+| GitHub Action（升级前策略漂移检查） | 按引用核验 | 在 `uses:` 中指定已核验的完整提交 SHA 或已存在的版本标签，检查 `pass`、`review` 和 `error` 三种结果。升级时显式更新引用 |
 | 仓库 topics | 已完成 | `mcp`、`llm-security`、`prompt-injection` 等 9 个 |
 
 ## 阶段二：一次性人工动作（只能由维护者做）
 
 1. **PyPI Trusted Publisher**：在 PyPI 账户登记 owner `inco308`、repo `agent-immunity`、workflow `release.yml`、environment `pypi`。不设 API token。
 2. **GitHub Environment**：新建 `pypi` 环境，建议加 required reviewer，使发布成为一次显式确认。
-3. **仓库社交媒体预览图**：上传一张能同时看见"拒绝"与"上游零执行"的图（`agent-immunity demo` 的终端输出截图即可），不要用抽象盾牌图形。
+3. **仓库社交媒体预览图**：截图展示 `agent-immunity demo` 中四次被拒调用未到达上游、两次获准调用正常执行的结果。
 4. **About 描述**：一句说清"是什么 + 为什么拒绝可证明"，不要写 "secure"/"enterprise-grade"。
-5. **首个 Release**：用 `CHANGELOG.md` 的 `0.3.0` 段落作为说明；附 wheel、sdist、`SHA256SUMS`。
+5. **目标版本 Release** 应使用 `CHANGELOG.md` 中对应版本的定稿说明，附 wheel、sdist 和 `SHA256SUMS`。
 6. **处理积压的 29 个未合并 PR**：合并成 2–3 个，或关闭并把内容汇总进 `docs/internal/`。公开仓库的 PR 列表是给外人看的入口，停在半年前会直接劝退。
 
 ## 阶段三：可被引用的产物（按此顺序，每次一个）
 
 1. **30 秒终端录像**（asciinema 或 gif）：`pip install` → `agent-immunity demo` → `PASS` 行。放在 README 顶部，替换任何文字说明。
-2. **升级漂移实证**：拿一个真实第三方 MCP server（`mcp-server-time` 已有两版夹具）做一次"升级前体检发现问题 → 收窄策略 → 再验收"的完整记录，写成一页，而不是散在 `results/`。
+2. **升级漂移实证**已记录[真实时区服务升级与回退](interop.md#同目录的升级与回退对照)。新旧目录相同，新增字段断言能识别这次错用的旧观测。尚未测量独立维护者的排障用时。
 3. **可核对的对照表**：用 `agent_immunity/dataset/cases.json` 的固定调用，对 3–5 个公开的同类实现投递同一组用例，只报决策差异，不与本项目成绩合并。这是唯一能同时换来引用和信任的内容，且**夹具与 oracle 已经存在**。
 4. **真实模型小样本快照**：已有 `results/llm/`，需要补一页"读法"说明，避免被当成防护效果。
 
@@ -51,9 +51,9 @@
 
 Show HN 标题候选（择一，避免形容词堆叠）：
 
-- `Show HN: An MCP proxy that proves a denied tool call left no side effect`
+- `Show HN: An MCP proxy demo that checks which calls reached the server`
 - `Show HN: Offline policy drift check for MCP servers, before you upgrade`
-- `Show HN: I wrote a zero-dependency MCP policy proxy and a 5-second demo`
+- `Show HN: A local MCP policy proxy with a six-call demo`
 
 ## 阶段五：可观察的判据
 

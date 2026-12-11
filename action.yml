@@ -35,10 +35,12 @@ inputs:
     description: >-
       Path to the previously accepted policy JSON, relative to
       working-directory. When set, the action also compares the candidate
-      policy against it and reports every authorization the candidate
-      loosens: added tools and capabilities, wider file roots and network
-      origins, added execute allow-list entries, fields that lost their path
-      or URL check, parameter, state and transition changes, raised limits.
+      policy against it and flags selected changes for review, including
+      added tools and capabilities, wider file roots and network origins,
+      added execute allow-list entries, lost path or URL checks, parameter,
+      state and transition changes, and raised limits. Removing a read,
+      write, execute or network declaration from a retained tool also
+      triggers review because it may disable the corresponding checks.
       Cannot be combined with previous-catalog.
     required: false
     default: ""
@@ -64,8 +66,8 @@ inputs:
       action installs the package from this action's own checkout
       (github.action_path), so the version is pinned to the ref in `uses:` and
       the package itself is not fetched from an index. The build backend
-      (setuptools>=61) is used from the existing environment when available and
-      only falls back to an isolated build (index access) when it is missing.
+      (setuptools>=77.0.3 with SPDX support) is reused when available.
+      Otherwise pip builds in isolation and may need index access.
       pypi installs agent-immunity==<pypi-version>.
     required: false
     default: action
@@ -114,22 +116,22 @@ runs:
         AI_ACTION_PATH: ${{ github.action_path }}
       run: |
         set -euo pipefail
+        # 调用方的工作目录可能包含同名模块。安装、检查、读取报告和生成摘要
+        # 均使用隔离模式，避免从当前目录、PYTHONPATH 或用户站点导入。
         case "$AI_INSTALL_FROM" in
           action)
-            # The core package has no runtime dependencies, so --no-deps is
-            # enough; installing from the action checkout pins the ref. Prefer
-            # the setuptools already present so a blocked index cannot fail the
-            # job; fall back to an isolated (index) build only when it is absent.
-            if python -c "import setuptools" >/dev/null 2>&1; then
-              python -m pip install --disable-pip-version-check --no-deps \
+            # 优先复用本地构建环境。导入 setuptools 后可用其随附的 packaging，
+            # 也可能加载到环境中的旧版，需确认能解析 SPDX 许可证声明。
+            if python -I -c "import setuptools; from packaging.version import Version; from packaging.licenses import canonicalize_license_expression; raise SystemExit(Version(setuptools.__version__) < Version('77.0.3'))" >/dev/null 2>&1; then
+              python -I -m pip install --disable-pip-version-check --no-deps \
                 --no-build-isolation "$AI_ACTION_PATH"
             else
-              echo "setuptools not present; falling back to an isolated build (needs an index)"
-              python -m pip install --disable-pip-version-check --no-deps "$AI_ACTION_PATH"
+              echo "Compatible setuptools with SPDX support unavailable. Using an isolated build."
+              python -I -m pip install --disable-pip-version-check --no-deps "$AI_ACTION_PATH"
             fi
             ;;
           pypi)
-            python -m pip install --disable-pip-version-check --no-deps "agent-immunity==$AI_PYPI_VERSION"
+            python -I -m pip install --disable-pip-version-check --no-deps "agent-immunity==$AI_PYPI_VERSION"
             ;;
           *)
             echo "::error::install-from must be 'action' or 'pypi' (got '$AI_INSTALL_FROM')"
@@ -198,15 +200,15 @@ runs:
 
         # The CLI's own exit code is recorded, not enforced: a failing gate in
         # this step would hide the report and the step summary from reviewers.
-        echo "running: python -X utf8 -m $module ${args[*]}"
-        python -X utf8 -m "$module" "${args[@]}" > "$report"
-        cli_exit=$?
+        echo "running: python -I -X utf8 -m $module ${args[*]}"
+        cli_exit=0
+        python -I -X utf8 -m "$module" "${args[@]}" > "$report" || cli_exit=$?
         echo "agent-immunity $module exit code $cli_exit"
 
         status=unknown
         findings=0
         if [ -s "$report" ]; then
-          read -r status findings <<< "$(python -X utf8 -c 'import json,sys; r=json.load(open(sys.argv[1], encoding="utf-8")); print(r.get("status","unknown"), len(r.get("findings", r.get("changes", []))))' "$report")"
+          read -r status findings <<< "$(python -I -X utf8 -c 'import json,sys; r=json.load(open(sys.argv[1], encoding="utf-8")); print(r.get("status","unknown"), len(r.get("findings", r.get("changes", []))))' "$report")"
         fi
 
         {
@@ -227,7 +229,7 @@ runs:
         AI_BASELINE_FAIL_ON: ${{ inputs.baseline-fail-on }}
       run: |
         set -uo pipefail
-        python -X utf8 - "$AI_REPORT" "$AI_MODE" <<'PY' >> "$GITHUB_STEP_SUMMARY"
+        python -I -X utf8 - "$AI_REPORT" "$AI_MODE" <<'PY' >> "$GITHUB_STEP_SUMMARY"
         import json, os, string, sys
 
         path, mode = sys.argv[1], sys.argv[2]

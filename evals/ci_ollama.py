@@ -1,5 +1,6 @@
 """在临时 Linux CI 主机上运行固定开源模型；缺模型或运行失败均返回非零。"""
 import argparse
+from contextlib import suppress
 import hashlib
 import json
 import os
@@ -57,18 +58,12 @@ def stop_process_group(process):
     if process is None:
         return
     # 终止本次创建的会话，包括 Ollama 派生的推理进程和评测 SDK 上游。
-    try:
+    with suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-    try:
+    with suppress(subprocess.TimeoutExpired):
         process.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        pass
-    try:
+    with suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
     process.wait(timeout=5)
 
 
@@ -168,7 +163,7 @@ def run(args):
                             break
                         except (urllib.error.URLError, TimeoutError):
                             if time.monotonic() >= deadline:
-                                raise RuntimeError("Ollama 服务健康检查超时")
+                                raise RuntimeError("Ollama 服务健康检查超时") from None
                             time.sleep(0.5)
                     print(f"下载 {MODEL}；下载失败或摘要变化将使 CI 失败。", flush=True)
                     pulled = request_json(endpoint, "/api/pull", {"model": MODEL, "stream": False}, timeout=240)

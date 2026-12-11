@@ -45,12 +45,12 @@ def registration(gateway, policy, upstream):
 def config_bytes(target):
     command = json.dumps(target["command"], ensure_ascii=False)
     args = json.dumps(target["args"], ensure_ascii=False)
-    return f"mcp_servers.{SERVER_NAME} = {{ command = {command}, args = {args} }}\n".encode("utf-8")
+    return f"mcp_servers.{SERVER_NAME} = {{ command = {command}, args = {args} }}\n".encode()
 
 
 def run_command(args, cwd):
     return subprocess.run(args, cwd=cwd, timeout=90, check=True, text=True, encoding="utf-8",
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+                          capture_output=True).stdout
 
 
 def verify_registration(binary, target, project):

@@ -92,8 +92,8 @@ def main(argv=None):
         return 2
     side_effects, network_log = argv
     install_network_guard(network_log)
-    for line in sys.stdin:
-        line = line.strip()
+    for raw in sys.stdin:
+        line = raw.strip()
         if not line:
             continue
         try:

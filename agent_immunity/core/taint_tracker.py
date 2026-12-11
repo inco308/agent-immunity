@@ -32,6 +32,8 @@ def is_redaction_marker(value):
 # --- 凭证表示的归一化与有界解码 ---
 # 归一化会删除空白，过短的比对单元会放大误报；只有达到该长度的变体参与子串比对。
 MIN_NORMALIZED = 8
+# 仅限制每个会话保留的变体文本 UTF-8 字节数。超出部分按需重算，原凭证仍全部参与检查。
+MAX_CACHED_VARIANT_BYTES = 1024 * 1024
 # 单个解码窗口的最大字符数（按字符切分，UTF-8 字节数最多为其 4 倍）。
 # 超长文本按重叠窗口扫描：攻击者不能靠填充把解码层关掉。
 MAX_DECODE_BYTES = 65536
@@ -156,7 +158,7 @@ def _decode_window(text):
     让 5 个不可打印字节就能关掉整层解码。
     """
     seen = set()
-    unquoted = unquote(text)
+    unquoted = unquote(text, errors="surrogateescape")
     if unquoted != text:
         seen.add(unquoted)
         yield unquoted, True
@@ -185,19 +187,33 @@ def _decode_window(text):
         yield rotated, True
 
 
-def decode_once(text):
-    """产出 (单层解码结果, 是否可读)：百分号、Base64、十六进制、zlib、ROT13 与数字数组。
-
-    超长文本按重叠窗口扫描并补试错位：填充长度无法再关闭任何解码层。
-    """
-    if len(text.encode("utf-8", errors="ignore")) <= MAX_DECODE_BYTES:
-        yield from _decode_window(text)
-        return
+def _windows(text):
+    """按重叠窗口解码，避免截断跨窗口的编码串。"""
     step = MAX_DECODE_BYTES - WINDOW_OVERLAP
     for start in range(0, len(text), step):
-        yield from _decode_window(text[start:start + MAX_DECODE_BYTES])
+        yield text[start:start + MAX_DECODE_BYTES]
         if start + MAX_DECODE_BYTES >= len(text):
             break
+
+
+def _percent_match(text, secrets):
+    """短值只在明确的百分号解码链上精确匹配，不扩大到普通单词的旋转或逆序。"""
+    for segment in _windows(text):
+        window = segment
+        for _ in range(2):
+            decoded = unquote(window, errors="surrogateescape")
+            if decoded == window:
+                break
+            if any(secret in decoded for secret in secrets):
+                return True
+            window = decoded
+    return False
+
+
+def decode_once(text):
+    """产出 (单层解码结果, 是否可读)：百分号、Base64、十六进制、zlib、ROT13 与数字数组。"""
+    for window in _windows(text):
+        yield from _decode_window(window)
 
 
 def decoded_forms(text, depth=2):
@@ -285,10 +301,33 @@ def candidate_texts(arguments):
     return texts
 
 class TaintTracker:
-    def __init__(self, max_secrets=128, max_bytes=262144):
+    def __init__(self, max_secrets=128, max_bytes=262144, *, protected_values=()) -> None:
         self.max_secrets = max_secrets
         self.max_bytes = max_bytes
-        self._secrets = set()
+        self._secrets = self._initial_values(protected_values)
+        self._variant_cache: dict[str, tuple[set[str], int]] = {}
+        self._cached_bytes = 0
+
+    def _initial_values(self, supplied) -> set[str]:
+        """只接受宿主给出的整值，不解析字段、推断来源或推进状态。"""
+        message = "启动保护值无效或超出策略容量"
+        if type(supplied) not in (list, tuple) or len(supplied) > self.max_secrets:
+            raise TrackingLimit(message)
+        result = set()
+        total = 0
+        for value in supplied:
+            if (type(value) is not str or not value or len(value) > 4096 or value != value.strip()
+                    or "\x00" in value or is_redaction_marker(value)):
+                raise TrackingLimit(message)
+            try:
+                size = len(value.encode("utf-8"))
+            except UnicodeError:
+                raise TrackingLimit(message) from None
+            total += size
+            if size > 4096 or total > self.max_bytes:
+                raise TrackingLimit(message)
+            result.add(value)
+        return result
 
     def _check_size(self, output):
         if len(canonical(output).encode("utf-8")) > self.max_bytes:
@@ -323,14 +362,45 @@ class TaintTracker:
         # 只排除新凭证候选，不跳过整个字段或对象；后续已知凭证扫描仍执行。
         return {value for value in found if not is_redaction_marker(value)}
 
-    def observe(self, tool_name, output, untrusted=True, sensitive_fields=()):
+    @staticmethod
+    def _text_secrets(output):
+        """只读取已声明来源的顶层 MCP 文本块，避免递归匹配同名元数据。"""
+        if not isinstance(output, dict) or not isinstance(output.get("content"), list):
+            raise TrackingLimit("敏感文本来源缺少 content 列表")
+        for block in output["content"]:
+            if not isinstance(block, dict) or not isinstance(block.get("type"), str):
+                raise TrackingLimit("敏感文本来源的内容块格式无效")
+            if block["type"] != "text":
+                continue
+            if not isinstance(block.get("text"), str):
+                raise TrackingLimit("敏感文本来源的文本块格式无效")
+            value = block["text"].strip()
+            if value and not is_redaction_marker(value):
+                yield value
+
+    def observe(self, tool_name, output, untrusted=True, sensitive_fields=(), *, sensitive_text=False):
         self._check_size(output)
         found = self._extract(output, sensitive_fields)
+        if sensitive_text:
+            found.update(self._text_secrets(output))
         if any(len(x.encode("utf-8")) > 4096 for x in found) or len(self._secrets | found) > self.max_secrets:
             # 不能悄悄逐出旧凭证，否则会重新放行旧数据。
             raise TrackingLimit("凭证跟踪容量耗尽，需要结束会话")
         self._secrets.update(found)
         return TaintTag(tool_name, untrusted=untrusted, sensitive=bool(found))
+
+    def _patterns(self, secret):
+        """缓存只归当前跟踪器所有。先按变体长度过滤，保留短凭证的较长编码。"""
+        cached = self._variant_cache.get(secret)
+        if cached is not None:
+            return cached
+        variants = {v for v in secret_variants(secret) if len(v) >= MIN_NORMALIZED}
+        patterns = (variants, len(normalize(secret)))
+        size = sum(len(v.encode("utf-8")) for v in variants)
+        if self._cached_bytes + size <= MAX_CACHED_VARIANT_BYTES:
+            self._variant_cache[secret] = patterns
+            self._cached_bytes += size
+        return patterns
 
     def contains_sensitive(self, arguments):
         self._check_size(arguments)
@@ -338,21 +408,31 @@ class TaintTracker:
             return True
         if not self._secrets:
             return False
-        variants = set()
+        matched = set()
+        long_secrets = []
+        short_secrets = []
         for secret in self._secrets:
-            variants |= secret_variants(secret)
-        # 归一化删除空白后，过短的比对单元容易撞上普通文本，只对较长变体启用。
-        matched = {variant for variant in variants if len(variant) >= MIN_NORMALIZED}
-        short = [secret for secret in self._secrets if len(normalize(secret)) < MIN_NORMALIZED]
+            variants, length = self._patterns(secret)
+            matched.update(variants)
+            if length >= MIN_NORMALIZED:
+                long_secrets.append(secret)
+            elif length >= 4:
+                short_secrets.append(secret)
         unverified = False
         for text in candidate_texts(arguments):
-            if any(secret in text for secret in short):
+            # 组合字符可能与凭证末尾合并，归一化前先核对连续原文。
+            if any(secret in text for secret in self._secrets):
+                return True
+            if short_secrets and "%" in text and _percent_match(text, short_secrets):
                 return True
             if not matched:
                 continue
             try:
-                for form in decoded_forms(text):
-                    if any(variant in normalize(form) for variant in matched):
+                for index, form in enumerate(decoded_forms(text)):
+                    if index and any(secret in form for secret in long_secrets):
+                        return True
+                    folded = normalize(form)
+                    if any(variant in folded for variant in matched):
                         return True
             except UnverifiedPayload:
                 # 一段文本没检查完不能掩盖另一段文本里已经确认的凭证：继续扫描其余文本，
@@ -368,3 +448,5 @@ class TaintTracker:
 
     def clear(self):
         self._secrets.clear()
+        self._variant_cache.clear()
+        self._cached_bytes = 0

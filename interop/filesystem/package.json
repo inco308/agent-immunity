@@ -1,0 +1,8 @@
+{
+  "name": "agent-immunity-filesystem-upgrade",
+  "private": true,
+  "dependencies": {
+    "fs-previous": "npm:@modelcontextprotocol/server-filesystem@2.2.0",
+    "fs-candidate": "npm:@modelcontextprotocol/server-filesystem@2.4.2"
+  }
+}

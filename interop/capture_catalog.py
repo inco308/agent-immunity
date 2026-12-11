@@ -3,8 +3,8 @@
 新代码请使用 `agent-immunity-capture`（安装 wheel 后可用）或
 `python -m agent_immunity.capture`。
 """
-from agent_immunity.capture import *  # noqa: F401,F403
-from agent_immunity.capture import main  # noqa: F401
+from agent_immunity.capture import *  # noqa: F403
+from agent_immunity.capture import main
 
 if __name__ == "__main__":
     raise SystemExit(main())

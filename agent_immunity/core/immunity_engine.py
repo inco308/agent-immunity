@@ -9,7 +9,7 @@ from .taint_tracker import TaintTracker, TrackingLimit, UnverifiedPayload
 from ..audit import AuditError, AuditLog
 
 class DynamicImmunityEngine:
-    def __init__(self, policy: Policy, user_goal="", audit=None):
+    def __init__(self, policy: Policy, user_goal="", audit=None, *, protected_values=()):
         if not isinstance(policy, Policy):
             raise TypeError("0.2 必须传入受信 Policy；不再从 user_goal 推断权限")
         if audit is not None and not isinstance(audit, AuditLog):
@@ -18,7 +18,7 @@ class DynamicImmunityEngine:
         self.policy = policy
         self.user_goal = user_goal
         self.state = SessionState(policy.transitions)
-        self.taint_tracker = TaintTracker(policy.max_secrets, policy.max_bytes)
+        self.taint_tracker = TaintTracker(policy.max_secrets, policy.max_bytes, protected_values=protected_values)
         self.events: deque[AuditEvent] = deque(maxlen=policy.max_events)
         self._pending = None
         self._closed = False
@@ -99,7 +99,10 @@ class DynamicImmunityEngine:
             try:
                 if not isinstance(result, ToolResult) or type(result.is_error) is not bool:
                     raise TypeError("需要 ToolResult")
-                result.taint_tag = self.taint_tracker.observe(call.tool_name, result.output, spec.output_untrusted, spec.sensitive_fields)
+                result.taint_tag = self.taint_tracker.observe(
+                    call.tool_name, result.output, spec.output_untrusted, spec.sensitive_fields,
+                    sensitive_text=spec.tracks_text(call.arguments),
+                )
             except (ValueError, TypeError, OverflowError, RecursionError):
                 self._closed = True
                 self._safe_record("completion", call.tool_name, "RESULT_REJECTED", False)
