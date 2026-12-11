@@ -1,10 +1,11 @@
-"""比较实际装载的策略及会话可见目录。摘要只用于一致性核对，不提供来源认证。"""
+"""Compare effective policies and session-visible catalogs. Digests check consistency, not authenticity."""
 from collections.abc import Mapping
 from dataclasses import fields, is_dataclass
 from hashlib import sha256
 from pathlib import Path
 import re
 
+from ._cli_language import msg
 from .capture import PROTOCOL_VERSION, strip_annotations
 from .core.policy import ToolPolicy, canonical
 
@@ -33,12 +34,12 @@ def _digest(value):
 
 
 def policy_digest(policy):
-    """覆盖生效配置及已解析的工作区和授权根目录，不重新读取磁盘。"""
+    """Hash the effective configuration and resolved workspace and roots without rereading the files."""
     return _digest(_policy_value(policy))
 
 
 def catalog_digest(catalog, policy=None):
-    """对工具名和输入声明取摘要。传入策略时只比较代理会公开的视图。"""
+    """Hash tool names and input schemas, optionally accounting for the proxy-visible policy view."""
     if policy is not None:
         catalog = {name: spec.input_schema() for name, spec in policy.tools.items() if name in catalog}
     return _digest({name: strip_annotations(schema) for name, schema in catalog.items()})
@@ -58,13 +59,17 @@ def _valid_call(call, proxied):
 
 
 def check_evidence(document, catalog, policy):
-    """仅核对观测与当前输入的一致性，不信任文件中自报的验证结论。"""
+    """Check observation provenance against the inputs rather than accepting a self-reported verdict."""
     upstream = document.get("upstream", {})
-    invalid = {"status": "invalid", "reason": "观测来源或证据格式无效，请重新采集"}
+    invalid = {"status": "invalid", "reason": msg(
+        "Invalid observation source or evidence format. Capture the observations again.",
+        "观测来源或证据格式无效，请重新采集")}
     if not isinstance(upstream, dict) or type(upstream.get("proxied", False)) is not bool:
         return invalid
     if "evidence" not in document:
-        return {"status": "missing", "reason": "缺少来源证据，请用 --record-evidence 重新采集"}
+        return {"status": "missing", "reason": msg(
+            "Missing provenance evidence. Capture observations again with --record-evidence.",
+            "缺少来源证据，请用 --record-evidence 重新采集")}
     item = document["evidence"]
     proxied = upstream.get("proxied")
     if (not isinstance(item, dict) or type(proxied) is not bool
@@ -72,7 +77,9 @@ def check_evidence(document, catalog, policy):
             or document.get("scope") != "UPSTREAM_OBSERVATIONS"):
         return invalid
     if not all(_valid_call(call, proxied) for call in document["calls"]):
-        return {"status": "invalid", "reason": "观测调用记录不完整或判定来源不符"}
+        return {"status": "invalid", "reason": msg(
+            "Incomplete observed call record or inconsistent decision provenance",
+            "观测调用记录不完整或判定来源不符")}
     details = {key: item.get(key) for key in ("agent_immunity", "server_name", "server_version", "protocol_version")}
     details["mcp_sdk"] = upstream.get("mcp_sdk")
     if any(not isinstance(value, str) or not value.strip() or len(value) > 256 for value in details.values()):
@@ -88,9 +95,13 @@ def check_evidence(document, catalog, policy):
               "catalog_sha256": item["catalog_sha256"], "policy_sha256": item["policy_sha256"]}
     try:
         if proxied and (policy is None or policy_digest(policy) != item["policy_sha256"]):
-            return {**result, "status": "mismatch", "reason": "观测使用的生效策略与演练策略不符"}
+            return {**result, "status": "mismatch", "reason": msg(
+                "The observed policy does not match the effective policy for this comparison",
+                "观测使用的生效策略与演练策略不符")}
         if catalog_digest(catalog, policy if proxied else None) != item["catalog_sha256"]:
-            return {**result, "status": "mismatch", "reason": "观测的可见工具目录与演练输入不符"}
+            return {**result, "status": "mismatch", "reason": msg(
+                "The observed tool catalog does not match the visible catalog for this comparison",
+                "观测的可见工具目录与演练输入不符")}
     except (ValueError, RecursionError):
-        return {"status": "invalid", "reason": "无法计算策略或目录摘要"}
+        return {"status": "invalid", "reason": msg("Cannot compute the policy or catalog digest", "无法计算策略或目录摘要")}
     return {**result, "status": "matched"}

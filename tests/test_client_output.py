@@ -1,4 +1,4 @@
-"""验证输出流的短写、刷新超时和不可用状态。"""
+"""Verify short writes, flush timeouts and unavailable output streams."""
 import io
 import threading
 import unittest

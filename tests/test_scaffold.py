@@ -1,4 +1,4 @@
-"""验证离线策略草稿只提取可表达的参数契约，授权由人工完成。"""
+"""Drafts copy supported parameter contracts and leave all permissions for the operator to grant."""
 
 import json
 from pathlib import Path

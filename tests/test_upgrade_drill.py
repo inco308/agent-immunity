@@ -1,13 +1,10 @@
-"""升级漂移演练的回归。
+"""Regression tests for upgrade drift reports.
 
-`catalog-2025.9.25.json` 与 `catalog-2026.11.18.json` 是从真实 PyPI 发行版采集的
-tools/list 快照（mcp-server-time 2025.9.25 与 2026.11.18，mcp SDK 1.30.0 / 2.3.0），
-只保留 name 与 inputSchema。带 `synthetic` 的目录是为了覆盖 doctor 报错分支
-而人工构造的，不代表任何真实上游版本。
-
-这些用例的价值不只是"能不能报错"，还固定了一个已知边界：
-doctor 单独运行时对这对真实版本都判 pass，只有当上游变严时才会自己报错。
-"""
+The 2025.9.25 and 2026.11.18 catalogs are tools/list snapshots from the corresponding
+mcp-server-time PyPI releases using MCP SDKs 1.30.0 and 2.3.0. They retain name and
+inputSchema. The synthetic catalogs exercise error paths and do not represent releases.
+Both real catalogs pass doctor individually; comparing them reveals changes that
+individual compatibility checks cannot detect."""
 import contextlib
 import io
 import json
@@ -64,7 +61,7 @@ class DrillReportTests(unittest.TestCase):
 
     def test_real_drift_is_review_even_though_doctor_passes_both(self):
         report = self.run_drill("catalog-2025.9.25.json", "catalog-2026.11.18.json")
-        # 这是本工具存在的理由：doctor 单独运行时两次都是 pass。
+        # Both individual catalogs pass doctor; comparing them still reveals a change.
         self.assertEqual(report["baseline"]["status"], "pass")
         self.assertEqual(report["upgraded"]["status"], "pass")
         self.assertEqual(report["status"], "review")
@@ -94,13 +91,13 @@ class DrillReportTests(unittest.TestCase):
         report = self.run_drill("catalog-2025.9.25.json", "catalog-2026.11.18.json")
         self.assertEqual(report["scope"], "UPGRADE_DRIFT")
         self.assertIn("输出结构变化", report["not_measured"])
-        # 没给 --watch 快照时，报告要说明"副作用"这一项仍未测量。
+        # Without --watch snapshots, the report must list file side effects as unmeasured.
         self.assertTrue(any("副作用是否发生" in item for item in report["not_measured"]))
 
 
 class CliTests(unittest.TestCase):
     def main(self, argv):
-        # argparse 的用法提示与报告输出都走标准流，测试里保持输出干净。
+        # Capture argparse diagnostics and report output so tests keep their standard streams quiet.
         with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
             return upgrade_drill.main(argv)
 
@@ -113,7 +110,7 @@ class CliTests(unittest.TestCase):
         ]), 2)
 
     def test_cli_writes_report_file(self):
-        # 3.10 没有 TestCase.enterContext，用 addCleanup 收尾。
+        # Use addCleanup because Python 3.10 lacks TestCase.enterContext.
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         target = Path(temporary.name) / "report.json"
@@ -130,7 +127,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(len(report["changes"]), 4)
 
     def test_missing_catalog_file_is_a_clean_error_not_a_traceback(self):
-        # 缺少输入时没有本次报告，不能误将历史报告识别为新的人工复核结果。
+        # Missing input produces no current report. An old report must not be mistaken for this run's result.
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         target = Path(temporary.name) / "report.json"
@@ -145,8 +142,8 @@ class CliTests(unittest.TestCase):
                 "--json", "--output", str(target),
             ])
         self.assertEqual(caught.exception.code, 1)
-        self.assertIn("无法读取目录快照", stderr.getvalue())
-        self.assertIn("本次未写入报告", stderr.getvalue())
+        self.assertIn("Cannot read catalog snapshot", stderr.getvalue())
+        self.assertIn("No report was written", stderr.getvalue())
         self.assertNotIn("Traceback", stderr.getvalue())
         self.assertEqual(stdout.getvalue(), "")
         self.assertEqual(target.read_bytes(), b'{"status": "pass"}')
@@ -185,7 +182,7 @@ class CliTests(unittest.TestCase):
                     stdout=sink, stderr=subprocess.PIPE, timeout=15, check=False,
                 )
             self.assertEqual(result.returncode, 1)
-            self.assertIn("本次报告已写入", result.stderr.decode("utf-8"))
+            self.assertIn("The report was written", result.stderr.decode("utf-8"))
             self.assertEqual(json.loads(target.read_bytes())["status"], "review")
 
     def test_catalogs_are_required(self):

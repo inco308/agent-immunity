@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+- The operator CLI now defaults to English. Prefix a command with `--lang zh` for Chinese help, authorization prompts and diagnostics. The switch preserves decision codes, exit codes, upstream arguments and MCP responses.
+
 - Issues, PRs and reviews are welcome in English or Chinese. Before merge, the author or a maintainer supplies an English PR title and summary. New commit subjects use English. See the [migration inventory](docs/english-first-inventory.md).
 
 尚未开始的公开承诺，列在这里是为了不让"稳定发行"看起来比实际更完整（见

@@ -1,4 +1,4 @@
-"""断言验收必须基于同一份完整观测，不能把缺失证据当作通过。"""
+"""Evaluate assertions against one complete observation; missing evidence cannot establish a pass."""
 from contextlib import redirect_stdout
 from io import StringIO
 import json
@@ -90,7 +90,7 @@ class DrillEvidenceTests(unittest.TestCase):
                                      "--policy", str(POLICY), "--new-observations", str(root / "obs.json"),
                                      "--expect", str(root / "spec.json")])
             self.assertEqual(status, 1)
-            self.assertIn("返回值与期望不符", output.getvalue())
+            self.assertIn("Result differs from the expected value", output.getvalue())
 
     def test_incomplete_effects_and_windows_paths(self):
         effects = {"root": "w", "created": [r"private\data.txt"], "removed": [], "modified": [], "truncated": False}

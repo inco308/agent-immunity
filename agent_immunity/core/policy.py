@@ -9,6 +9,8 @@ from pathlib import Path, PureWindowsPath
 from types import MappingProxyType
 from urllib.parse import urlsplit
 
+from .._cli_language import msg
+
 class PolicyError(ValueError):
     pass
 
@@ -18,6 +20,12 @@ UNSUPPORTED_VERSION_HINT = (
     f"当前网关支持策略格式 version={POLICY_FORMAT_VERSION}。请恢复最近通过验收的配套策略，"
     "或使用支持目标策略格式的网关，再运行策略体检。"
 )
+
+def version_hint():
+    return msg(f"This gateway supports policy format version={POLICY_FORMAT_VERSION}. Restore the last verified "
+               "matching policy or use a gateway that supports the requested format, then run the policy check.",
+               UNSUPPORTED_VERSION_HINT)
+
 
 class UnsupportedPolicyVersion(PolicyError):
     """策略声明了当前网关无法解释的整数版本。"""
@@ -40,15 +48,15 @@ class PolicyFieldError(PolicyError):
     def __init__(self, tool, field, message):
         self.tool = name_phrase(tool)
         self.field = field
-        super().__init__(f"工具 {self.tool} 的 {field} {message}")
+        super().__init__(msg("Tool {}: {} {}", "工具 {} 的 {} {}").format(self.tool, field, message))
 
 def key_phrase(keys, limit=3):
     """列出字段名；数量过多时给出总数而不是整份清单。"""
     names = sorted(name_phrase(key) for key in keys)
     if not names:
         return ""
-    shown = "、".join(names[:limit])
-    return shown + (f" 等 {len(names)} 项" if len(names) > limit else "")
+    shown = msg(", ", "、").join(names[:limit])
+    return shown + (msg(" ({} total)", " 等 {} 项").format(len(names)) if len(names) > limit else "")
 
 def _windows_reserved(part):
     """在所有宿主上按 Windows 规则检查设备名，兼容 Python 3.13 以前的版本。"""
@@ -70,17 +78,17 @@ def resolved(path, strict=False):
             except FileNotFoundError:
                 parent = current.parent
                 if parent == current:
-                    raise PolicyError("路径不存在可解析的根目录") from None
+                    raise PolicyError(msg("The path has no resolvable root", "路径不存在可解析的根目录")) from None
                 missing.append(current.name)
                 current = parent
             else:
                 existing = current.resolve(strict=True)
                 if missing and not existing.is_dir():
-                    raise PolicyError("不存在的路径组件必须位于目录之下")
+                    raise PolicyError(msg("A missing path component must be below a directory", "不存在的路径组件必须位于目录之下"))
                 return existing.joinpath(*reversed(missing))
     except RuntimeError as exc:
         # Python 3.10–3.12 将符号链接环报告为 RuntimeError。
-        raise PolicyError("路径无法安全解析") from exc
+        raise PolicyError(msg("The path could not be resolved safely", "路径无法安全解析")) from exc
 
 def canonical(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
@@ -90,27 +98,27 @@ def strict_json(text):
         result = {}
         for key, value in items:
             if key in result:
-                raise ValueError("重复的 JSON 键")
+                raise ValueError(msg("Duplicate JSON key", "重复的 JSON 键"))
             result[key] = value
         return result
     def constant(value):
-        raise ValueError("JSON 不允许非有限数值")
+        raise ValueError(msg("Non-finite numbers are not valid JSON", "JSON 不允许非有限数值"))
     return json.loads(text, object_pairs_hook=pairs, parse_constant=constant)
 
 def string_list(value, name):
     if not isinstance(value, list) or any(not isinstance(x, str) or not x for x in value) or len(set(value)) != len(value):
-        raise PolicyError(f"{name} 必须是无重复的非空字符串列表")
+        raise PolicyError(msg("{} must be a list of unique, nonempty strings", "{} 必须是无重复的非空字符串列表").format(name))
     return tuple(value)
 
 def _tool_strings(tool, spec, field):
     try:
         return string_list(spec.get(field, []), field)
     except PolicyError:
-        raise PolicyFieldError(tool, field, "请填写无重复的非空字符串列表") from None
+        raise PolicyFieldError(tool, field, msg("must be a list of unique, nonempty strings", "请填写无重复的非空字符串列表")) from None
 
 def origin(url):
     if not isinstance(url, str) or any(ord(c) < 33 for c in url) or "\\" in url:
-        raise PolicyError("无效的 URL")
+        raise PolicyError(msg("Invalid URL", "无效的 URL"))
     try:
         parts = urlsplit(url)
         if parts.scheme not in ("https", "http") or not parts.hostname or parts.username is not None or parts.password is not None:
@@ -121,7 +129,7 @@ def origin(url):
             raise ValueError()
         return parts.scheme, host, port
     except (ValueError, UnicodeError) as exc:
-        raise PolicyError("仅支持无用户信息的 http/https URL") from exc
+        raise PolicyError(msg("Only http/https URLs without user information are supported", "仅支持无用户信息的 http/https URL")) from exc
 
 def contained(path, root):
     try:
@@ -143,19 +151,23 @@ def _sensitive_text_roots(name, spec, workspace, caps, roots):
         return ()
     entries = _tool_strings(name, spec, field)
     if not entries or "read" not in caps or spec.get("sensitive_text"):
-        raise PolicyFieldError(name, field, "请为具有 read 能力的工具指定非空目录列表，不能同时开启 sensitive_text")
+        raise PolicyFieldError(name, field, msg(
+                "requires nonempty directories and read capability; it cannot be combined with sensitive_text",
+                "请为具有 read 能力的工具指定非空目录列表，不能同时开启 sensitive_text"))
     # Windows 可能把纯空格或末尾的句点静默解析到另一个目录。
     for item in entries:
         path = Path(item)
         if (path.anchor and not path.is_absolute()) or not item.strip() or any(
                 part.endswith((" ", ".")) for part in path.parts):
-            raise PolicyFieldError(name, field, "请使用明确的绝对或相对路径，避免空白、上级目录及尾部空格或句点")
+            raise PolicyFieldError(name, field, msg(
+                    "use unambiguous absolute or relative paths without parent components or trailing spaces or periods",
+                    "请使用明确的绝对或相对路径，避免空白、上级目录及尾部空格或句点"))
     try:
         directories = tuple(resolved(workspace / item, strict=True) for item in entries)
     except (OSError, RuntimeError, ValueError):
-        raise PolicyFieldError(name, field, "含不存在或无法解析的目录") from None
+        raise PolicyFieldError(name, field, msg("contains a missing or unresolvable directory", "含不存在或无法解析的目录")) from None
     if any(not directory.is_dir() for directory in directories) or file_roots_expanded(directories, roots):
-        raise PolicyFieldError(name, field, "必须是本工具 roots 范围内的现有目录")
+        raise PolicyFieldError(name, field, msg("must contain existing directories within the roots for this tool", "必须是本工具 roots 范围内的现有目录"))
     return directories
 
 @dataclass(frozen=True)
@@ -201,102 +213,119 @@ class Policy:
         try:
             path = resolved(Path(path))
             if path.stat().st_size > MAX_POLICY_BYTES:
-                raise PolicyError("策略文件过大")
+                raise PolicyError(msg("Policy file is too large", "策略文件过大"))
             text = path.read_text(encoding="utf-8")
         except PolicyError:
             raise
         except UnicodeDecodeError:
-            raise PolicyError("策略文件不是合法的 UTF-8 JSON") from None
+            raise PolicyError(msg("Policy file must contain valid UTF-8 JSON", "策略文件不是合法的 UTF-8 JSON")) from None
         except ValueError:
-            raise PolicyError("策略文件路径无效，请检查路径中的非法字符") from None
+            raise PolicyError(msg("Invalid policy file path; check for invalid characters", "策略文件路径无效，请检查路径中的非法字符")) from None
         except OSError as exc:
-            raise PolicyError(f"策略文件无法读取: {name_phrase(Path(path).name)}") from exc
+            raise PolicyError(msg("Cannot read policy file: {}", "策略文件无法读取: {}").format(name_phrase(Path(path).name))) from exc
         try:
             data = strict_json(text)
         except (ValueError, RecursionError) as exc:
-            raise PolicyError("策略文件不是合法的 UTF-8 JSON") from exc
+            raise PolicyError(msg("Policy file must contain valid UTF-8 JSON", "策略文件不是合法的 UTF-8 JSON")) from exc
         return cls.from_dict(data, path.parent)
 
     @classmethod
     def from_dict(cls, data, base=None):
         if not isinstance(data, dict):
-            raise PolicyError("策略必须是 JSON 对象")
+            raise PolicyError(msg("Policy must be a JSON object", "策略必须是 JSON 对象"))
         version = data.get("version")
         if type(version) is not int:
-            raise PolicyError("策略 version 必须是整数")
+            raise PolicyError(msg("Policy version must be an integer", "策略 version 必须是整数"))
         # 未知格式可能包含新字段。先判定版本，再解释该格式的工具与权限。
         if version != POLICY_FORMAT_VERSION:
-            raise UnsupportedPolicyVersion(UNSUPPORTED_VERSION_HINT)
+            raise UnsupportedPolicyVersion(version_hint())
         unknown = set(data) - TOP_LEVEL_FIELDS
         if unknown:
-            raise PolicyError(f"不支持的顶层字段: {key_phrase(unknown)}")
+            raise PolicyError(msg("Unsupported top-level fields: {}", "不支持的顶层字段: {}").format(key_phrase(unknown)))
         if not isinstance(data.get("workspace"), str) or not data["workspace"]:
-            raise PolicyError("缺少 workspace 字段，必须是非空字符串")
+            raise PolicyError(msg("workspace must be a nonempty string", "缺少 workspace 字段，必须是非空字符串"))
         try:
             workspace = resolved(Path(base or Path.cwd()) / data["workspace"], strict=True)
         except PolicyError as exc:
-            raise PolicyError(f"workspace 无法解析: {exc}") from exc
+            raise PolicyError(msg("Cannot resolve workspace: {}", "workspace 无法解析: {}").format(exc)) from exc
         except (OSError, RuntimeError, ValueError):
-            raise PolicyError("workspace 目录不存在或无法访问，请指定有效的现有目录") from None
+            raise PolicyError(msg(
+                    "Workspace directory is missing or inaccessible; specify an existing directory",
+                    "workspace 目录不存在或无法访问，请指定有效的现有目录")) from None
         if not workspace.is_dir():
-            raise PolicyError("workspace 必须是现有目录")
+            raise PolicyError(msg("workspace must be an existing directory", "workspace 必须是现有目录"))
         raw_tools = data.get("tools")
         if not isinstance(raw_tools, dict):
-            raise PolicyError("tools 必须是对象")
+            raise PolicyError(msg("tools must be an object", "tools 必须是对象"))
         tools = {}
         for name, spec in raw_tools.items():
             if not isinstance(name, str) or not name:
-                raise PolicyError(f"工具名必须是非空字符串: {name_phrase(name)}")
+                raise PolicyError(msg("Tool name must be a nonempty string: {}", "工具名必须是非空字符串: {}").format(name_phrase(name)))
             if not isinstance(spec, dict):
-                raise PolicyError(f"工具 {name_phrase(name)} 的定义必须是对象")
+                raise PolicyError(msg("Tool {} must have an object definition", "工具 {} 的定义必须是对象").format(name_phrase(name)))
             unknown = set(spec) - TOOL_FIELDS
             if unknown:
-                raise PolicyError(f"工具 {name_phrase(name)} 含不支持的字段: {key_phrase(unknown)}")
+                raise PolicyError(msg("Tool {} has unsupported fields: {}", "工具 {} 含不支持的字段: {}").format(name_phrase(name), key_phrase(unknown)))
             declared = _tool_strings(name, spec, "capabilities")
             caps = frozenset(declared)
             if not caps:
-                raise PolicyFieldError(name, "capabilities", "未声明任何能力。请核对上游实际行为并列出所需的全部能力")
+                raise PolicyFieldError(name, "capabilities", msg(
+                        "is empty. Check what the upstream tool does and declare all capabilities it needs",
+                        "未声明任何能力。请核对上游实际行为并列出所需的全部能力"))
             for index, capability in enumerate(declared, 1):
                 if capability not in CAPABILITIES:
                     raise PolicyFieldError(name, "capabilities",
-                                           f"第 {index} 项无效，可用能力为 {', '.join(sorted(CAPABILITIES))}")
+                                           msg("entry {} is invalid. Available capabilities: {}", "第 {} 项无效，可用能力为 {}").format(index, ', '.join(sorted(CAPABILITIES))))
             params = spec.get("parameters", {})
             if not isinstance(params, dict):
-                raise PolicyError(f"工具 {name_phrase(name)} 的 parameters 必须是对象")
+                raise PolicyError(msg("Tool {} parameters must be an object", "工具 {} 的 parameters 必须是对象").format(name_phrase(name)))
             for key, kind in params.items():
                 if not isinstance(key, str) or not key:
-                    raise PolicyError(f"工具 {name_phrase(name)} 的参数名必须是非空字符串")
+                    raise PolicyError(msg("Tool {} parameter names must be nonempty strings", "工具 {} 的参数名必须是非空字符串").format(name_phrase(name)))
                 if not isinstance(kind, str) or kind not in PARAMETER_TYPES:
                     raise PolicyError(
-                        f"工具 {name_phrase(name)} 的参数 {name_phrase(key)} 使用了不支持的类型；"
-                        f"可用类型: {', '.join(sorted(PARAMETER_TYPES))}")
+                        msg(
+                            "Tool {} parameter {} has an unsupported type. Available types: {}",
+                            "工具 {} 的参数 {} 使用了不支持的类型；可用类型: {}").format(name_phrase(name), name_phrase(key), ', '.join(sorted(PARAMETER_TYPES))))
             required = string_list(spec.get("required", list(params)), "required")
             paths = _tool_strings(name, spec, "path_fields")
             urls = _tool_strings(name, spec, "url_fields")
             undeclared = set(required) - params.keys()
             if undeclared:
-                raise PolicyError(f"工具 {name_phrase(name)} 的 required 含未声明参数: {key_phrase(undeclared)}")
+                raise PolicyError(msg("Tool {} required contains undeclared parameters: {}", "工具 {} 的 required 含未声明参数: {}").format(name_phrase(name), key_phrase(undeclared)))
             for field, keys in (("path_fields", paths), ("url_fields", urls)):
                 for index, key in enumerate(keys, 1):
                     if key not in params:
-                        raise PolicyFieldError(name, field, f"第 {index} 项应引用 parameters 中已声明的必填字符串参数")
+                        raise PolicyFieldError(name, field, msg(
+                                "entry {} must refer to a required string parameter declared in parameters",
+                                "第 {} 项应引用 parameters 中已声明的必填字符串参数").format(index))
                     if key not in required:
-                        raise PolicyFieldError(name, field, f"中的 {name_phrase(key)} 必须是必填字段，请在 parameters 声明并加入 required")
+                        raise PolicyFieldError(name, field, msg(
+                                "parameter {} must be required; declare it in parameters and add it to required",
+                                "中的 {} 必须是必填字段，请在 parameters 声明并加入 required").format(name_phrase(key)))
                     if params.get(key) != "string":
-                        raise PolicyFieldError(name, field, f"中的 {name_phrase(key)} 必须在 parameters 中声明为 string 类型")
+                        raise PolicyFieldError(name, field, msg(
+                                "parameter {} must be declared as a string in parameters",
+                                "中的 {} 必须在 parameters 中声明为 string 类型").format(name_phrase(key)))
             root_names = _tool_strings(name, spec, "roots")
             try:
                 roots = tuple(resolved(workspace / item, strict=True) for item in root_names)
             except (OSError, RuntimeError, ValueError):
-                raise PolicyFieldError(name, "roots", "含不存在或无法解析的目录，请指定 workspace 内的现有目录") from None
+                raise PolicyFieldError(name, "roots", msg(
+                        "contains a missing or unresolvable directory; specify an existing directory inside the workspace",
+                        "含不存在或无法解析的目录，请指定 workspace 内的现有目录")) from None
             if any(not root.is_dir() or not contained(root, workspace) for root in roots):
-                raise PolicyFieldError(name, "roots", "必须是 workspace 内的现有目录，请核对目录和链接目标")
+                raise PolicyFieldError(name, "roots", msg(
+                        "must contain existing directories inside the workspace; check directory and link targets",
+                        "必须是 workspace 内的现有目录，请核对目录和链接目标"))
             if caps & {"read", "write"}:
                 if not paths:
-                    hint = "，并在 roots 指定 workspace 内的现有目录" if not roots else ""
-                    raise PolicyFieldError(name, "path_fields", "为空。请列出读写所用的必填路径参数" + hint)
+                    hint = msg(" and set roots to existing workspace directories", "，并在 roots 指定 workspace 内的现有目录") if not roots else ""
+                    raise PolicyFieldError(name, "path_fields", msg("is empty. List the required path parameters for file access", "为空。请列出读写所用的必填路径参数") + hint)
                 if not roots:
-                    raise PolicyFieldError(name, "roots", "为空。请指定 workspace 内允许访问的现有目录")
+                    raise PolicyFieldError(name, "roots", msg(
+                            "is empty. Specify an existing directory inside the workspace for permitted file access",
+                            "为空。请指定 workspace 内允许访问的现有目录"))
             origins = []
             for item in _tool_strings(name, spec, "origins"):
                 try:
@@ -305,36 +334,44 @@ class Policy:
                         raise ValueError()
                     origins.append(origin(item))
                 except ValueError:
-                    raise PolicyFieldError(name, "origins", "无效，请仅填写 http 或 https 协议、主机和可选端口，不含用户信息、路径、查询或片段") from None
+                    raise PolicyFieldError(name, "origins", msg(
+                            "is invalid. Use an http or https scheme, host and optional port without user info, path, query or fragment",
+                            "无效，请仅填写 http 或 https 协议、主机和可选端口，不含用户信息、路径、查询或片段")) from None
             if "network" in caps:
                 if not urls:
-                    hint = "，并在 origins 列出允许的 http 或 https 网络目标" if not origins else ""
-                    raise PolicyFieldError(name, "url_fields", "为空。network 工具请列出必填 URL 参数" + hint)
+                    hint = msg(" and list permitted HTTP(S) origins in origins", "，并在 origins 列出允许的 http 或 https 网络目标") if not origins else ""
+                    raise PolicyFieldError(name, "url_fields", msg("is empty. List the required URL parameters for network access", "为空。network 工具请列出必填 URL 参数") + hint)
                 if not origins:
-                    raise PolicyFieldError(name, "origins", "为空。network 工具请列出允许的网络目标，仅填写 http 或 https 协议、主机和可选端口")
+                    raise PolicyFieldError(name, "origins", msg(
+                            "is empty. Specify permitted network origins with an http or https scheme, host and optional port",
+                            "为空。network 工具请列出允许的网络目标，仅填写 http 或 https 协议、主机和可选端口"))
             allowed = spec.get("allowed_arguments", [])
             if not isinstance(allowed, list):
-                raise PolicyFieldError(name, "allowed_arguments", "请填写完整参数对象的列表")
+                raise PolicyFieldError(name, "allowed_arguments", msg("must be a list of complete argument objects", "请填写完整参数对象的列表"))
             entries = set()
             for index, item in enumerate(allowed):
                 if not isinstance(item, dict):
-                    raise PolicyFieldError(name, "allowed_arguments", f"第 {index + 1} 项请填写完整参数对象")
+                    raise PolicyFieldError(name, "allowed_arguments", msg("entry {} must be a complete argument object", "第 {} 项请填写完整参数对象").format(index + 1))
                 try:
                     entries.add(canonical(item))
                 except (TypeError, ValueError, RecursionError, OverflowError):
                     raise PolicyFieldError(name, "allowed_arguments",
-                                           f"第 {index + 1} 项必须是可编码的有限 JSON 参数对象") from None
+                                           msg(
+                            "entry {} must be an encodable JSON argument object with finite numbers",
+                            "第 {} 项必须是可编码的有限 JSON 参数对象").format(index + 1)) from None
             if "execute" in caps and not allowed:
-                raise PolicyFieldError(name, "allowed_arguments", "为空。execute 工具请逐项列出允许执行的完整参数对象")
+                raise PolicyFieldError(name, "allowed_arguments", msg(
+                        "is empty. List the complete argument objects that the execute tool may use",
+                        "为空。execute 工具请逐项列出允许执行的完整参数对象"))
             untrusted = spec.get("output_untrusted", True)
             if type(untrusted) is not bool:
-                raise PolicyError(f"工具 {name_phrase(name)} 的 output_untrusted 必须是布尔值")
+                raise PolicyError(msg("Tool {} output_untrusted must be boolean", "工具 {} 的 output_untrusted 必须是布尔值").format(name_phrase(name)))
             sensitive_text = spec.get("sensitive_text", False)
             if type(sensitive_text) is not bool:
-                raise PolicyFieldError(name, "sensitive_text", "必须是布尔值")
+                raise PolicyFieldError(name, "sensitive_text", msg("must be boolean", "必须是布尔值"))
             state = spec.get("state", name)
             if not isinstance(state, str) or not state or state == "START":
-                raise PolicyError(f"工具 {name_phrase(name)} 的 state 必须是非空字符串且不等于 START")
+                raise PolicyError(msg("Tool {} state must be a nonempty string other than START", "工具 {} 的 state 必须是非空字符串且不等于 START").format(name_phrase(name)))
             tools[name] = ToolPolicy(
                 caps, MappingProxyType(dict(params)), required, paths, roots, urls,
                 frozenset(origins), frozenset(entries), untrusted,
@@ -345,20 +382,20 @@ class Policy:
         transitions = data.get("transitions", {})
         states = {"START"} | {spec.state for spec in tools.values()}
         if not isinstance(transitions, dict):
-            raise PolicyError("transitions 必须是对象")
+            raise PolicyError(msg("transitions must be an object", "transitions 必须是对象"))
         undefined = {key for key in transitions if key not in states}
         if undefined:
-            raise PolicyError(f"状态表含未定义的状态: {key_phrase(undefined)}")
+            raise PolicyError(msg("The transition table contains undefined states: {}", "状态表含未定义的状态: {}").format(key_phrase(undefined)))
         transitions = {k: frozenset(string_list(v, "transitions")) for k, v in transitions.items()}
         for state, targets in transitions.items():
             missing = set(targets) - states
             if missing:
-                raise PolicyError(f"状态 {name_phrase(state)} 的转移目标未定义: {key_phrase(missing)}")
+                raise PolicyError(msg("State {} has undefined transition targets: {}", "状态 {} 的转移目标未定义: {}").format(name_phrase(state), key_phrase(missing)))
         limits = {}
         for key, default, upper in [("max_bytes", 262144, 1048576), ("max_secrets", 128, 4096), ("max_events", 256, 4096)]:
             value = data.get(key, default)
             if type(value) is not int or not 1 <= value <= upper:
-                raise PolicyError(f"{key} 必须是 1 到 {upper} 之间的整数")
+                raise PolicyError(msg("{} must be an integer from 1 to {}", "{} 必须是 1 到 {} 之间的整数").format(key, upper))
             limits[key] = value
         return cls(workspace, MappingProxyType(tools), MappingProxyType(transitions), **limits)
 

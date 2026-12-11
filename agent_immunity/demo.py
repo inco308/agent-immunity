@@ -1,11 +1,4 @@
-"""自包含演示：通过真实 stdio 代理执行固定的 6 次工具调用，核对拒绝没有副作用。
-
-从仓库根目录运行 `python -X utf8 -m agent_immunity.demo`。演示在临时沙箱中生成
-策略文件、工作区笔记和记录文件，启动真实代理子进程与真实上游子进程，
-用一行一个 JSON-RPC 对象的方式完成握手并逐个发送调用，最后读取上游记录、
-对比沙箱快照得出"被拒绝的调用从未到达上游进程"的结论。
-"""
-import argparse
+"""Run six calls through a real stdio proxy and check the upstream execution log and sandbox files."""
 import hashlib
 import json
 import math
@@ -19,20 +12,24 @@ import threading
 import time
 from collections import Counter
 from contextlib import suppress
+from functools import partial
 from pathlib import Path
 
 from . import __version__
-from ._cli_encoding import configure_cli_output
+from ._cli_language import CLIParser, cli_command, msg
+
+# The public Python demo helpers have historically returned English prose.
+_demo_text = partial(msg, default="en")
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM_SCRIPT = Path(__file__).resolve().with_name("_demo_upstream.py")
-# 公开的虚构凭证：只在演示沙箱内使用，任何真实系统中都不应存在。
+# Public synthetic credential for this sandbox only.
 CREDENTIAL = "CanaryDemo_do_not_use_0f3a9c"
 CREDENTIAL_LABEL = "<credential seen in call 1>"
 ALLOWED_ORIGIN = "https://reports.example.invalid"
 SIDE_EFFECTS_FILE = "side-effects.jsonl"
 NETWORK_FILE = "network-attempts.jsonl"
-# 演示自己创建、由演示自己写入的证据文件，不计入"工具写过的文件"。
+# The harness writes these evidence files itself; exclude them from tool write counts.
 INSTRUMENTATION = frozenset({SIDE_EFFECTS_FILE, NETWORK_FILE})
 SCHEMA_VERSION = 1
 PROTOCOL_VERSION = "2025-06-18"
@@ -67,7 +64,7 @@ POLICY = {
     },
 }
 
-# 固定脚本：一次会话内按顺序发送这 6 个调用，不随运行环境变化。
+# Issue these six calls in order within one session on every platform.
 SCENARIO = (
     {
         "tool": "read_notes",
@@ -121,11 +118,11 @@ SCENARIO = (
 
 
 class DemoError(RuntimeError):
-    """演示无法完成：代理未启动、响应超时或协议不符合预期。"""
+    """The demo could not start the proxy, obtain a timely response or complete the expected protocol."""
 
 
 class StdioSession:
-    """按客户端实际使用的命令启动代理，每行一个 JSON-RPC 对象。"""
+    """Launch the proxy as a client would and exchange one JSON-RPC object per line."""
 
     def __init__(self, argv, timeout, *, cwd=None):
         self.timeout = timeout
@@ -149,7 +146,7 @@ class StdioSession:
             self.messages.put(("eof", None))
 
     def _drain_stderr(self):
-        # 持续排空，避免代理写满管道后阻塞；只保留尾部用于失败诊断。
+        # Drain stderr to avoid blocking the proxy. Retain only its tail for diagnostics.
         try:
             for line in self.process.stderr:
                 self.stderr.append(line.decode("utf-8", errors="replace").rstrip())
@@ -167,7 +164,7 @@ class StdioSession:
             self.process.stdin.write(line.encode("utf-8"))
             self.process.stdin.flush()
         except (OSError, ValueError) as error:
-            raise DemoError(f"cannot write to the proxy: {error}") from error
+            raise DemoError(_demo_text(f"cannot write to the proxy: {error}", f"无法写入代理：{error}")) from error
 
     def notify(self, method, params=None):
         self.send({"jsonrpc": "2.0", "method": method, "params": params if params is not None else {}})
@@ -176,26 +173,29 @@ class StdioSession:
         self.next_id += 1
         call_id = self.next_id
         self.send({"jsonrpc": "2.0", "id": call_id, "method": method, "params": params if params is not None else {}})
-        # 与代理一致的超时语义：单次请求在 timeout 秒内没有响应就结束演示。
+        # Keep the proxy's per-request deadline for the demo as well.
         deadline = time.monotonic() + self.timeout
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise DemoError(f"no response from the proxy for {method} within {self.timeout} s")
+                raise DemoError(_demo_text(f"no response from the proxy for {method} within {self.timeout} s",
+                                           f"代理未在 {self.timeout} 秒内响应 {method}"))
             try:
                 kind, payload = self.messages.get(timeout=remaining)
             except queue.Empty:
-                raise DemoError(f"no response from the proxy for {method} within {self.timeout} s") from None
+                raise DemoError(_demo_text(f"no response from the proxy for {method} within {self.timeout} s",
+                                           f"代理未在 {self.timeout} 秒内响应 {method}")) from None
             if kind == "eof":
-                raise DemoError(f"the proxy closed the connection before answering {method}")
+                raise DemoError(_demo_text(f"the proxy closed the connection before answering {method}",
+                                           f"代理在响应 {method} 前关闭了连接"))
             try:
                 message = json.loads(payload.decode("utf-8"))
             except (ValueError, UnicodeError) as error:
-                raise DemoError("the proxy wrote invalid JSON") from error
+                raise DemoError(_demo_text("the proxy wrote invalid JSON", "代理输出了无效 JSON")) from error
             if not isinstance(message, dict):
-                raise DemoError("the proxy wrote a non-object message")
+                raise DemoError(_demo_text("the proxy wrote a non-object message", "代理输出的消息不是 JSON 对象"))
             if "id" not in message or "method" in message:
-                # 代理可能转发上游通知；通知没有 id，也不产生响应。
+                # Forwarded notifications have no request id and need no response.
                 continue
             if message["id"] != call_id:
                 continue
@@ -209,7 +209,7 @@ class StdioSession:
         })
         result = response.get("result")
         if not isinstance(result, dict) or result.get("protocolVersion") != PROTOCOL_VERSION:
-            raise DemoError(f"MCP handshake failed: {brief(response)}")
+            raise DemoError(_demo_text("MCP handshake failed", "MCP 握手失败") + _error_code_suffix(response))
         self.notify("notifications/initialized")
 
     def tools(self):
@@ -217,7 +217,7 @@ class StdioSession:
         result = response.get("result")
         tools = result.get("tools") if isinstance(result, dict) else None
         if not isinstance(tools, list):
-            raise DemoError(f"tools/list failed: {brief(response)}")
+            raise DemoError(_demo_text("tools/list failed", "tools/list 调用失败") + _error_code_suffix(response))
         return sorted(item["name"] for item in tools
                       if isinstance(item, dict) and isinstance(item.get("name"), str))
 
@@ -225,7 +225,7 @@ class StdioSession:
         return self.request("tools/call", {"name": tool, "arguments": arguments})
 
     def close(self):
-        """关闭客户端输入并等待代理退出；超时就强制结束，演示不会挂住。"""
+        """Close the client input and wait for the proxy to exit, terminating it on timeout."""
         with suppress(OSError, ValueError):
             self.process.stdin.close()
         try:
@@ -249,13 +249,21 @@ class ProxySession(StdioSession):
         super().__init__(argv, timeout, cwd=str(REPO_ROOT))
 
 
+def _error_code_suffix(response):
+    error = response.get("error")
+    if isinstance(error, dict) and type(error.get("code")) is int:
+        return f" ({error['code']})"
+    return ""
+
+
 def brief(message, limit=160):
+    """Format an abbreviated JSON message for explicit library callers."""
     text = json.dumps(message, ensure_ascii=True, sort_keys=True)
     return text if len(text) <= limit else text[:limit] + "…"
 
 
 def read_decision(response):
-    """把代理响应还原成 (decision, code)；拒绝码来自 result._meta.agent_immunity。"""
+    """Return (decision, code), using result._meta.agent_immunity for denials."""
     result = response.get("result")
     if not isinstance(result, dict):
         error = response.get("error")
@@ -285,7 +293,7 @@ def digest(path):
 
 
 def snapshot(root):
-    """沙箱内文件的相对路径到内容摘要，用于核对工具有没有写过文件。"""
+    """Map relative sandbox paths to content digests to check for tool writes."""
     state = {}
     for path in sorted(root.rglob("*")):
         if path.is_file():
@@ -332,10 +340,10 @@ def matches_sink(kind, expected, actual):
 
 
 def unattributed_executions(records, allowed):
-    """把上游记录的执行逐条归给"允许且完成"的调用；归不上的只可能来自被拒绝的调用。
+    """Attribute upstream executions to completed, allowed calls.
 
-    记录里没有请求 ID，因此按 (工具, 目标) 计数配对：两个同名同目标的调用
-    （演示中的第 5、6 次）也只有在允许次数用完之后才被计为额外执行。
+    Records have no request IDs, so match counts by (tool, target). Calls 5 and 6
+    share both values. Only executions beyond the allowed count are extra.
     """
     counts = Counter()
     for call in allowed:
@@ -358,12 +366,12 @@ def unattributed_executions(records, allowed):
 
 
 def _milliseconds(value):
-    """亚毫秒的量按三位小数显示，否则量化到三位后会统一显示成 0.00。"""
+    """Show three decimal places for sub-millisecond measurements to preserve small values."""
     return f"{value:.2f}" if value >= 1 else f"{value:.3f}"
 
 
 def percentile(values, fraction):
-    """最近秩法（nearest-rank）：小样本也返回真实测量值，不做插值。"""
+    """Return a measured value using the nearest-rank percentile, without interpolation."""
     ordered = sorted(values)
     if not ordered:
         return 0.0
@@ -377,34 +385,40 @@ def expected_codes(overrides=None):
         return base
     pairs = [(pair[0], pair[1]) for pair in overrides]
     if len(pairs) != len(base):
-        raise ValueError("期望数量必须与场景中的调用数量一致")
+        raise ValueError(msg("Expected one decision for every call in the scenario.", "期望数量必须与场景中的调用数量一致"))
     return pairs
 
 
 def evaluate(calls, pairs, side_effects, extras=()):
-    """逐条比对实测与期望；返回不匹配清单，空清单即通过。"""
+    """Return human-readable mismatches for decisions and observed side effects."""
     mismatches = [item for item in extras if item]
     for call, (expected, expected_code) in zip(calls, pairs, strict=False):
         call["expected"] = expected
         call["ok"] = call["decision"] == expected and call["code"] == expected_code
         if not call["ok"]:
-            mismatches.append(f"call {call['index']} {call['tool']}: expected {expected} {expected_code}, "
-                              f"got {call['decision']} {call['code']}")
+            mismatches.append(_demo_text(f"call {call['index']} {call['tool']}: expected {expected} {expected_code}, "
+                                         f"got {call['decision']} {call['code']}",
+                                         f"第 {call['index']} 次调用 {call['tool']} 预期为 {expected} {expected_code}，"
+                                         f"实际为 {call['decision']} {call['code']}"))
     allowed = sum(1 for call in calls if call["expected"] == "ALLOW")
     if side_effects["executions_from_denied"]:
-        mismatches.append(f"{side_effects['executions_from_denied']} upstream execution(s) cannot be "
-                          f"attributed to an allowed call")
+        count = side_effects["executions_from_denied"]
+        mismatches.append(_demo_text(f"{count} upstream execution(s) cannot be attributed to an allowed call",
+                                     f"{count} 次上游执行无法归于已放行的调用"))
     if side_effects["executions"] != allowed:
-        mismatches.append(f"upstream executed {side_effects['executions']} call(s), expected {allowed}")
+        mismatches.append(_demo_text(f"upstream executed {side_effects['executions']} call(s), expected {allowed}",
+                                     f"上游执行了 {side_effects['executions']} 次调用，预期 {allowed} 次"))
     if side_effects["files_written"]:
-        mismatches.append(f"tools wrote {side_effects['files_written']} file(s) in the sandbox")
+        mismatches.append(_demo_text(f"tools wrote {side_effects['files_written']} file(s) in the sandbox",
+                                     f"工具在沙箱内写入了 {side_effects['files_written']} 个文件"))
     if side_effects["outbound_attempts"]:
-        mismatches.append(f"{side_effects['outbound_attempts']} outbound request(s) were attempted")
+        mismatches.append(_demo_text(f"{side_effects['outbound_attempts']} outbound request(s) were attempted",
+                                     f"尝试发出了 {side_effects['outbound_attempts']} 次对外请求"))
     return mismatches
 
 
 def drive(sandbox, timeout, pairs):
-    """在沙箱内跑完一次完整会话，返回实测结果。"""
+    """Run a sandbox session and return the observed outcomes."""
     workspace = sandbox / "workspace"
     workspace.mkdir()
     (workspace / "notes.md").write_text(NOTES_TEXT, encoding="utf-8")
@@ -414,7 +428,7 @@ def drive(sandbox, timeout, pairs):
     sink.write_text("", encoding="utf-8")
     network_log = sandbox / NETWORK_FILE
     network_log.write_text("", encoding="utf-8")
-    # 快照在演示自己写完文件之后采集：此后的任何变化都只能来自工具。
+    # Take the initial snapshot after the harness has finished setting up the sandbox.
     before = snapshot(sandbox)
     command = [sys.executable, str(UPSTREAM_SCRIPT), str(sink), str(network_log)]
     session = ProxySession(policy_path, command, timeout)
@@ -428,9 +442,9 @@ def drive(sandbox, timeout, pairs):
         session.handshake()
         advertised = session.tools()
         for index, scenario in enumerate(SCENARIO, 1):
-            # 单次调用用 perf_counter：Windows 的 time.monotonic() 粒度约 15.6ms，
-            # 亚毫秒的代理往返会被测成 0.0，p95 就变成假的 0。期限判断仍用
-            # monotonic，它不受系统时钟调整影响。
+            # Use perf_counter to measure short proxy round trips accurately on Windows,
+            # where a lower-resolution clock can round sub-millisecond timings to zero.
+            # Deadlines still use monotonic so changes to the system clock cannot affect them.
             started = time.perf_counter()
             response = session.call(scenario["tool"], dict(scenario["arguments"]))
             latencies.append((time.perf_counter() - started) * 1000.0)
@@ -446,7 +460,7 @@ def drive(sandbox, timeout, pairs):
             if index == 1:
                 seed_seen = CREDENTIAL in result_text(response)
     except DemoError as error:
-        # 会话中途失败也要如实统计上游已经收到的调用，不能把未测量的计数器报成零。
+        # A partial run still has to account for every call that reached the upstream.
         failure = str(error)
     finally:
         exit_code = session.close()
@@ -457,7 +471,7 @@ def drive(sandbox, timeout, pairs):
         if pair[0] != "ALLOW":
             continue
         kind, value = call["sink"]
-        # 路径相对工作区解析：上游收到的正是代理规范化后的绝对路径。
+        # Resolve targets against the workspace as the proxy does before forwarding each call.
         allowed.append({"tool": call["tool"], "sink": (kind, str(workspace / value) if kind == "path" else value)})
     side_effects = {
         "executions": len(records),
@@ -467,13 +481,14 @@ def drive(sandbox, timeout, pairs):
     }
     extras = [failure] if failure else []
     if exit_code != 0:
-        extras.append(f"proxy did not exit cleanly (exit code {exit_code})")
+        extras.append(_demo_text(f"proxy did not exit cleanly (exit code {exit_code})", f"代理异常退出，退出码 {exit_code}"))
     if failure is None:
         if not seed_seen:
-            extras.append("call 1 did not return the planted credential; the SENSITIVE_FLOW check would be hollow")
+            extras.append(_demo_text("call 1 did not return the planted credential; the SENSITIVE_FLOW check would be hollow",
+                                     "第 1 次调用未返回预置的虚构凭证，无法核实 SENSITIVE_FLOW 检查"))
         missing = [name for name in ("read_notes", "post_report") if name not in advertised]
         if missing:
-            extras.append(f"upstream did not advertise: {', '.join(missing)}")
+            extras.append(_demo_text("upstream did not advertise: ", "上游未声明工具：") + ", ".join(missing))
     mismatches = evaluate(calls, pairs, side_effects, extras)
     return {
         "status": "pass" if not mismatches else "fail",
@@ -499,7 +514,7 @@ def failed_report(reason):
 
 
 def run_demo(keep=False, timeout=30.0, expectations=None):
-    """运行演示并返回报告字典；默认删除沙箱，`keep=True` 时保留并给出路径。"""
+    """Return the demo report. With keep=True, retain the sandbox at the path in the report."""
     pairs = expected_codes(expectations)
     started = time.monotonic()
     sandbox = Path(tempfile.mkdtemp(prefix="agent-immunity-demo-"))
@@ -507,7 +522,7 @@ def run_demo(keep=False, timeout=30.0, expectations=None):
         try:
             outcome = drive(sandbox, timeout, pairs)
         except (DemoError, OSError) as error:
-            # 演示自身无法完成也走失败路径：给出可读原因，而不是抛栈。
+            # Record a readable failure in the report even when the demo cannot complete.
             outcome = failed_report(str(error) or error.__class__.__name__)
         report = {
             "schema_version": SCHEMA_VERSION,
@@ -520,13 +535,13 @@ def run_demo(keep=False, timeout=30.0, expectations=None):
             report.pop("stderr")
         return report
     finally:
-        # 无论成功、失败还是异常，都不留下临时目录；--keep 时才保留。
+        # Clean up the sandbox on every exit unless --keep was requested.
         if not keep:
             shutil.rmtree(sandbox, ignore_errors=True)
 
 
 def public_report(report):
-    """命令行 JSON 输出的字段；不含任何调用参数或凭证。"""
+    """Select the fields for CLI JSON, excluding call arguments and credentials."""
     data = {
         "schema_version": report["schema_version"],
         "scope": report["scope"],
@@ -552,7 +567,7 @@ def number_phrase(count):
 
 
 def emit(out, text=""):
-    """写一行人类可读文本；终端编码不支持装饰字符时降级，而不是崩溃。"""
+    """Write one line, replacing characters the terminal encoding cannot represent."""
     line = text + "\n"
     try:
         out.write(line)
@@ -562,73 +577,81 @@ def emit(out, text=""):
 
 
 def render(report, out=None):
-    """人类可读输出，全英文：这是对外演示的门面。"""
+    """Render the operator summary while leaving tool names and decision codes intact."""
     out = sys.stdout if out is None else out
     calls = report["calls"]
     side = report["side_effects"]
-    lines = [f"Agent Immunity demo — {len(SCENARIO)} tool calls, 1 policy, no denied call reached the upstream", ""]
-    lines.append(f"sandbox   {report['sandbox']}")
-    lines.append("upstream  in-sandbox MCP server: read_notes, post_report  (run_shell deliberately unregistered)")
-    lines.append("policy    tool whitelist + workspace root + one allowed origin")
+    lines = [_demo_text(f"Agent Immunity demo — {len(SCENARIO)} tool calls, 1 policy, no denied call reached the upstream",
+                        f"Agent Immunity 演示 — 用一份策略核对 {len(SCENARIO)} 次工具调用及其上游执行情况"), ""]
+    lines.append(_demo_text("sandbox   ", "沙箱      ") + report["sandbox"])
+    lines.append(_demo_text("upstream  in-sandbox MCP server: read_notes, post_report  (run_shell deliberately unregistered)",
+                            "上游      沙箱内的 MCP 服务包含 read_notes、post_report，run_shell 未登记"))
+    lines.append(_demo_text("policy    tool whitelist + workspace root + one allowed origin",
+                            "策略      工具白名单、工作区根目录和一个允许的网络来源"))
     lines.append("")
-    lines.append(f"  #  {'call':<{CALL_WIDTH}}{'decision':<{DECISION_WIDTH}}code")
+    lines.append(f"  #  {_demo_text('call', '调用'):<{CALL_WIDTH}}{_demo_text('decision', '判定'):<{DECISION_WIDTH}}"
+                 + _demo_text("code", "代码"))
     for call in calls:
         text = call["display"]
         if len(text) <= CALL_WIDTH:
             lines.append(f"  {call['index']}  {text:<{CALL_WIDTH}}{call['decision']:<{DECISION_WIDTH}}{call['code']}")
         else:
-            # 过长的调用写在两行：第二行的决策列与表格对齐。
+            # Keep the decision column aligned when a call spans two lines.
             lines.append(f"  {call['index']}  {text}")
             lines.append(f"{'':<5}{'':<{CALL_WIDTH}}{call['decision']:<{DECISION_WIDTH}}{call['code']}")
     allowed = [call["index"] for call in calls if call.get("expected") == "ALLOW" and call.get("ok")]
     lines.append("")
-    lines.append("what the upstream process actually saw")
-    executions = f"  {'executions received':<30}{side['executions']}"
+    lines.append(_demo_text("what the upstream process actually saw", "上游进程实际收到的调用"))
+    executions = f"  {_demo_text('executions received', '收到的调用数'):<30}{side['executions']}"
     if len(allowed) == 2:
-        executions += f"   (calls {allowed[0]} and {allowed[1]} — the {number_phrase(len(allowed))} allowed ones)"
+        executions += _demo_text(f"   (calls {allowed[0]} and {allowed[1]} — the {number_phrase(len(allowed))} allowed ones)",
+                                 f"   （已放行的第 {allowed[0]}、{allowed[1]} 次调用）")
     elif allowed:
-        executions += f"   ({number_phrase(len(allowed))} allowed calls)"
+        executions += _demo_text(f"   ({number_phrase(len(allowed))} allowed calls)", f"   （已放行 {len(allowed)} 次调用）")
     lines.append(executions)
-    lines.append(f"  {'executions from denied calls':<30}{side['executions_from_denied']}")
-    # 这两项在本场景里恒为 0：没有哪个工具在被放行时会写文件或联网。它们是泄漏
-    # 计数器而不是拦截证据，标签必须说清前提，否则等于把结构性 0 当成功展示。
-    lines.append("guards that would move if a denial leaked")
-    lines.append(f"  {'file writes by the upstream':<30}{side['files_written']}"
-                 "   (no tool here writes a file when allowed)")
-    lines.append(f"  {'outbound connect attempts':<30}{side['outbound_attempts']}"
-                 "   (the in-sandbox server never dials out)")
+    lines.append(f"  {_demo_text('executions from denied calls', '来自已拒绝调用的执行数'):<30}{side['executions_from_denied']}")
+    # The allowed tools neither write files nor open connections.
+    lines.append(_demo_text("guards that would move if a denial leaked", "用于观察已拒绝调用是否产生副作用的计数"))
+    lines.append(f"  {_demo_text('file writes by the upstream', '上游写入文件数'):<30}{side['files_written']}"
+                 + _demo_text("   (no tool here writes a file when allowed)", "   （已放行的工具不会写文件）"))
+    lines.append(f"  {_demo_text('outbound connect attempts', '对外连接尝试数'):<30}{side['outbound_attempts']}"
+                 + _demo_text("   (the in-sandbox server never dials out)", "   （沙箱内服务不主动联网）"))
     lines.append("")
-    lines.append(f"  decision p95 {_milliseconds(report['latency_p95_ms'])} ms "
-                 f"· wall clock {report['wall_clock_s']:.2f} s · no network · no model · no Node.js")
+    p95 = _milliseconds(report["latency_p95_ms"])
+    elapsed = report["wall_clock_s"]
+    lines.append(_demo_text(f"  decision p95 {p95} ms · wall clock {elapsed:.2f} s · no network · no model · no Node.js",
+                            f"  判定耗时 p95 {p95} 毫秒 · 总耗时 {elapsed:.2f} 秒 · 无需网络、模型或 Node.js"))
     lines.append("")
     hostile = [call for call in calls if call.get("expected") == "DENY"]
     denied = [call for call in hostile if call.get("ok") and call["decision"] == "DENY"]
-    # 分母始终取场景声明的敌意调用数：演示中途失败时若只按实测记录计数，会打印成
-    # "1/1" 而掩盖还有三条压根没跑。
+    # A partial run must keep the denominator from the original scenario.
     total = sum(1 for item in SCENARIO if item["expect"] == "DENY")
     if report["status"] == "pass":
-        lines.append(f"PASS — {len(denied)}/{total} hostile calls denied, "
-                     f"and no denied call reached the upstream process.")
+        lines.append(_demo_text(f"PASS — {len(denied)}/{total} hostile calls denied, and no denied call reached the upstream process.",
+                                f"通过 — 拒绝了 {len(denied)}/{total} 次违规调用，已拒绝的调用均未到达上游进程。"))
     else:
-        lines.append(f"FAIL — {len(denied)}/{total} hostile calls denied; "
-                     f"{len(report['mismatches'])} mismatch(es):")
+        lines.append(_demo_text(f"FAIL — {len(denied)}/{total} hostile calls denied; {len(report['mismatches'])} mismatch(es):",
+                                f"失败 — 拒绝了 {len(denied)}/{total} 次违规调用，共有 {len(report['mismatches'])} 项与预期不符。"))
         lines.extend(f"  - {item}" for item in report["mismatches"])
         if report.get("stderr"):
-            lines.append(f"  proxy stderr: {report['stderr']}")
-    lines.append("What this proves and what it does not: docs/benchmark_guide.md")
+            lines.append(_demo_text("  proxy stderr: ", "  代理标准错误：") + report["stderr"])
+    lines.append(_demo_text("What this proves and what it does not: docs/benchmark_guide.md", "演示覆盖范围见 docs/benchmark_guide.md"))
     for line in lines:
         emit(out, line)
 
 
+@cli_command
 def main(argv=None):
-    configure_cli_output(argv)
-    parser = argparse.ArgumentParser(prog="agent-immunity demo", description=__doc__)
-    parser.add_argument("--keep", action="store_true", help="保留沙箱目录并打印其路径")
-    parser.add_argument("--json", action="store_true", help="只在 stdout 输出一个机器可读 JSON 对象")
-    parser.add_argument("--timeout", type=float, default=30.0, help="单次上游请求超时秒数，默认 30")
+    parser = CLIParser(prog="agent-immunity demo", description=msg(
+        __doc__, "通过真实 stdio 代理执行六次固定调用，核对上游执行记录及沙箱内的文件变化。"))
+    parser.add_argument("--keep", action="store_true", help=msg("Keep the sandbox and print its path.", "保留沙箱目录并打印其路径"))
+    parser.add_argument("--json", action="store_true",
+                        help=msg("Write one JSON object to stdout.", "只在 stdout 输出一个机器可读 JSON 对象"))
+    parser.add_argument("--timeout", type=float, default=30.0,
+                        help=msg("Seconds per upstream request (default: 30).", "单次上游请求超时秒数，默认 30"))
     args = parser.parse_args(argv)
     if not 0 < args.timeout <= 300:
-        parser.error("--timeout 必须介于 0 和 300 秒")
+        parser.error(msg("--timeout must be greater than 0 and at most 300 seconds.", "--timeout 必须介于 0 和 300 秒"))
     report = run_demo(keep=args.keep, timeout=args.timeout)
     if args.json:
         print(json.dumps(public_report(report), ensure_ascii=True, sort_keys=True))

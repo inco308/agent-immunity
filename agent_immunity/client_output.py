@@ -1,4 +1,4 @@
-"""在 CLI 会话内顺序写出响应，按整帧限制事件循环的等待时间。"""
+"""Write responses in order and bound the event loop wait for each frame."""
 from contextlib import suppress
 import os
 import queue
@@ -8,7 +8,7 @@ import time
 
 
 class OutputUnavailable(Exception):
-    """客户端输出通道已经失效。"""
+    """The client output channel is no longer usable."""
 
 
 class ClientOutput:
@@ -19,7 +19,7 @@ class ClientOutput:
         self.stopping = threading.Event()
         self.owned = stream is None
         if self.owned:
-            # 写线程独占无缓冲的副本，解释器退出时不争用 sys.stdout 的缓冲锁。
+            # Give the writer an unbuffered duplicate, independent of stdout at interpreter shutdown.
             fd = os.dup(sys.stdout.fileno())
             try:
                 os.set_inheritable(fd, False)
@@ -56,14 +56,14 @@ class ClientOutput:
                 del frame
                 self.completions.put_nowait(time.monotonic())
         except Exception:
-            # 仅向事件循环传递失败信号，避免保留可能包含数据的异常或堆栈。
+            # Pass only a failure signal; exceptions and tracebacks may retain private data.
             self.completions.put_nowait(None)
         finally:
             if self.owned:
                 self.stream.close()
 
     def send(self, frame):
-        # 唯一生产者是代理事件循环，在上一帧完成之前不会接收下一帧。
+        # The proxy event loop submits the next frame only after this one finishes.
         if self.stopping.is_set():
             raise OutputUnavailable()
         deadline = time.monotonic() + self.timeout
@@ -77,8 +77,8 @@ class ClientOutput:
             raise OutputUnavailable()
 
     def close(self):
-        # 操作系统可能仍在写上一帧。主线程不关闭正在写入的 fd，也不等待它解阻。
+        # A write may still be blocked. Leave its descriptor to the writer thread.
         self.stopping.set()
-        # 满队列中的帧会唤醒线程，由 stopping 阻止后续写入。
+        # A queued frame wakes the writer; the stop flag prevents another write.
         with suppress(queue.Full):
             self.frames.put_nowait(None)

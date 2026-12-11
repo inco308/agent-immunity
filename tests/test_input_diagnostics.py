@@ -1,4 +1,4 @@
-"""离线输入故障应定位到选项，不在诊断中泄露本机路径。"""
+"""Verify redacted CLI diagnostics for missing, inaccessible and invalid input files."""
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
@@ -22,11 +22,11 @@ class InputDiagnosticsTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.private = self.root / "private-input"
 
-    def check_error(self, option, path, expected):
+    def check_error(self, option, path, expected, lang=()):
         args = ["--policy", str(POLICY)] if option != "--policy" else []
         output = StringIO()
         with redirect_stdout(output):
-            code = doctor.main([*args, option, str(path), "--json"])
+            code = doctor.main([*lang, *args, option, str(path), "--json"])
         self.assertEqual(code, 1)
         self.assertNotIn(self.private.name, output.getvalue())
         report = json.loads(output.getvalue())
@@ -43,7 +43,7 @@ class InputDiagnosticsTests(unittest.TestCase):
             draft = self.root / "draft.json"
             errors = StringIO()
             with redirect_stderr(errors):
-                code = scaffold.main(["--catalog", str(path), "--output", str(draft)])
+                code = scaffold.main([*lang, "--catalog", str(path), "--output", str(draft)])
             self.assertEqual(code, 1)
             self.assertFalse(draft.exists())
             self.assertEqual(errors.getvalue().strip(), issue["message"])
@@ -51,10 +51,12 @@ class InputDiagnosticsTests(unittest.TestCase):
     def test_missing_file_and_directory(self):
         directory = self.private / "folder"
         directory.mkdir(parents=True)
-        for path, expected in ((self.private / "absent", "文件不存在"), (directory, "指向目录")):
+        for path, en, zh in ((self.private / "absent", "File not found", "文件不存在"),
+                             (directory, "points to a directory", "指向目录")):
             for option in ("--policy", "--baseline", "--catalog"):
-                with self.subTest(option=option, expected=expected):
-                    self.check_error(option, path, expected)
+                for lang, expected in (((), en), (("--lang", "zh"), zh)):
+                    with self.subTest(option=option, language=lang, expected=expected):
+                        self.check_error(option, path, expected, lang)
 
     def test_permission_error(self):
         original = Path.open
@@ -67,7 +69,7 @@ class InputDiagnosticsTests(unittest.TestCase):
 
         for option in ("--policy", "--baseline", "--catalog"):
             with self.subTest(option=option), patch.object(Path, "open", deny_selected):
-                self.check_error(option, self.private, "权限")
+                self.check_error(option, self.private, "Permission denied")
 
     def test_broken_json_keeps_format_diagnostic(self):
         self.private.write_text("{", encoding="utf-8")
@@ -85,6 +87,6 @@ class InputDiagnosticsTests(unittest.TestCase):
             with self.subTest(args=args), redirect_stdout(output):
                 doctor.main(args)
                 if expected is None:
-                    self.assertNotIn("隐藏工具数", output.getvalue())
+                    self.assertNotIn("hidden tools", output.getvalue())
                 else:
-                    self.assertIn(f"隐藏工具数 {expected}", output.getvalue())
+                    self.assertIn(f"hidden tools {expected}", output.getvalue())

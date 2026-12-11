@@ -1,4 +1,4 @@
-"""通过命令行检验离线策略体检、诊断分级及报告脱敏。"""
+"""Exercise the offline policy-check CLI, finding severities and report redaction."""
 
 from contextlib import redirect_stderr, redirect_stdout
 import io
@@ -224,8 +224,8 @@ class DoctorCliTests(unittest.TestCase):
         self.assertEqual(report["registered_tools"], 0)
         self.assertIsNone(report["hidden_tools"])
         self.assertIn("version=1", finding["message"])
-        self.assertIn("恢复", finding["message"])
-        self.assertIn("网关", finding["message"])
+        self.assertIn("Restore", finding["message"])
+        self.assertIn("gateway", finding["message"])
         self.assertIn(finding["code"], out.getvalue())
         self.assertIn(finding["message"], out.getvalue())
         for marker in (PRIVATE_TEXT, PRIVATE_VALUE, PRIVATE_URL, str(PRIVATE_LIMIT)):
@@ -239,8 +239,8 @@ class DoctorCliTests(unittest.TestCase):
         documents.extend(json.dumps({**self.policy, "version": value}).encode()
                          for value in (True, False, 1.0, 2.0, "2", None))
         documents.append(json.dumps({k: v for k, v in self.policy.items() if k != "version"}).encode())
-        # 不含"未知顶层字段"这一项：main 有意在 POLICY_INVALID 的 message 里报出字段名（见 docs/doctor.md），
-        # 该行为与本用例的"不回显"前提冲突，且版本不明的策略已由上一条用例覆盖。
+        # POLICY_INVALID intentionally identifies unknown top-level keys (see docs/doctor.md).
+        # This no-echo case excludes that combination; unknown policy versions are covered above.
         with patch("agent_immunity.doctor.read_catalog", side_effect=AssertionError("无效策略不应触发目录读取")):
             for data in documents:
                 with self.subTest(document=data):

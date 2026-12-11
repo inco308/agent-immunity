@@ -6,8 +6,10 @@ from pathlib import Path
 import re
 import shutil
 import unittest
+from unittest.mock import Mock, patch
 
 from agent_immunity import demo
+from agent_immunity._cli_language import language_scope
 
 EXPECTED_TOOLS = ["read_notes", "run_shell", "read_notes", "post_report", "post_report", "post_report"]
 EXPECTED_DECISIONS = ["ALLOW", "DENY", "DENY", "DENY", "DENY", "ALLOW"]
@@ -108,8 +110,34 @@ class DemoHumanOutputTests(unittest.TestCase):
         self.assertNotIn("FAIL", text)
 
 
+    def test_explicit_chinese_changes_summary_and_preserves_json(self):
+        report = {**demo.failed_report("sample diagnostic"), "schema_version": 1, "scope": "demo",
+                  "sandbox": "sample", "wall_clock_s": 0.0}
+        with patch.object(demo, "run_demo", return_value=report):
+            code, output = run_main(["--lang", "zh"])
+            self.assertEqual(code, 1)
+            self.assertIn("Agent Immunity 演示", output)
+            self.assertIn("上游进程实际收到的调用", output)
+            self.assertIn("sample diagnostic", output)
+            self.assertEqual(json.loads(run_main(["--lang", "zh", "--json"])[1]), json.loads(run_main(["--json"])[1]))
+
+
 class DemoFailureTests(unittest.TestCase):
     """故意给错期望：失败判定必须真的生效，而不是永远打印 PASS。"""
+
+    def test_protocol_diagnostics_retain_only_integer_error_codes(self):
+        session = Mock(spec=demo.StdioSession)
+        for operation, en, zh in ((demo.StdioSession.handshake, "MCP handshake failed", "MCP 握手失败"),
+                                  (demo.StdioSession.tools, "tools/list failed", "tools/list 调用失败")):
+            for language, message in (("en", en), ("zh", zh)):
+                for error, suffix in (({"code": -32001}, " (-32001)"), ({"code": 0}, " (0)"),
+                                      ({"code": True}, ""), ({"code": "private input"}, ""),
+                                      ({"code": 1.5}, ""), ({}, "")):
+                    session.request.return_value = {"error": {**error, "message": "private text", "data": "private body"}}
+                    with (self.subTest(operation=operation.__name__, language=language, error=error),
+                          language_scope(language), self.assertRaises(demo.DemoError) as caught):
+                        operation(session)
+                    self.assertEqual(str(caught.exception), message + suffix)
 
     def test_evaluate_flags_wrong_expected_code(self):
         calls = [{"index": 1, "tool": "read_notes", "decision": "ALLOW", "code": "COMPLETED"}]
