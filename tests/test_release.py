@@ -1,5 +1,6 @@
 """在临时目录运行发行工作流中的实际检查脚本，不访问网络或真实 Git 仓库。"""
 
+from contextlib import nullcontext
 from hashlib import sha256
 import os
 import re
@@ -53,6 +54,23 @@ def step_script(name):
     return textwrap.dedent(step.split("        run: |\n", 1)[1])
 
 
+def write_package_manifest(wheel, source, extra_line=b""):
+    manifest = wheel.with_name("SHA256SUMS")
+    lines = "".join(f"{sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in (wheel, source))
+    manifest.write_bytes(lines.encode("ascii") + extra_line)
+    return sha256(manifest.read_bytes()).hexdigest()
+
+
+def package_files(directory):
+    dist = Path(directory) / "dist"
+    dist.mkdir()
+    wheel = dist / "agent_immunity-0.3.0-py3-none-any.whl"
+    source = dist / "agent_immunity-0.3.0.tar.gz"
+    wheel.write_bytes(b"wheel")
+    source.write_bytes(b"source")
+    return wheel, source
+
+
 class ReleaseGateTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -64,15 +82,15 @@ class ReleaseGateTests(unittest.TestCase):
                 raise unittest.SkipTest("未找到 Git Bash")
             cls.bash = str(bash)
 
-    def check_step(self, script, allowed, **overrides):
+    def check_step(self, script, allowed, *, cwd=None, **overrides):
         env = dict(os.environ, RELEASE_TAG="v0.3.0", RELEASE_VERSION="0.3.0",
                    GITHUB_SHA=SHA, GITHUB_REPOSITORY="example/project", HEAD_SHA=SHA,
                    BUILT_TAG=OTHER, CURRENT_TAG=OTHER, TAG_SHA=SHA, TAG_TYPE="tag", ANCESTOR_EXIT="0", CI_ROW=CI,
                    API_EXIT="0", HTTP_STATUS="404", CURL_EXIT="0")
         env.update(overrides)
-        with temporary_directory() as cwd:
+        with (temporary_directory() if cwd is None else nullcontext(cwd)) as workdir:
             result = subprocess.run([self.bash, "--noprofile", "--norc", "-eo", "pipefail", "-s"],
-                                    input=(STUBS + script).encode(), cwd=cwd, env=env,
+                                    input=(STUBS + script).encode(), cwd=workdir, env=env,
                                     capture_output=True, timeout=15, check=False)
         self.assertEqual(result.returncode == 0, allowed, result.stdout + result.stderr)
 
@@ -110,24 +128,33 @@ class ReleaseGateTests(unittest.TestCase):
             with self.subTest(status=status, code=code):
                 self.check_step(script, (status, code) == ("404", "0"), HTTP_STATUS=status, CURL_EXIT=code)
 
-    @unittest.skipIf(sys.platform == "darwin" and not shutil.which("sha256sum"), "当前 macOS 没有 GNU sha256sum")
     def test_downloaded_packages_and_manifest_must_match_build(self):
         script = step_script("复核下载到的发行文件")
-        setup = """
-mkdir dist
-printf wheel > dist/package.whl
-printf source > dist/package.tar.gz
-(cd dist && sha256sum package.whl package.tar.gz > SHA256SUMS)
-digest=$(sha256sum dist/SHA256SUMS)
-DIST_SHA256=${digest%% *}
-"""
-        self.check_step(setup + script, True)
-        for change in ("printf modified > dist/package.whl", "rm dist/package.tar.gz", "touch dist/.extra",
-                       "printf modified > dist/package.whl\n(cd dist && sha256sum package.* > SHA256SUMS)"):
-            with self.subTest(change=change):
-                self.check_step(setup + change + "\n" + script, False)
+        with temporary_directory() as directory:
+            wheel, source = package_files(directory)
+            digest = write_package_manifest(wheel, source)
+            self.check_step(script, True, cwd=directory, DIST_SHA256=digest)
 
-    @unittest.skipIf(sys.platform == "darwin" and not shutil.which("sha256sum"), "当前 macOS 没有 GNU sha256sum")
+            extra = wheel.with_name(".extra")
+            extra.touch()
+            self.check_step(script, False, cwd=directory, DIST_SHA256=digest)
+            extra.unlink()
+
+            source.unlink()
+            self.check_step(script, False, cwd=directory, DIST_SHA256=digest)
+            source.write_bytes(b"source")
+
+            wheel.write_bytes(b"modified")
+            self.check_step(script, False, cwd=directory, DIST_SHA256=digest)
+            write_package_manifest(wheel, source)
+            self.check_step(script, False, cwd=directory, DIST_SHA256=digest)
+
+    def test_malformed_manifest_line_fails_even_with_matching_build_digest(self):
+        with temporary_directory() as directory:
+            wheel, source = package_files(directory)
+            digest = write_package_manifest(wheel, source, extra_line=b"malformed checksum entry\n")
+            self.check_step(step_script("复核下载到的发行文件"), False, cwd=directory, DIST_SHA256=digest)
+
     def test_downloaded_notes_must_match_gate_digest(self):
         script = step_script("复核发行说明摘要")
         with temporary_directory() as directory:

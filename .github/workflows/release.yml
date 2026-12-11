@@ -180,8 +180,11 @@ jobs:
           for file in "${files[@]}"; do
             [[ -f "$file" && ! -L "$file" ]]
           done
-          printf '%s  SHA256SUMS\n' "$DIST_SHA256" | sha256sum --check --strict
-          sha256sum --check --strict SHA256SUMS
+          # macOS 自带的 shasum 支持严格清单校验；同名的 sha256sum 不一定是 GNU 版本。
+          checksum=(sha256sum)
+          if [[ "$OSTYPE" == darwin* ]]; then checksum=(shasum -a 256); fi
+          printf '%s  SHA256SUMS\n' "$DIST_SHA256" | "${checksum[@]}" --check --strict
+          "${checksum[@]}" --check --strict SHA256SUMS
       - name: 只把 wheel 与 sdist 放进上传目录
         # SHA256SUMS 是同一次构建的校验清单，不属于 PyPI 发行文件；
         # 上传前会执行元数据检查，目录里混入非发行文件会被判为无效发行。
@@ -234,8 +237,11 @@ jobs:
       - name: 复核发行说明摘要
         env:
           NOTES_SHA256: ${{ needs.build.outputs.notes_sha256 }}
+        shell: bash
         run: |
-          printf '%s  %s\n' "$NOTES_SHA256" "$RUNNER_TEMP/release-notes.md" | sha256sum --check --strict
+          checksum=(sha256sum)
+          if [[ "$OSTYPE" == darwin* ]]; then checksum=(shasum -a 256); fi
+          printf '%s  %s\n' "$NOTES_SHA256" "$RUNNER_TEMP/release-notes.md" | "${checksum[@]}" --check --strict
       - *verify-tag-object
       - name: 创建 GitHub Release 并附带发行文件
         # 只附带 wheel、sdist 与 SHA256SUMS。标签复核与创建步骤分别设置 GH_TOKEN，

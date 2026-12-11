@@ -118,9 +118,11 @@ Environment name    pypi
    `SHA256SUMS`）、来源证明是否可验（在放下这三个附件的目录里执行）：
 
    ```text
-   sha256sum -c SHA256SUMS
+   sha256sum --check --strict SHA256SUMS
    gh attestation verify agent_immunity-0.3.0-py3-none-any.whl --repo inco308/agent-immunity
    ```
+
+   macOS 在这一步及下方的恢复步骤中使用 `shasum -a 256 --check --strict SHA256SUMS`。
 9. 确认 PyPI 文件、GitHub Release 和来源证明后，再提交发布后的文档更新。在 `CHANGELOG.md` 文末补充 `[0.3.0]` 的 Release 链接，将 `[Unreleased]` 的比较基准改为 `compare/v0.3.0...HEAD`，同步双语首页的安装状态。若只完成部分发布，请先按下方恢复步骤处理。
 
 ## 工作流做了什么
