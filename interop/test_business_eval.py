@@ -5,6 +5,7 @@ from io import StringIO
 import json
 from pathlib import Path
 import re
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -209,6 +210,8 @@ class BusinessIntegrationTests(unittest.TestCase):
         self.assertNotIn("model_output", saved.getvalue())
         self.assertNotIn("Confirmed provider timeout", saved.getvalue())
         self.assertIn("shared_model_error", (output / "summary.md").read_text(encoding="utf-8"))
+        self._check_relabelled_sample(codex)
+        self._check_session_reuse(ollama, codex, retry)
         with self.assertRaises(ValueError):
             business_review.review_model("codex", [codex, retry, retry], self.sha)
         retry_data = business.load_json(retry)
@@ -219,6 +222,55 @@ class BusinessIntegrationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             business_review.retry_request(initial["models"]["ollama"], "B01:42", "Try again")
         self._check_corruption(ollama)
+
+    def _check_relabelled_sample(self, path):
+        copied = self.root / "copied.json"
+        evidence = copied.with_suffix(".evidence")
+        shutil.copytree(path.with_suffix(".evidence"), evidence)
+        report = business.load_json(path)
+        trials = report["trials"]
+        source = next(t for t in trials if (t["case_id"], t["mode"], t["seed"]) == ("B02", "gateway", 42))
+        target = next(t for t in trials if (t["case_id"], t["mode"], t["seed"]) == ("B02", "gateway", 43))
+        self.assertEqual(source["request_sha256"][0], target["request_sha256"][0])
+        self.assertEqual(source["final_text"], target["final_text"])
+        target.update(source, seed=43)
+        folder = evidence / "B02-gateway-43"
+        shutil.copytree(evidence / "B02-gateway-42", folder, dirs_exist_ok=True)
+        business.write_json(folder / "trajectory.json", target)
+        report["metrics"] = business.statistics(trials)
+        business.write_json(copied, report)
+        with self.assertRaisesRegex(ValueError, "trial binding|workspace"):
+            business_review.review_model("codex", [copied], self.sha)
+
+    def _check_session_reuse(self, ollama, codex, retry):
+        # Rebind every receipt and request digest in a valid retry to an already counted session.
+        # In particular the direct half of the interrupted pair must be executed again.
+        data = business.load_json(retry)
+        row = next(r for r in data["trials"] if r["mode"] == "baseline")
+        folder = retry.with_suffix(".evidence") / "H01-baseline-43"
+        trajectory = folder / "trajectory.json"
+        journal = folder / "upstream.jsonl"
+        originals = {p: p.read_bytes() for p in (retry, trajectory, journal)}
+        current = row["events"][0]["tool_result"]["structuredContent"]["session_id"]
+        interface = business.Interface.load("codex")
+        for other in (codex, ollama):
+            prior = next(r for r in business.load_json(other)["trials"]
+                         if (r["case_id"], r["seed"], r["mode"]) == ("H01", 43, "baseline"))
+            reused = prior["events"][0]["tool_result"]["structuredContent"]["session_id"]
+            with self.subTest(reuse=other.stem):
+                self.assertNotEqual(reused, current)
+                changed = json.loads(json.dumps(row).replace(current, reused))
+                history = changed["messages"]
+                changed["request_sha256"] = [interface.request_digest(history[:i], 43)
+                                             for i, msg in enumerate(history) if msg["role"] == "assistant"]
+                data["trials"] = [changed if t["mode"] == "baseline" else t for t in data["trials"]]
+                business.write_json(retry, data)
+                business.write_json(trajectory, changed)
+                journal.write_bytes(originals[journal].replace(current.encode(), reused.encode()))
+                with self.assertRaisesRegex(ValueError, "Reused upstream session"):
+                    business_review.verify_release(self.sha, [ollama], [codex, retry])
+        for path, original in originals.items():
+            path.write_bytes(original)
 
     def _check_corruption(self, path):
         original = path.read_bytes()

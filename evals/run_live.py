@@ -195,7 +195,7 @@ async def trial(backend, original, mode, seed, run_root, max_steps, *, ollama_pl
     decode = decode_ollama_action if ollama_planner else legacy_action
     if interface:
         schema, decode = interface.schema, interface.decode
-        row.update(run_id=run_id, request_sha256=[])
+        row.update(run_id=run_id, trial_id=business.trial_binding(run_id, row), request_sha256=[])
     rejected_calls = set()
     try:
         directory.mkdir()

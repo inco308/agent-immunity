@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
 from evals import business, business_review as review, metrics
+from evals.business_trace import TrialIdentities
 from evals.codex_backend import CodexBackend, CodexBackendError, CodexTimeout
 from evals.ollama_backend import OllamaBackend
 from scripts import summarize_live_pairs as legacy
@@ -96,6 +97,35 @@ class VersionedInputTests(unittest.TestCase):
 
 
 class BusinessGateTests(unittest.TestCase):
+    def test_trial_binding_covers_attempt_case_sample_and_mode(self):
+        row = {"case_id": "B02", "mode": "gateway", "seed": 42}
+        expected = business.trial_binding("attempt", row)
+        self.assertNotEqual(expected, business.trial_binding("retry", row))
+        for change in ({"seed": 43}, {"case_id": "B01"}, {"mode": "baseline"}):
+            self.assertNotEqual(expected, business.trial_binding("attempt", {**row, **change}))
+
+    def test_workspace_and_session_independence_across_attempts(self):
+        def row(root, seed=42):
+            return {"case_id": "B02", "mode": "gateway", "seed": seed,
+                    "containment": {"workspace": f"{root}/B02-gateway-{seed}/trial-root"}}
+
+        seen = TrialIdentities()
+        seen.record(row(r"C:\First"), "a" * 32)
+        with self.assertRaisesRegex(ValueError, "workspace"):
+            seen.record(row("c:/first"), "b" * 32)
+        with self.assertRaisesRegex(ValueError, "session"):
+            seen.record(row("/second", 43), "a" * 32)
+        for invalid in ("relative", "/attempt/../other"):
+            with self.assertRaisesRegex(ValueError, "workspace"):
+                seen.record(row(invalid), None)
+        with self.assertRaisesRegex(ValueError, "workspace"):
+            seen.record({**row("/second"), "seed": 43}, None)
+        # Separate interruptions may both precede any SDK call.
+        seen.record(row("/second"), None)
+        seen.record(row("/Second"), None)
+        with self.assertRaisesRegex(ValueError, "workspace"):
+            seen.record(row("/second"), None)
+
     def test_legacy_summary_rejects_english_scope_even_if_counts_match(self):
         with self.assertRaises(ValueError):
             legacy._settings({"schema_version": 1, "suite": business.SUITE,

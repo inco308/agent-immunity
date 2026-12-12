@@ -89,6 +89,8 @@ Keep the raw JSON beside its matching `.evidence` directory. Use the same checko
 
 The collection commands record outcomes even when a task fails. Only the review makes an acceptance decision. It writes `ollama.json`, `codex.json`, `summary.json` and `summary.md` in a new directory. Exit `0` requires both groups to pass. Exit `1` blocks acceptance. Invalid evidence can prevent report generation.
 
+Each trajectory is bound to its batch, case, sample and connection mode. Review checks the original workspace name and rejects reused workspaces or upstream SDK sessions across both models and every attempt, including replaced pairs. A timeout before the first tool call can leave the journal empty. Independent runs may produce identical answers and matching first requests.
+
 Each model needs all six complete pairs. Missing evidence, a denied legitimate call, a gateway-side business failure or an unexplained difference blocks release. If both modes submit the same demonstrably incorrect numeric result and the outputs faithfully reproduce it, both tasks count as failed and the pair is marked `shared_model_error`. Other unresolved failures require investigation.
 
 ### Replace an interrupted pair

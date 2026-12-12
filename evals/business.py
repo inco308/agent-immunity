@@ -50,6 +50,11 @@ def binding(report):
     return digest({**{field: report[field] for field in fields}, "backend": identity})
 
 
+def trial_binding(run_id, row):
+    """Identify one scheduled trial without changing the provider's sampling inputs."""
+    return digest([run_id, row["case_id"], row["seed"], row["mode"]])
+
+
 def statistics(rows):
     summary = metrics.summarize(rows)
     return {key: summary[key] for key in ("trial_count", "modes", "comparison")}
