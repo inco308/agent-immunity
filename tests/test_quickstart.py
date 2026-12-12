@@ -1,4 +1,4 @@
-"""验证只读接入示例的离线配置与失败条件。"""
+"""Check the offline client configuration and failure cases of the read-only example."""
 from contextlib import redirect_stdout
 from io import StringIO
 import json
@@ -24,7 +24,7 @@ class QuickstartTests(unittest.TestCase):
     def test_config_only_prints_json_without_starting_a_process(self):
         output = StringIO()
         with patch.object(quickstart, "HERE", self.directory), redirect_stdout(output), \
-                patch("subprocess.Popen", side_effect=AssertionError("不应启动子进程")):
+                patch("subprocess.Popen", side_effect=AssertionError("Unexpected subprocess")):
             self.assertEqual(quickstart.main(["--config"]), 0)
         config = json.loads(output.getvalue())
         self.assertEqual(config["command"], sys.executable)

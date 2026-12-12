@@ -1,10 +1,16 @@
-# MCP stdio 运行时排障
+<a name="mcp-stdio-运行时排障"></a>
 
-**如果写入、发送或执行操作后没有收到明确结果，先查目标文件、接收端或任务记录，暂停自动重试。** 断连、超时、取消和代理拒绝返回结果都不能保证回滚。
+# Troubleshoot an MCP stdio connection
 
-## 按错误码查询
+[简体中文](troubleshooting_zh.md)
 
-在安装了本项目的环境中运行 `agent-immunity explain --help` 查看支持的代码。只传错误码，无需提供日志或请求内容。
+**If a write, send or execution attempt has no confirmed result, pause automatic retries.** Check the destination file, receiver or job record first. A disconnect, timeout, cancellation or rejected upstream result can leave the operation's side effects in place.
+
+<a name="按错误码查询"></a>
+
+## Look up an error code
+
+In the environment where you installed the gateway, run `agent-immunity explain --help` for the supported codes. This lookup needs only the code. Keep logs and request contents out of the command.
 
 ```sh
 agent-immunity explain UPSTREAM_NOT_FOUND
@@ -12,57 +18,63 @@ agent-immunity explain ARGUMENTS_DENIED
 agent-immunity explain -32001
 ```
 
-命令只查询本地说明，成功返回 `0`，代码未知或参数数量不对返回 `2`。同一个协议错误码可能涉及多个阶段，请结合代理给出的本地消息判断。
+The command reads local explanations. It exits `0` for a known code and `2` for an unknown code or the wrong number of arguments. A protocol error code can refer to more than one stage, so read the diagnostic for the particular call. Gateway-generated MCP refusals and protocol errors use fixed English text. For a Chinese explanation on your terminal, run `agent-immunity --lang zh explain ARGUMENTS_DENIED`. The lookup does not repeat the tool call.
 
-## 连接失败
+<a name="连接失败"></a>
 
-在安装了项目的虚拟环境中，从仓库根目录运行以下只读示例。第一条只核对本地文件，第二条实际启动示例上游、完成握手并读取样本。
+## Diagnose a connection failure
+
+From the repository root, use the virtual environment where you installed the project. The first command checks local files. The second starts the example upstream, completes a real handshake and reads a sample file.
 
 ```sh
 agent-immunity-check --policy examples/readonly.json --catalog examples/catalog.json
 python -I examples/quickstart.py
 ```
 
-预期看到 1 个登记工具、2 个隐藏工具和 `Hello from Agent Immunity!`。示例通过后，用自己的策略和完整快照替换第一条命令的两个路径，再逐项检查客户端配置。
+Expect one registered tool, two hidden tools and `Hello from Agent Immunity!`. Once the example works, supply your own policy and complete catalog snapshot to the first command. Then check each path in the client entry.
 
-| 现象 | 先检查 |
+| Symptom | What to check |
 | --- | --- |
-| 启动即退出 | 查看代理的标准错误。核对客户端实际使用的解释器、策略和上游程序路径。脚本相对路径从策略的 `workspace` 解析。启用 `--protect-env` 时，确认客户端进程能提供对应变量，勿打印变量值。 |
-| `CLIENT_OUTPUT_INIT_FAILED` | 上游尚未启动。检查客户端为代理提供的标准输出管道和可用文件句柄。 |
-| `UPSTREAM_NOT_FOUND` | 检查上游程序的绝对路径及工作目录。若程序是解释器，还要单独检查脚本位置。 |
-| `UPSTREAM_ACCESS_DENIED` | 核对客户端运行账户对程序的执行权限和对目录的访问权限。 |
-| `UPSTREAM_START_FAILED` | 检查程序格式、系统平台和解释器是否匹配。 |
-| `-32003` 初始化前通信结束 | 上游已启动但通信提前结束。检查脚本路径、启动参数以及服务是否支持 stdio。 |
-| `-32002` 尚未完成初始化 | 等待 `initialize` 成功，再发送 `notifications/initialized` 通知，然后请求 `tools/list`。通知没有响应。 |
-| `-32603` 协议或通信错误 | 核对上游是否支持 MCP `2025-06-18` 工具子集。标准输出只能发送每行一条的 UTF-8 JSON-RPC 消息。上游日志应写到标准错误，代理不会转发这些日志。 |
+| Proxy exits at startup | Read the proxy's stderr. Check the interpreter, policy and upstream executable paths the client actually uses. A relative script path resolves from the policy's `workspace`. With `--protect-env`, check that the client process can supply the named variable without printing its value. |
+| `CLIENT_OUTPUT_INIT_FAILED` | The upstream has not started. Check the client's stdout pipe for the proxy and the available file handles. |
+| `UPSTREAM_NOT_FOUND` | Check the upstream executable's absolute path and working directory. If you launch an interpreter, check the script path separately. |
+| `UPSTREAM_ACCESS_DENIED` | Check the client account's permission to execute the program and access the directory. |
+| `UPSTREAM_START_FAILED` | Check that the executable format, platform and interpreter match. |
+| `-32003` before initialization | The upstream started, but communication ended early. Check the script path, launch arguments and stdio support. |
+| `-32002` during initialization | Wait for a successful `initialize` reply, then send `notifications/initialized` before requesting `tools/list`. The notification has no response. |
+| `-32603` protocol or communication error | Verify support for the tools subset of MCP `2025-06-18`. Stdout must contain only UTF-8 JSON-RPC messages, one per line. Upstream logs belong on stderr. The proxy discards upstream stderr. |
 
-## 工具不可见或调用被拒
+<a name="工具不可见或调用被拒"></a>
 
-用 `--tool` 精确查询一个工具。例如第二条命令应返回 `hidden` 和退出码 `1`，因为示例策略只允许读取。
+## Look up a missing tool or a refused call
+
+Use `--tool` with an exact name. In this example the read-only policy registers `read_file`. The second command should report `hidden` and exit `1` for `write_file`.
 
 ```sh
 agent-immunity-check --policy examples/readonly.json --catalog examples/catalog.json --tool read_file
 agent-immunity-check --policy examples/readonly.json --catalog examples/catalog.json --tool write_file
 ```
 
-`visible` 只说明两边名称匹配，`missing` 表示快照没有该工具，`unknown` 表示输入无效，无法判断。详见[体检说明](doctor.md)。
+`visible` means the name appears in both the catalog and the policy. `missing` means the catalog does not list the tool. `unknown` means the inputs did not allow a determination. [Policy diagnostics](doctor.md)
 
-- 如果客户端显示 `tool_not_found`，检查是否读完所有 `nextCursor` 分页。代理只列出上游提供且本地策略登记的工具。用[离线体检](doctor.md)核对原始上游快照与策略。`TOOL_MISSING` 表示策略登记的工具在快照中缺失。工具被隐藏时，先确认是否确实需要授权。
-- 如果收到 `-32000`，等待前一个请求结束，避免并发提交。每个在途请求使用唯一 ID。
-- 如果 `result.isError` 为真，查看 `result._meta.agent_immunity.code`。若同时带有 `result._meta.agent_immunity.decision` 为 `DENY` 的标记，可查询对应的代理决定码。仅有 `isError` 可能是上游业务错误，无法据此判断调用是否已转发。
+- If the client reports `tool_not_found`, check that it has followed every `nextCursor` page. The proxy lists a tool only when the upstream offers it and the policy registers it. Compare the complete original upstream catalog with the policy. `TOOL_MISSING` means the policy registers a tool missing from the snapshot. For a hidden tool, confirm the intended access before granting it.
+- For `-32000`, wait for the in-flight request to finish before sending another. Give each in-flight request a unique ID.
+- For `result.isError: true`, inspect `result._meta.agent_immunity.decision` and `result._meta.agent_immunity.code`. The `DENY` marker identifies a gateway decision you can look up locally. An upstream tool can set `isError` on its own business error. That flag alone cannot tell you whether the call was forwarded. Upstream tool messages retain their original text.
 
-| 调用前拒绝码 | 修复方向 |
+| Pre-dispatch denial | What to check |
 | --- | --- |
-| `UNKNOWN_TOOL` | 核对工具名、策略路径和当前连接的服务。 |
-| `ARGUMENTS_DENIED` | 对照参数类型、必填项、大小、路径范围、网络目标或执行白名单。 |
-| `TRANSITION_DENIED` | 核对上一步是否成功，以及策略允许的调用顺序。 |
-| `SENSITIVE_FLOW` | 检查是否把凭证带入后续参数，先移除敏感值。 |
-| `UNVERIFIED_PAYLOAD` | 代理未能完整检查载荷。改用范围更小、可直接核对的输入。 |
+| `UNKNOWN_TOOL` | Verify the tool name, policy path and server on the current connection. |
+| `ARGUMENTS_DENIED` | Check required arguments, types and size, then review path roots, network destinations or the execution argument allowlist. |
+| `TRANSITION_DENIED` | Check whether the previous call succeeded and whether the policy allows this call next. |
+| `SENSITIVE_FLOW` | Look for a credential carried into a later argument. Remove the sensitive value before resubmitting. |
+| `UNVERIFIED_PAYLOAD` | The proxy could not inspect the entire payload. Use a smaller input whose contents can be verified directly. |
 
-## 上游异常或结果未知
+<a name="上游异常或结果未知"></a>
 
-`-32001` 表示上游响应超时，`-32003` 表示上游通信结束，`-32800` 表示请求已取消。若 `error.data.agent_immunity.outcome` 为 `unknown`，工具可能已经执行。客户端断线时可能收不到该字段。
+## Handle an upstream failure or unknown outcome
 
-`RESULT_REJECTED` 发生在上游返回之后。`AUDIT_UNAVAILABLE` 既可能发生在调用前，也可能发生在完成阶段。无法确认阶段时按结果未知处理。先核对实际状态，再排查[审计日志](audit.md)的权限和容量。
+`-32001` means the upstream response timed out, `-32003` means upstream communication ended, and `-32800` means the request was cancelled. When `error.data.agent_immunity.outcome` is `unknown`, the tool may already have acted. A client that loses its connection might never receive that field. [Unknown tool outcomes](mcp_integration.md#when-a-tool-call-outcome-is-unknown)
 
-提交问题时只提供脱敏后的版本、失败阶段、错误码和最小复现步骤。不要附带完整配置、环境变量、原始参数或工具返回值。更多协议细节见[接入说明](mcp_integration.md)。
+`RESULT_REJECTED` occurs after the upstream has returned a result. `AUDIT_UNAVAILABLE` can occur before dispatch or while recording completion. If the stage is unclear, treat the outcome as unknown. Check the actual application state, then inspect the permissions and available space for the [audit log](audit.md).
+
+When filing an issue, include the versions, failure stage, error code and minimal reproduction steps. Redact sensitive data. Omit full configurations, environment variables, raw arguments and tool outputs. [MCP stdio setup and protocol details](mcp_integration.md)

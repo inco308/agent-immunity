@@ -1,4 +1,4 @@
-"""用最小归档核对发行文件的版本、依赖与许可证，不访问包索引。"""
+"""Verify version, dependencies and license metadata using minimal offline archives."""
 import io
 from pathlib import Path
 import tarfile
@@ -8,6 +8,7 @@ import zipfile
 
 from agent_immunity import __version__
 from scripts.check_dist import REPO, verify_members
+from scripts.check_installed_guides import check_output_argument
 
 STEM = f"agent_immunity-{__version__}"
 HEADERS = (f"Name: agent-immunity\nVersion: {__version__}\n"
@@ -48,6 +49,14 @@ class DistributionTests(unittest.TestCase):
         for build in (self.wheel, self.sdist):
             verify_members(build(HEADERS, self.license), set())
 
+    def test_guide_output_cannot_redirect_an_installation_check(self):
+        report = "artifacts/catalog-report.json"
+        check_output_argument(["--output", report], report)
+        for flags in (["--output", "../outside.json"], ["--output", report, "--out=elsewhere.json"],
+                      ["--output"], ["--output", report, "--output"]):
+            with self.subTest(flags=flags), self.assertRaises(ValueError):
+                check_output_argument(flags, report)
+
     def test_reject_inconsistent_archives(self):
         cases = [
             (HEADERS.replace("agent-immunity", "wrong"), self.license, "Name"),
@@ -81,5 +90,5 @@ class DistributionTests(unittest.TestCase):
         for build in (self.wheel, self.sdist):
             path = build(HEADERS, self.license)
             renamed = path.rename(path.with_name(path.name.replace(__version__, "99.9.9")))
-            with self.assertRaisesRegex(ValueError, "文件名"):
+            with self.assertRaisesRegex(ValueError, "filename"):
                 verify_members(renamed, set())

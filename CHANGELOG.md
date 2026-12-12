@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+- The core user guides now cover setup, authorization, troubleshooting and upstream upgrades in both English and Simplified Chinese. The English guides retain the original section links.
+
 - Gateway-generated MCP refusals and protocol errors now use English in both terminal languages. Clients can read the existing decision codes and outcome fields. Chinese troubleshooting guidance is available through `agent-immunity --lang zh explain CODE`.
 
 - The operator CLI now defaults to English. Prefix a command with `--lang zh` for Chinese help, authorization prompts and diagnostics. The switch preserves decision codes, exit codes, upstream arguments and MCP responses.
@@ -27,13 +29,13 @@
 ### 新增
 
 - 读取工具可用 [`sensitive_text_roots`](docs/architecture.md#同一读取工具按目录跟踪文本) 限定整块文本跟踪目录。策略对比会提示保护范围缩小，未配置时保持原有行为和证据摘要。
-- `agent-immunity upgrade` 可[一次验收两个受信上游](docs/upgrade-checklist.md#一条命令验收两个版本)，对照实际调用清单并核验两侧证据。调用清单拒绝重复 JSON 键和无效标识。体检现在会继续检查声明标准 2020-12 根方言的工具参数。
-- [观测断言](docs/upgrade-checklist.md)新增 `exists`，可核对字段是否存在。补充[时区服务升级、回退及错用旧观测的对照](docs/interop.md#同目录的升级与回退对照)。
-- [升级验收](docs/upgrade-checklist.md)支持 `probe --record-evidence` 和 `drill --require-evidence`，核对采集时的生效策略与会话可见工具目录。采集输出不能覆盖策略或调用清单。
-- [升级演练](docs/upgrade-checklist.md)新增顶层参数枚举变化提示。`agent-immunity-probe --watch-content` 可选用 SHA-256 补充元数据比较，扫描不完整时演练判错。
+- `agent-immunity upgrade` 可[一次验收两个受信上游](docs/upgrade-checklist_zh.md#一条命令验收两个版本)，对照实际调用清单并核验两侧证据。调用清单拒绝重复 JSON 键和无效标识。体检现在会继续检查声明标准 2020-12 根方言的工具参数。
+- [观测断言](docs/upgrade-checklist_zh.md)新增 `exists`，可核对字段是否存在。补充[时区服务升级、回退及错用旧观测的对照](docs/interop.md#同目录的升级与回退对照)。
+- [升级验收](docs/upgrade-checklist_zh.md)支持 `probe --record-evidence` 和 `drill --require-evidence`，核对采集时的生效策略与会话可见工具目录。采集输出不能覆盖策略或调用清单。
+- [升级演练](docs/upgrade-checklist_zh.md)新增顶层参数枚举变化提示。`agent-immunity-probe --watch-content` 可选用 SHA-256 补充元数据比较，扫描不完整时演练判错。
 - 修正升级演练中缺少监控证据、重复调用 ID 和组合断言可能误判通过的问题。发布到 GitHub Release 前再次核对构建时的附注标签对象。
-- [升级演练](docs/upgrade-checklist.md)支持 `--candidate-policy`，分别报告旧策略和候选策略的兼容性、授权差异与客户端输入变化。修复布尔字段声明导致的异常，并检查额外参数约束变化。
-- [运行时排障](docs/troubleshooting.md)新增 `agent-immunity explain CODE` 和 `agent-immunity-check --tool NAME`，区分启动失败、初始化前断连、策略隐藏和快照缺失。
+- [升级演练](docs/upgrade-checklist_zh.md)支持 `--candidate-policy`，分别报告旧策略和候选策略的兼容性、授权差异与客户端输入变化。修复布尔字段声明导致的异常，并检查额外参数约束变化。
+- [运行时排障](docs/troubleshooting_zh.md)新增 `agent-immunity explain CODE` 和 `agent-immunity-check --tool NAME`，区分启动失败、初始化前断连、策略隐藏和快照缺失。
 - `agent-immunity config` 可根据策略、快照和上游命令离线生成客户端启动片段。体检和草稿生成会区分文件不存在、误传目录及读取权限问题，体检文本新增隐藏工具数。
 - [只读接入示例](examples/quickstart.py)会通过本机代理读取样本文件，也可离线生成客户端启动配置。发行包检查会在两个全新环境分别运行该示例。
 
@@ -47,10 +49,10 @@
 - 针对两个锁定版本的时区工具，验证生成策略与试点策略的工具可见性、实际转换结果和拒绝行为。
 - `agent-immunity init --interactive` 支持逐个选择工具、填写授权边界并确认保存。默认模式继续生成未授权草稿。
 - 权限配置错误保留 `POLICY_INVALID`，在能定位时提供工具名、策略字段和修复提示。
-- [离线生成策略草稿](docs/init.md)。`agent-immunity init --catalog catalog.json --output draft.json` 提取工具名、简单参数类型与必填项。可重复使用 `--tool` 选择工具。草稿不会自动授权，命令不会覆盖现有文件。
-- 部署前策略体检 `agent-immunity-check`（仓库内为 `python -m agent_immunity.doctor`）：离线比较本地策略公开的输入形状与上游 `tools/list` 目录，报告只含工具名、字段名和固定诊断码，**不回显参数取值、命令与路径**。退出码 0/1/2 分别对应通过、输入错误、需要人工审阅。[说明](docs/doctor.md)
+- [离线生成策略草稿](docs/init_zh.md)。`agent-immunity init --catalog catalog.json --output draft.json` 提取工具名、简单参数类型与必填项。可重复使用 `--tool` 选择工具。草稿不会自动授权，命令不会覆盖现有文件。
+- 部署前策略体检 `agent-immunity-check`（仓库内为 `python -m agent_immunity.doctor`）：离线比较本地策略公开的输入形状与上游 `tools/list` 目录，报告只含工具名、字段名和固定诊断码，**不回显参数取值、命令与路径**。退出码 0/1/2 分别对应通过、输入错误、需要人工审阅。[说明](docs/doctor_zh.md)
 - 上游目录采集 `agent-immunity-capture`：随 wheel 一起安装，采集实现移入 `agent_immunity/capture.py`，`interop.capture_catalog` 保留为兼容入口。采集需要官方 MCP SDK（可选 extra `agent-immunity[interop]`，当前锁 `mcp==1.30.0`）；缺少 SDK 时给出安装提示并以退出码 2 结束，而不是抛 `ImportError`。核心运行时依赖仍为空。
-- 上游升级漂移演练 `agent-immunity-drill` 与[升级前验收清单](docs/upgrade-checklist.md)：把升级前后的两份目录放在一起比较，能报出体检单独运行时不报的变化（例如上游放松必填字段），支持 `--expect` 断言。
+- 上游升级漂移演练 `agent-immunity-drill` 与[升级前验收清单](docs/upgrade-checklist_zh.md)：把升级前后的两份目录放在一起比较，能报出体检单独运行时不报的变化（例如上游放松必填字段），支持 `--expect` 断言。
 - 业务验收做成可运行的两步：`agent-immunity-probe` 用同一组调用在升级前后各采一份观测，`agent-immunity-drill` 比对两份观测并按断言判定。probe 支持 `--watch DIR` 在会话前后对工作目录拍文件快照，记录新增、修改与删除，用来核对"该被拒的调用确实没有写文件"；网络目标由策略的 origin 约束检查，probe 不抓取流量。
 - 可选判定审计 `--audit`：默认关闭，把每次判定追加写入本地 JSONL，只记工具名、诊断码与成功标志，不含参数、返回值或用户目标；`--audit-max-bytes`（默认 8 MiB）与 `--audit-max-records`（默认 100000）限制文件增长，写不进去时按失败关闭处理。[格式与边界](docs/audit.md)
 - 凭证检测补两项：对整个对象编码的参数先归一化再做**有界**多层解码，关闭此前整对象编码就漏检的路径；两个参数拼接后仍含凭证的调用判为敏感流（跨字段配对）。
@@ -65,7 +67,7 @@
 - 质量门：CI 新增 `mypy` 与 `bandit`（medium 及以上）两道门禁，当前均为 0；`ruff` 与覆盖率先只报告不阻断。工具版本与规则集锁在仓库配置里，避免 runner 的用户级配置让同一份代码在本地与 CI 得出不同结论。
 - 发行闸门：`release.yml` 现在要求 `refs/tags/$RELEASE_TAG` 存在、是附注标签对象、且检出的提交正是该标签指向的提交——`workflow_dispatch` 的输入与 `checkout` 的 ref 都接受分支名，只比较标签名与版本号挡不住同名分支被发布到 PyPI。
 - 安全报告通道：仓库启用 GitHub Private vulnerability reporting，[SECURITY.md](SECURITY.md) 换成真实通道并给出 best-effort 响应窗口。
-- 策略与策略的授权对比：`agent-immunity-check --baseline <旧策略>` 离线比较候选策略与基线策略，报告新增授权、参数或顺序限制放宽、执行白名单扩大及受检字段变化。保留同名工具却撤回读、写、执行或联网声明时也需复核，因为上游仍可能执行这些操作。删除必填参数可能允许原先因缺参而拒绝的调用。移除可选参数或整个工具不会单独触发复核。文件根目录按"目录自身与完整祖先"匹配，避免逐对比较两份根列表；路径和网络范围按两份策略中共同受检的字段比较，包括只声明 `compute` 的工具。命中时退出码 2，需要人工复核。报告的 `comparison.scope` 写明比较范围，`comparison.not_compared` 列出**明确没有比较**的东西（`output_untrusted` 污点标记、工具描述与结果内容、策略之外的上游行为），任一份策略加载失败时 `comparison.status` 为 `not_compared`。[说明](docs/doctor.md)
+- 策略与策略的授权对比：`agent-immunity-check --baseline <旧策略>` 离线比较候选策略与基线策略，报告新增授权、参数或顺序限制放宽、执行白名单扩大及受检字段变化。保留同名工具却撤回读、写、执行或联网声明时也需复核，因为上游仍可能执行这些操作。删除必填参数可能允许原先因缺参而拒绝的调用。移除可选参数或整个工具不会单独触发复核。文件根目录按"目录自身与完整祖先"匹配，避免逐对比较两份根列表；路径和网络范围按两份策略中共同受检的字段比较，包括只声明 `compute` 的工具。命中时退出码 2，需要人工复核。报告的 `comparison.scope` 写明比较范围，`comparison.not_compared` 列出**明确没有比较**的东西（`output_untrusted` 污点标记、工具描述与结果内容、策略之外的上游行为），任一份策略加载失败时 `comparison.status` 为 `not_compared`。[说明](docs/doctor_zh.md)
 - GitHub Action 的 `baseline` 输入：在 PR 里比较候选策略与已验收的策略，step summary 多印比较范围与"未比较"清单，findings 表格多出 `capabilities`、`role` 与 `count` 三列。比较诊断全部是 `review` 严重度，因此该模式用单独的 `baseline-fail-on`（默认 `review`）而不是 `fail-on`；`baseline` 与 `previous-catalog` 是两种不同的比较，同一步骤里同时给出会被拒绝。摘要对全部 ASCII 标点做转义，且不把转义结果包进代码跨度（GFM 在代码跨度内不处理反斜杠转义），工具名与字段名无法注入 Markdown 链接、图片或冲出表格行。[说明](docs/github-action.md)
 - 策略格式版本判定：策略声明了当前网关无法解释的整数 `version` 时抛 `UnsupportedPolicyVersion`（诊断码 `POLICY_VERSION_UNSUPPORTED`），先判版本再解释该格式的工具与权限——未知格式可能包含新字段，按 v1 解释会给出误导性的诊断。代理在启动上游之前就以退出码 2 结束。
 

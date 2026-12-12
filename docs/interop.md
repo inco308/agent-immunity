@@ -20,7 +20,7 @@
 
 ## 安装和运行
 
-先准备 Python 3.12 与 Node 24.22.1，在仓库根目录运行。命令只安装到工作区；无需修改全局 MCP 客户端配置。只采目录、不做端到端互操作时，可用发行包的 `agent-immunity-capture`，见[体检说明](doctor.md)。
+先准备 Python 3.12 与 Node 24.22.1，在仓库根目录运行。命令只安装到工作区；无需修改全局 MCP 客户端配置。只采目录、不做端到端互操作时，可用发行包的 `agent-immunity-capture`，见[体检说明](doctor_zh.md)。
 
 Windows PowerShell：
 
@@ -163,7 +163,7 @@ foreach ($slot in 'previous', 'candidate') {
 | 新目录配旧版复测观测，只查通用业务值和判定码 | 0 | 严格证据匹配仍无法发现错用 |
 | 保持上一行输入，额外要求两个星期字段 | 1 | 两个字段均确认缺失，报告给出具体路径 |
 
-后两组只改变断言。遇到同目录、同版本自报的升级，可先从升级差异中选出新客户端确实依赖的字段，加入[字段断言](upgrade-checklist.md)。字段通过仍不能证明安装包身份，实验另用 Python 包元数据检查版本。回退仅切换本地上游解释器并重新连接。未测量维护者排障用时，也未比较其他产品。
+后两组只改变断言。遇到同目录、同版本自报的升级，可先从升级差异中选出新客户端确实依赖的字段，加入[字段断言](upgrade-checklist_zh.md)。字段通过仍不能证明安装包身份，实验另用 Python 包元数据检查版本。回退仅切换本地上游解释器并重新连接。未测量维护者排障用时，也未比较其他产品。
 
 在仓库根目录完成上面的 PowerShell 循环后，继续运行[对照脚本](../interop/check_time_upgrade.py)。脚本用旧版环境的 Python 启动采集端和仓库源码代理，分别指定两个上游解释器。输出只保留汇总，临时观测随运行结束清理。
 
@@ -176,7 +176,7 @@ if ($LASTEXITCODE) { throw "升级对照失败" }
 
 ### 只读文件服务升级对照
 
-2026 年 12 月 10 日在 Windows、Python 3.12.10、MCP SDK 1.30.0 和 Node.js 24.22.1 上，用 [`agent-immunity upgrade`](upgrade-checklist.md#一条命令验收两个版本) 验收 `@modelcontextprotocol/server-filesystem` 从 2.2.0 到 2.4.2 的升级。两个版本均使用 `--read-only --confine-roots`，只向上游提供[测试目录](../interop/filesystem/workspace)。[策略](../interop/filesystem/policy.json)只公开 `read_text_file`。
+2026 年 12 月 10 日在 Windows、Python 3.12.10、MCP SDK 1.30.0 和 Node.js 24.22.1 上，用 [`agent-immunity upgrade`](upgrade-checklist_zh.md#一条命令验收两个版本) 验收 `@modelcontextprotocol/server-filesystem` 从 2.2.0 到 2.4.2 的升级。两个版本均使用 `--read-only --confine-roots`，只向上游提供[测试目录](../interop/filesystem/workspace)。[策略](../interop/filesystem/policy.json)只公开 `read_text_file`。
 
 | 实测项 | 2.2.0 | 2.4.2 |
 | --- | --- | --- |

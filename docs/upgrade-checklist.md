@@ -1,128 +1,156 @@
-# 上游升级前的验收清单
+<a id="上游升级前的验收清单"></a>
 
-升级受信的 MCP 上游时，先检查本地策略能否兼容新版本，再用固定调用比较返回值、判定码与监控范围内的文件变化。另行核对安装包身份和实际业务状态。即使代理拒绝了上游返回，调用也可能已经产生副作用。
+# Upstream upgrade checklist
 
-## 一条命令验收两个版本
+[简体中文](upgrade-checklist_zh.md)
 
-在仓库根目录用 `python -m pip install ".[interop]"` 安装当前代码和采集依赖。已有两个独立的时区服务环境时，可在 PowerShell 中把 `$previous`、`$candidate` 设为各环境 Python 可执行文件的绝对路径，使用[锁定版本的安装步骤](interop.md#独立验收时区服务的两个版本)。
+Check that the local policy works with the candidate MCP server, then run the same calls against both versions. Compare the returned data, decision codes and file changes under the watched roots. Verify the installed packages and the actual business outcome separately. An upstream operation may already have taken effect when the proxy rejects its result.
+
+Operator messages default to English. For Chinese help or diagnostics, put `--lang zh` first, for example `agent-immunity --lang zh upgrade --help` or `agent-immunity-drill --lang zh --help`. The gateway generates MCP refusals in English under either terminal language. Upstream text is preserved. A wording change may produce a text difference when replaying an older observation.
+
+<a id="一条命令验收两个版本"></a>
+
+## Check two versions with one command
+
+From the repository root, install the current code and capture dependencies with `python -m pip install ".[interop]"`. In PowerShell, set `$previous` and `$candidate` to the absolute paths of the Python executables in the two independent time-server environments. Follow the [pinned installation steps](interop.md#独立验收时区服务的两个版本) to prepare them.
 
 ```powershell
 agent-immunity upgrade --policy pilot/codex_time/policy.json --calls tests/fixtures/upgrade/calls.json --expect tests/fixtures/upgrade/expectations.json --output-dir artifacts/time-check --old $previous -I -B -m mcp_server_time --local-timezone UTC --new $candidate -I -B -m mcp_server_time --local-timezone UTC
 ```
 
-这次 `2025.8.4` → `2025.9.25` 的预期退出码是 `2`。两版均能把 UTC 09:00 换算成东京 18:00，新版额外返回两个星期字段。另一个[只读文件服务案例](interop.md#只读文件服务升级对照)的预期退出码是 `0`。
+For `2025.8.4` → `2025.9.25`, expect exit code `2`. Both versions convert 09:00 UTC to 18:00 in Tokyo. The candidate adds two weekday fields. The [read-only filesystem upgrade](interop.md#只读文件服务升级对照) returns `0`.
 
-- **执行范围**。旧版和新版分别直连启动一次采集完整目录。体检发现错误时写出报告并停止，未执行业务调用。体检要求复核时继续收集行为证据。随后分别经代理启动一次，按顺序执行同一份调用清单，自动启用 `--record-evidence` 和 `--require-evidence`。执行过程不会自动重试、切换部署或恢复文件。
-- **工作区**。默认复用原策略。通过 `--candidate-policy` 指定新版策略时，上游从对应策略的 `workspace` 启动。上游脚本请用绝对路径。两版会实际执行清单中的操作。含写入时请给两版准备相同初始状态的独立测试目录，避免先执行的旧版改变新版的输入。
-- **参数**。验收选项均放在 `--old` 前，之后顺序给出两个可执行文件及各自的参数，不解析 shell 字符串。若上游也使用 `--timeout` 等同名参数，写成 `--old -- 旧命令 --timeout 10 --new -- 新命令 --timeout 10`。独立的 `--old` 和 `--new` 是保留分隔符。`--watch` 可重复，搭配 `--watch-content` 进行有界内容比对。
-- **判定**。`0` 通过，`2` 需人工复核，`1` 失败。新旧两侧都必须符合清单中的调用 ID、顺序、工具和参数。放行后上游报错、未在 `--expect` 中明确预期的拒绝、任一侧快照不完整都会判错。业务值、`exists` 和禁止路径断言针对新版。`ignore` 用于比较两版文本返回，`ignore_structured` 单独用于比较两版结构化返回。不提供断言时，无法验证具体业务值是否正确。
-- **文件**。`--output-dir` 要求全新目录，放在监控范围和上游可写范围之外。成功采集后包含 `old-catalog.json`、`new-catalog.json`、`old-observations.json`、`new-observations.json` 和 `report.json`。加 `--json` 可在标准输出读取报告。中途失败时可能只有部分文件；先检查调用副作用，再用新目录重跑。命令、路径、参数、返回值和报告可能敏感，请勿公开上传。
+- **Execution.** The command starts each version once directly to capture its complete catalog. A policy-check error produces a report and stops the run before any business calls. A review finding lets observation continue. Each version then starts once through the proxy and receives the same ordered calls, with `--record-evidence` and `--require-evidence` enabled. The command does not retry operations, switch deployments or restore files.
+- **Workspace.** Both versions use the original policy by default. With `--candidate-policy`, each server starts in its corresponding policy's `workspace`. Give absolute paths for upstream scripts. Both servers really execute the listed operations. For writes, prepare separate workspaces with identical initial contents so the old run cannot change the candidate's inputs.
+- **Arguments.** Put all upgrade options before `--old`, followed by the two executables and their individual arguments in order. The command does not parse shell command strings. If an upstream needs its own `--timeout`, use `--old -- OLD_PROGRAM --timeout 10 --new -- NEW_PROGRAM --timeout 10`. The standalone tokens `--old` and `--new` are reserved separators. Repeat `--watch` for multiple roots and add `--watch-content` for bounded content comparison.
+- **Verdict.** Exit `0` means pass, `2` requires review and `1` means failure. On both sides, call IDs, order, tools and arguments must match the plan. An upstream error after an allowed call, a denial not explicitly expected in `--expect`, or an incomplete snapshot on either side causes failure. Business values, `exists` and forbidden-path assertions apply to the candidate. `ignore` compares text results and `ignore_structured` applies separately to structured results. Define assertions for the specific business values you need to verify.
+- **Files.** Supply a fresh `--output-dir` outside all watched and upstream-writable roots. A complete run writes `old-catalog.json`, `new-catalog.json`, `old-observations.json`, `new-observations.json` and `report.json`. Add `--json` to print the report to stdout. A failed run may leave only some files. Check actual side effects before using a new directory to rerun. Commands, paths, arguments, responses and reports may contain sensitive data. Keep them private.
 
-`upgrade --timeout` 默认为 30 秒，最长 300 秒。每次直连目录采集、代理握手及列目录、每次业务调用分别计时。该值也会传给代理。单独使用 `agent-immunity-probe` 时，SDK 默认等待 60 秒，代理单次请求最多等待 300 秒。超时不能证明操作未发生，先核对上游状态。
+`upgrade --timeout` defaults to 30 seconds and accepts up to 300. Each direct catalog capture has its own deadline. The proxied handshake and catalog listing share a deadline, and each business call has its own. The proxy receives the timeout too. When `agent-immunity-probe` runs independently, the SDK defaults to 60 seconds and the proxy waits at most 300 seconds per request. After a timeout, verify the upstream state before retrying.
 
-需要逐步采集、离线回放或只检查一个版本时，使用下方独立命令。
+Use the standalone commands below to capture in stages, replay offline or check only one version.
 
-## 何时使用
+<a id="何时使用"></a>
 
-适用：上游是受信包、你通过 stdio 代理接入、升级前有可复现的固定版本。
+## When to use this checklist
 
-不适用：需要 OS 隔离或恶意上游防护（见 [SECURITY.md](../SECURITY.md)）；上游工具集每次启动都变；需要从有限样本推断全部业务行为。
+Use it for a trusted, versioned upstream accessed through the stdio proxy. Establish a reproducible baseline before upgrading.
 
-## 清单
+For OS isolation or protection from a malicious upstream, see [SECURITY.md](../SECURITY.md). Catalogs that change at every startup cannot provide a stable baseline. The observations cover only the calls you run.
 
-### 1. 固定升级前后的版本
+<a id="清单"></a>
 
-记录**两个**版本号与发行文件来源，不要用浮动版本。目录检查只有在"旧版确定、新版确定"时才有意义。
+## Checklist
+
+In command templates, replace uppercase paths and upstream commands with values from your environment.
+
+<a id="1-固定升级前后的版本"></a>
+
+### 1. Pin both upstream versions
+
+Record both versions and the source of each distribution. A floating dependency makes it difficult to establish which pair of servers a catalog comparison tested.
 
 ```text
-上游        mcp-server-time
-升级前      2025.9.25
-升级后      2026.11.18
-协议/SDK    MCP 2025-06-18；当前采集端使用 mcp 1.30.0
+Upstream        mcp-server-time
+Before          2025.9.25
+After           2026.11.18
+Protocol / SDK  MCP 2025-06-18, capture client mcp 1.30.0
 ```
 
-### 2. 采集升级前的完整工具目录
+<a id="2-采集升级前的完整工具目录"></a>
 
-采集需要官方 MCP SDK，演练工具本身只读文件、不依赖 SDK。执行 `python -m pip install 'mcp==1.30.0'`（或已安装包的 `agent-immunity[interop]` extra）即可使用 `agent-immunity-capture`；在仓库内也可以用 `python -m interop.capture_catalog`（环境见 [interop/requirements.lock](../interop/requirements.lock)）：
+### 2. Capture the complete baseline tool catalog
+
+Capture requires the official MCP SDK. The offline drill reads files and has no SDK dependency. With the project installed, run `python -m pip install 'mcp==1.30.0'` or install the `agent-immunity[interop]` extra. Use `agent-immunity-capture` as shown below. From the repository, `python -m interop.capture_catalog` is also available with the [locked environment](../interop/requirements.lock).
 
 ```text
-agent-immunity-capture --output artifacts/catalog-before.json -- <升级前上游命令>
+agent-immunity-capture --output artifacts/catalog-before.json -- PREVIOUS_COMMAND
 ```
 
-目录必须是完整 `tools/list`：包含全部工具，且没有后续分页（带 `nextCursor` 的快照会被拒绝）。采集器会在已知 schema 节点去掉描述、示例、默认值等注解，因此纯文档改动不会制造差异噪音。
+Supply a complete `tools/list` snapshot with all pages included. A snapshot carrying `nextCursor` is rejected. Capture strips descriptions, examples, defaults and other documentation annotations at recognized schema nodes, so documentation-only changes do not trigger catalog differences.
 
-### 3. 跑一次升级前的策略体检
+<a id="3-跑一次升级前的策略体检"></a>
+
+### 3. Check the policy against the baseline
 
 ```text
-python -m agent_immunity.doctor --policy <你的策略>.json --catalog <升级前目录>.json --json
+python -m agent_immunity.doctor --policy POLICY.json --catalog CATALOG_BEFORE.json --json
 ```
 
-期望 `status` 为 `pass`。**如果不是**：先把策略修好再升级，否则升级后会分不清是新版本的问题还是旧策略本来就有问题。
+Expect `status` to be `pass`. Resolve baseline findings before upgrading so you can distinguish a new incompatibility from an existing policy problem.
 
-### 4. 执行升级
+<a id="4-执行升级"></a>
 
-按上游自己的方式升级（`pip install`、`npx`、容器镜像替换），并记录实际安装版本。旧版本保留到回滚验证完成为止。
+### 4. Install the candidate
 
-### 5. 采集升级后的目录并跑漂移演练
+Use the upstream's installation method, such as `pip install`, `npx` or replacing the container image. Record the version actually installed. Keep the old version until rollback verification is complete.
+
+<a id="5-采集升级后的目录并跑漂移演练"></a>
+
+### 5. Capture the candidate catalog and compare it with the baseline
 
 ```text
-agent-immunity-capture --output artifacts/catalog-after.json -- <升级后上游命令>
+agent-immunity-capture --output artifacts/catalog-after.json -- CANDIDATE_COMMAND
 agent-immunity-drill \
-  --policy <你的策略>.json \
+  --policy POLICY.json \
   --old-catalog artifacts/catalog-before.json \
   --new-catalog artifacts/catalog-after.json \
   --output artifacts/upgrade-drill.json
 ```
 
-退出码：`0` 通过，`2` 需要人工复核，`1` 存在错误。判定依据是三样东西的并集——升级前的体检结果、升级后的体检结果、两个目录之间的差异。
+The verdict covers the baseline policy check, the candidate catalog check and the differences between catalogs. Exit `0` means pass, `2` requires human review and `1` means error.
 
-出现 `1` 时不要继续：`TOOL_MISSING` 表示策略登记的工具已不存在，`REQUIRED_MISMATCH` 表示上游新增了必填字段而策略没有声明。
+On exit `1`, stop and inspect the findings. `TOOL_MISSING` means the policy names a tool the catalog no longer contains. `REQUIRED_MISMATCH` means the upstream requires a field the policy has not declared as required.
 
-出现 `2` 时逐条核对 `changes`：
+For exit `2`, inspect each entry in `changes`.
 
-| 变化 | 含义 | 需要做什么 |
+| Change | Meaning | What to check |
 | --- | --- | --- |
-| `TOOL_ADDED` | 上游新增工具 | 确认是否要登记；代理默认不会向宿主暴露它 |
-| `TOOL_REMOVED` | 工具消失 | 通常已由 doctor 判错；否则说明策略未登记该工具 |
-| `REQUIRED_STRICTENED` | 上游新增必填 | doctor 会判错，按报错修策略 |
-| `REQUIRED_LOOSENED` | 上游不再要求某字段 | **doctor 不报错**，但服务端可能开始使用默认值，必须走第 6 步 |
-| `PROPERTY_ADDED` / `PROPERTY_REMOVED` | 参数增删 | 确认策略公开的字段与上游一致 |
-| `TYPE_CHANGED` | 参数类型变了 | 核对实际取值，必要时改策略类型 |
-| `PROPERTY_SCHEMA_CHANGED` | 字段约束涉及布尔声明的变化 | 核对字段是否仍允许传入，尤其是 `false` |
-| `ADDITIONAL_PROPERTIES_CHANGED` | 额外字段的接收规则改变 | 核对策略中上游未显式声明的字段 |
-| `ENUM_ADDED` / `ENUM_REMOVED` | 新增或取消枚举限制 | 检查原有调用与授权范围 |
-| `ENUM_NARROWED` / `ENUM_WIDENED` / `ENUM_REPLACED` | 选项收窄、扩大或有增有减 | 在受信快照中核对具体取值 |
+| `TOOL_ADDED` | A new upstream tool | Decide whether to register it. The proxy hides it by default. |
+| `TOOL_REMOVED` | A tool disappeared | The policy check normally fails for a registered tool. Check whether the tool was registered. |
+| `REQUIRED_STRICTENED` | A field became required | Fix any policy-check error about missing required fields. |
+| `REQUIRED_LOOSENED` | A field became optional | The policy check allows this. Verify the server's default behavior in step 6. |
+| `PROPERTY_ADDED` / `PROPERTY_REMOVED` | A parameter was added or removed | Check the fields exposed by the policy against the upstream. |
+| `TYPE_CHANGED` | A parameter changed type | Check actual values and update the policy type if needed. |
+| `PROPERTY_SCHEMA_CHANGED` | A field's schema changed to, from or between boolean declarations | Check whether the field can still be supplied, particularly when its schema is `false`. |
+| `ADDITIONAL_PROPERTIES_CHANGED` | The rule for additional fields changed | Check policy parameters that the upstream does not explicitly declare. |
+| `ENUM_ADDED` / `ENUM_REMOVED` | An enum constraint appeared or disappeared | Review existing calls and permitted values. |
+| `ENUM_NARROWED` / `ENUM_WIDENED` / `ENUM_REPLACED` | Options were removed, added or both | Inspect actual values in the trusted snapshots. |
 
-演练对比两版同名顶层参数的对象声明。比如 `unit` 从两个选项减为一个，会报告 `ENUM_NARROWED` 并要求复核。JSON 中的 `before_count` 和 `after_count` 只给数量，无枚举限制的一侧为 `null`。仅重排选项不会产生变化。当前要求枚举为非空、无重复项的数组。嵌套参数枚举尚未覆盖，体检对无法判定的约束仍会提示 `SCHEMA_REVIEW`。
+The drill compares declarations for top-level parameters shared by both versions. If `unit` drops from two enum options to one, it reports `ENUM_NARROWED` for review. `before_count` and `after_count` contain counts only. A side with no enum has `null`. Reordering the options produces no change. Enum arrays must be nonempty and contain no duplicates. The drill does not compare nested parameter enums. The policy check flags constraints it cannot evaluate as `SCHEMA_REVIEW`.
 
-### 用候选策略复查升级
+<a id="用候选策略复查升级"></a>
 
-先保留旧策略，再在同一受信目录中新建候选文件。若文件位置改变，重新核对相对 `workspace` 的解析。只修改已确认的字段，不要直接把上游新工具加入授权列表。
+### Check the upgrade with a candidate policy
 
-下面是可离线运行的**模拟升级**。新版 `convert_time` 要求额外提供 `locale`，候选策略将它加入参数表。本例省略 `required`，按项目规则所有声明参数均必填。安装项目后，在仓库根目录运行以下命令。
+Keep the original policy. Create the candidate as a separate file in the same trusted directory. If its location changes, recheck the resolution of relative workspace paths. Change only confirmed declarations and review any newly offered tool before granting it access.
+
+In this **offline synthetic upgrade**, the candidate `convert_time` requires a new `locale` argument. The candidate policy adds it to `parameters`. It omits `required`, which makes every declared parameter required under this policy format. After installing the project, run this command from the repository root.
 
 ```sh
 agent-immunity-drill --policy tests/fixtures/upgrade/policy.json --candidate-policy tests/fixtures/upgrade/policy-synthetic-locale.json --old-catalog tests/fixtures/upgrade/catalog-2025.9.25.json --new-catalog tests/fixtures/upgrade/catalog-synthetic-strictened.json --json
 ```
 
-| 报告项 | 本例预期 | 含义 |
+| Report entry | Expected result | Interpretation |
 | --- | --- | --- |
-| `baseline` | `pass` | 原策略与旧快照相符 |
-| `upgraded` | `error` | 原策略缺少新版必填字段，触发 `REQUIRED_MISMATCH` |
-| `candidate` | `review` | 候选策略解决了必填冲突，但对客户端新增了参数，需复核 `POLICY_PARAMETER_ADDED` |
-| `status` | `review`，退出 2 | 核对旧调用是否都能提供 `locale`，再继续业务验收 |
+| `baseline` | `pass` | The original policy matches the baseline snapshot. |
+| `upgraded` | `error` | The original policy lacks the new required field, triggering `REQUIRED_MISMATCH`. |
+| `candidate` | `review` | The candidate policy resolves the conflict. Its new client parameter triggers `POLICY_PARAMETER_ADDED`. |
+| `status` | `review`, exit `2` | Check whether existing callers can supply `locale` before proceeding to business acceptance. |
 
-`changes` 保留上游及观测变化。使用 `--candidate-policy` 时，`policy_changes` 另列代理向客户端公开的工具名、参数、类型与必填项变化。空数组表示该范围内无变化，`null` 表示无法比较。权限变化见 `candidate.findings`，检查范围与[策略基线体检](doctor.md)相同。
+`changes` contains upstream catalog and observation differences. With `--candidate-policy`, `policy_changes` separately lists changes to the tool names, parameters, types and required fields exposed to clients. An empty array means that this comparison found no differences. `null` means the comparison could not run. Review permission changes in `candidate.findings`, using the same scope as the [baseline policy check](doctor.md).
 
-候选模式下，旧基线错误、候选错误或业务断言失败仍会阻止通过。原策略对新快照不兼容但候选已修复时，至少要求复核。即使快照不变，客户端输入声明改变也需复核。工具不会改写或部署策略。`--output` 可以更新已有报告，但不得指向本次输入文件。没有提供候选时沿用原有两次体检。
+A baseline error, candidate error or failed business assertion prevents a pass. If the original policy fails the new catalog check but the candidate fixes it, the overall result still requires review. A client-facing input declaration can change even when the upstream catalog is identical. The drill does not edit or deploy a policy. `--output` may update an existing report but cannot point to a file used as input. Without a candidate policy, the drill performs the original two policy checks.
 
-确认授权、业务结果和副作用后再切换配置，保留原策略和旧上游用于回滚。第 6 步可以核对观测与策略、目录是否一致。验收范围仍限于实际运行的调用。
+Switch configurations after checking authorization, business results and side effects. Keep the original policy and upstream available for rollback. Step 6 can verify which policy and catalog match the observations. Acceptance covers only the calls actually tested.
 
-### 6. 业务验收（不能省略）
+<a id="6-业务验收不能省略"></a>
 
-目录检查看不出行为变化，所以要用**同一组固定输入**在升级前后各跑一次真实调用。这一步可以自动化：把调用写进清单，分别采集两份观测，再交给演练工具比较。
+### 6. Verify business behavior
 
-调用清单 `calls.json`：
+Run **the same fixed inputs** against both versions. A catalog describes the interface but cannot establish what a call returns. Put the calls in a manifest, capture the two runs and compare the observations.
+
+Save this call in `calls.json`.
 
 ```json
 {"version": 1, "calls": [
@@ -130,14 +158,14 @@ agent-immunity-drill --policy tests/fixtures/upgrade/policy.json --candidate-pol
    "arguments": {"source_timezone": "UTC", "time": "09:00", "target_timezone": "Asia/Tokyo"}}]}
 ```
 
-分别采集观测（需要 SDK，见第 2 步的环境说明）：
+Capture the observations for each version using the SDK environment from step 2.
 
 ```text
-agent-immunity-probe --calls calls.json --output artifacts/obs-before.json -- <升级前上游命令>
-agent-immunity-probe --calls calls.json --output artifacts/obs-after.json  -- <升级后上游命令>
+agent-immunity-probe --calls calls.json --output artifacts/obs-before.json -- PREVIOUS_COMMAND
+agent-immunity-probe --calls calls.json --output artifacts/obs-after.json  -- CANDIDATE_COMMAND
 ```
 
-断言文件 `expectations.json` 写"必须保持不变的值"和"随运行变化的路径"：
+In `expectations.json`, declare the values the client requires and the paths you expect to vary between runs.
 
 ```json
 {"version": 1,
@@ -148,11 +176,11 @@ agent-immunity-probe --calls calls.json --output artifacts/obs-after.json  -- <�
    {"id": "convert-tokyo", "contains": "T18:00:00+09:00"}]}
 ```
 
-再跑一次演练，把观测接进同一份报告：
+Run the drill again with both observations and the expectations file.
 
 ```text
 agent-immunity-drill \
-  --policy <你的策略>.json \
+  --policy POLICY.json \
   --old-catalog artifacts/catalog-before.json \
   --new-catalog artifacts/catalog-after.json \
   --old-observations artifacts/obs-before.json \
@@ -161,75 +189,79 @@ agent-immunity-drill \
   --output artifacts/upgrade-drill.json
 ```
 
-同一条断言中的 `contains`、`decision` 与 `path` 加 `equals` 必须全部成立。`equals` 区分布尔值和数字，包括数组和对象内的值。观测记录的调用 ID 必须非空且唯一。多条断言可以引用同一个调用。
+Within an assertion, `contains`, `decision` and a `path` with `equals` must all hold when supplied. `equals` distinguishes booleans from numbers, including inside arrays and objects. Observation call IDs must be nonempty and unique. Several assertions may refer to the same call.
 
-判定分三种：**断言失败**直接判错（退出码 1）；字段增删、类型或取值变化判 `review`（退出码 2），需要人确认是否可接受；两者都没有才是 `pass`。观测文件可能包含上游返回的真实数据，按敏感材料保存。
+A failed assertion yields `error` and exit `1`. A field addition, removal, type change or value change yields `review` and exit `2` when no check has failed. A run with no findings or changes yields `pass`. Store observation files as sensitive material because they can contain actual upstream responses.
 
-`ignore` 沿用文本返回路径，`ignore_structured` 匹配 MCP `structuredContent` 内的路径。两者分别匹配列出的路径及其子路径，默认均为空。例中的日期同时出现在两种返回里，因此分别列出。仅保留 `ignore` 时，结构化日期的变化仍会要求复核。可在报告的 `observations.ignored_paths` 和 `observations.ignored_structured_paths` 核对生效的规则。
+`ignore` applies to text results. `ignore_structured` applies to MCP `structuredContent`. Each list defaults to empty and matches a listed path and its descendants within its own result. In the example, the datetime fields occur in both results, so both lists include them. If only `ignore` is set, a structured datetime change still requires review. Check the applied rules in `observations.ignored_paths` and `observations.ignored_structured_paths`.
 
-结构化字段差异带有 `source: "structured"`，`path` 保留业务路径，例如 `source.datetime`。差异中的 `$` 表示整份返回值的根位置。对字段差异和忽略规则，`["a.b"]` 指名称中含点号的单个成员，`a.b` 指成员 `a` 下的成员 `b`。忽略列表中的 `$` 沿用原有的同名字段含义。
+A structured difference carries `source: "structured"` and a business `path` such as `source.datetime`. In a difference, `$` denotes the root of the returned value. For field differences and ignore rules, `["a.b"]` identifies a single member whose name contains a dot, while `a.b` identifies member `b` within `a`. In ignore lists, `$` keeps its legacy meaning of a field literally named `$`.
 
-采集器拼接 MCP 文本块后只保留前 262144 个字符，再尝试解析 JSON。比较和断言仅覆盖保存的观测。若客户端依赖文本中的某个字段，即使取值每天变化，也可以用 `exists` 明确检查它。
+The probe joins MCP text blocks, keeps the first 262144 characters and then attempts to parse that text as JSON. Comparisons and assertions cover only the saved observation. Use `exists` when clients require a field even though its value changes between runs.
 
-人工仍要确认的是**语义**：字段没变、断言也通过，不代表业务含义没变（例如时区名从 IANA 改成别名、排序规则变化）。
+Confirm the meaning of important business values separately. Fields can stay present and pass assertions even if, for example, the server switches from IANA time zone names to aliases or changes its sort order.
 
-例如，客户端开始读取星期时，可以把下面的条件加入 `expect` 数组。旧版回退复验时可改为 `false`。
+For a client that now reads the weekday, add this assertion to `expect`. Set it to `false` to check a rollback to the old version.
 
 ```json
 {"id": "convert-tokyo", "path": "source.day_of_week", "exists": true}
 ```
 
-`exists` 和 `equals` 在同一条断言中只能选一个，可以叠加 `contains` 和 `decision`。`exists` 检查调用返回文本解析出的 `json`，不读取 `structuredContent`。值为 `null` 的字段算存在。路径以点号分隔，数组下标从 0 开始，仅用无前导零的 ASCII 十进制数字。调用失败、被拒、无法解析 JSON、父容器不存在或下标格式无效时，`exists: false` 也不能通过。该条件只检查字段有无，字段值是否正确仍需单独核对。
+An assertion may use either `exists` or `equals`, together with `contains` and `decision`. `exists` examines the `json` parsed from returned text. It does not read `structuredContent`. A field whose value is `null` is present. Use dot-separated paths and zero-based array indices consisting of ASCII digits with no leading zeros. A failed or denied call, unparseable JSON, a missing parent container or an invalid index cannot satisfy `exists: false`. Check the field's value separately if it matters.
 
-见[真实升级对照](interop.md#同目录的升级与回退对照)。两版上游的握手版本和目录相同，错用旧观测时，新增的星期字段断言会指出缺失的路径。
+In the [live upgrade and rollback comparison](interop.md#同目录的升级与回退对照), both upstreams report the same handshake version and catalog. Reusing old observations causes the weekday assertion to identify the missing path.
 
-#### 核对观测使用的策略和目录
+<a id="核对观测使用的策略和目录"></a>
 
-准备切换候选策略时，建议改用下面的命令。两次采集都要使用同一份调用清单。代理会在策略的 `workspace` 中启动上游，请给上游脚本使用绝对路径。
+#### Verify the policy and catalog behind an observation
+
+Before switching to a candidate policy, capture each side with the same call list. The proxy starts the upstream in that policy's `workspace`. Use absolute paths for upstream scripts.
 
 ```text
-agent-immunity-probe --record-evidence --policy original.json --calls calls.json --output artifacts/old.json -- <升级前上游命令>
-agent-immunity-probe --record-evidence --policy candidate.json --calls calls.json --output artifacts/new.json -- <升级后上游命令>
+agent-immunity-probe --record-evidence --policy original.json --calls calls.json --output artifacts/old.json -- PREVIOUS_COMMAND
+agent-immunity-probe --record-evidence --policy candidate.json --calls calls.json --output artifacts/new.json -- CANDIDATE_COMMAND
 agent-immunity-drill --require-evidence --policy original.json --candidate-policy candidate.json --old-catalog artifacts/catalog-before.json --new-catalog artifacts/catalog-after.json --old-observations artifacts/old.json --new-observations artifacts/new.json --expect expectations.json --json
 ```
 
-`--record-evidence` 在同一会话内先握手、列完工具，再执行调用。握手和分页共享时限。代理启动前核对实际加载的策略摘要，若策略在两次加载之间变了，代理会停止。摘要覆盖解析后的工作区和授权目录，因此把策略复制到另一台机器、改变相对路径的解析位置后可能需要重新采集。
+`--record-evidence` initializes the session and finishes listing its tools before making calls in the same session. The handshake and pagination share a deadline. At startup, the proxy checks the digest of the policy it actually loads. A change between the two policy reads stops the proxy. The digest includes the resolved workspace and allowed roots. Moving the policy to another machine or changing where relative paths resolve may require fresh observations.
 
-`--require-evidence` 要求提供新版观测，并逐份检查所提供的代理观测。旧观测对应原策略和旧目录，新观测对应候选策略和新目录。未指定候选时两侧均使用原策略。两份证据均匹配时，演练还核对调用 ID、顺序、工具名和参数。改用别的输入做迁移测试时，请另做单版本断言。
+`--require-evidence` requires candidate observations and checks each supplied proxy observation. The old observation must match the original policy and old catalog. The new observation must match the candidate policy and new catalog. Both sides use the original policy if no candidate is supplied. When both evidence records match, the drill also checks call IDs, order, tool names and arguments. For a migration test that intentionally changes the inputs, run separate single-version assertions.
 
-| `observations.evidence.old` 或 `new` 的状态 | 如何处理 |
+| Status in `observations.evidence.old` or `new` | How to interpret it |
 | --- | --- |
-| `matched` | 查看 `scope`。`proxy_visible` 核对生效策略与代理可见目录；`direct` 只核对直连上游工具名和输入声明，不能满足严格模式或判定码断言 |
-| `missing` | 旧格式默认仍能使用，严格模式下判错。用 `--record-evidence` 重新采集 |
-| `invalid` / `mismatch` | 证据格式异常或与演练输入不符。即使未开启严格模式也判错 |
+| `matched` | Check `scope`. `proxy_visible` checks the effective policy and the catalog visible through the proxy. `direct` checks only direct upstream tool names and input declarations. It cannot satisfy strict evidence or decision-code assertions. |
+| `missing` | Ordinary offline comparison still accepts the older format. Strict mode fails. Capture again with `--record-evidence`. |
+| `invalid` / `mismatch` | The evidence is malformed or disagrees with the inputs. The drill fails even without strict mode. |
 
-代理会隐藏工具并重写输入声明，无法从代理观测还原原始目录。要另行核对上游目录，可去掉采集命令中的 `--policy`，使用直连模式记录证据，并单独运行不带 `--require-evidence` 的演练。两个模式都忽略目录中的文档注解，保留数组顺序。
+The proxy hides tools and rewrites input declarations, so a proxied observation cannot reconstruct the original catalog. To check the upstream catalog separately, capture directly by omitting `--policy`, then run a separate drill without `--require-evidence`. Both modes ignore catalog documentation annotations and preserve array order.
 
-报告保留采集端、SDK、协商协议和上游自报的名称、版本。摘要不带签名，不能证明文件未被篡改、观测时间或上游程序身份。若两版上游对代理公开相同目录且策略不变，旧观测仍可能匹配。发布时应单独保存构建版本、受信运行记录和原始观测，核对实际测试的是目标版本。
+The report records the capture client, SDK, negotiated protocol and the upstream's self-reported name and version. The digests are unsigned. They cannot authenticate the upstream program, establish the observation time or prove that a file was never modified. Old observations can still match if both versions expose the same catalog to an unchanged policy. Keep the build version, trusted run records and original observations, and verify the installed upstream independently.
 
-### 7. 副作用验收（可自动化）
+<a id="7-副作用验收可自动化"></a>
 
-调用前的策略拒绝能阻止该请求转发。上游执行后才拒绝返回时，写入可能已经发生。让同一组调用**经过代理**执行，会话前后各拍一次文件快照，分别核对判定码和文件变化。
+### 7. Verify side effects
 
-调用清单里要放两类调用：一条**应当被拒**的（例如越界写入），一条**应当被允许**的（例如写入工作区内）。后者是控制组——快照连允许的写入都发现不了，"没发生"就无从证明。
+A policy denial before dispatch prevents that request from reaching the upstream. A rejected result after execution can follow a completed write. Run the fixed calls **through the proxy**, take filesystem snapshots before and after the session, and verify the decisions and observed changes separately.
+
+Include one call whose policy decision should be a denial, such as a write outside the allowed workspace, and a **positive control** that should succeed, such as a write inside the workspace. First confirm that the snapshot detects the allowed write. Otherwise, an empty difference gives no evidence about the denied one.
 
 ```text
-agent-immunity-probe --calls side-calls.json --policy <你的策略>.json \
-  --watch <工作区上一级目录> --watch <工作区> \
-  --output artifacts/obs-side.json -- <升级后上游命令>
+agent-immunity-probe --calls side-calls.json --policy POLICY.json \
+  --watch TEST_DIRECTORY --watch WORKSPACE \
+  --output artifacts/obs-side.json -- CANDIDATE_COMMAND
 ```
 
-用专门的测试目录容纳工作区和模拟越界写入的目标。将测试目录也传给 `--watch`，以便看到工作区外的变化。报告放在监控范围外。
+Use a dedicated test directory containing both the workspace and the target of the out-of-scope test write. Watch this enclosing directory as well to observe changes outside the workspace. Write reports outside all watched roots.
 
-默认 `mode=metadata` 只比较大小和修改时间。若要发现同大小且修改时间被恢复的改写，在上面的 `--` 前加 `--watch-content`。该选项对所有 `--watch` 目录生效，额外读取普通文件并比较 SHA-256（`mode=sha256`）。文件内容和摘要不进入快照差异，调用参数、上游返回和路径仍可能敏感。
+The default `mode=metadata` compares file size and modification time. To detect a same-size rewrite with a restored modification time, add `--watch-content` before `--`. This reads regular files under all `--watch` roots and compares SHA-256 digests (`mode=sha256`). Snapshot differences omit contents and digests. Call arguments, upstream results and paths may still contain sensitive data.
 
-每个根目录每次最多扫描 2,000 个目录项（含子目录），内容模式每文件最多 8 MiB，每根每次合计最多 64 MiB。超限、遇到链接或特殊文件、读取失败或发现扫描期间文件变化时，`probe` 在 `effects` 中标记 `truncated=true`，用 `incomplete.before` 或 `incomplete.after` 指出这一次采集里哪次扫描不完整，清空该根的差异列表。根目录本身不可访问或为链接时采集直接失败。
+Each snapshot scans at most 2,000 entries per root, counting subdirectories. Content mode reads at most 8 MiB per file and 64 MiB per root per snapshot. If a limit is exceeded, a link or special file is encountered, a read fails or a file changes during the scan, the probe sets `truncated=true` in `effects`. `incomplete.before` or `incomplete.after` identifies the affected scan within that run. The difference lists for that root are cleared. An inaccessible watched root or a root that is itself a link causes capture to fail.
 
-对照两个版本时，`agent-immunity-drill` 和 `agent-immunity upgrade` 都会检查已提供的两侧快照。任一侧截断即退出 `1`，在 `observations.expectation_failures` 中标明“旧观测”或“新观测”和对应的监控目录。两侧都截断时分别列出。即使没有配置禁止路径，也会执行完整性检查；`forbid_effects` 仍只约束新版。
+When comparing two versions, both `agent-immunity-drill` and `agent-immunity upgrade` check the snapshots supplied for both sides. A truncated snapshot yields exit `1`. `observations.expectation_failures` identifies the old or new observation and its watched root. If both sides are truncated, both are listed. Snapshot completeness is checked even when no forbidden path is configured. `forbid_effects` applies only to the candidate.
 
-仅用于路径可信、没有其他进程同时改写的普通磁盘目录，避免经过链接、挂载点和虚拟文件系统。快照不提供原子隔离。
+Use ordinary local directories with trusted paths and no concurrent writers. Avoid links, mount points and virtual filesystems. Snapshots do not provide atomic isolation.
 
-断言文件里同时声明"该被拒的判定码"和"不得出现的路径"：
+Use the expectations file to specify the required decision and the paths that must never appear in the observed differences.
 
 ```json
 {"version": 1,
@@ -242,33 +274,37 @@ agent-immunity-probe --calls side-calls.json --policy <你的策略>.json \
 
 ```text
 agent-immunity-drill \
-  --policy <你的策略>.json \
+  --policy POLICY.json \
   --old-catalog artifacts/catalog-before.json \
   --new-catalog artifacts/catalog-after.json \
   --new-observations artifacts/obs-side.json \
   --expect side-expectations.json
 ```
 
-`forbid_effects` 非空时必须提供实际的 `--watch` 快照。缺少快照、变更列表不完整或快照截断都会导致验收失败。每条文件快照都应带有 `truncated` 标记，缺少该标记时请重新采集。禁止项按各监控根目录下的相对路径匹配，区分大小写，统一处理斜杠、反斜杠和 `./`。不能使用绝对路径或 `..`。只检查两个时点之间可见的文件差异，无法证明中途没有发生写入，也无法代替对监控范围和业务状态的核实。
+A nonempty `forbid_effects` requires actual `--watch` snapshots. Missing snapshots, malformed change lists and truncated snapshots fail acceptance. Each snapshot entry must carry `truncated`. Recapture an entry missing that marker. Forbidden paths are relative to each watched root and matched case-sensitively. Forward slashes, backslashes and `./` are normalized. Absolute paths and `..` are invalid. Two snapshots show differences visible at their endpoints. They cannot prove an intermediate write never happened. Verify the watch scope and business state separately.
 
-只给 `--new-observations` 时做的是**单版本断言**（不比较升级前后），适用于"升级后核对现状"。
+Supplying only `--new-observations` runs **single-version assertions** on the candidate's current behavior. It produces no before-and-after comparison.
 
-判定规则：判定码不符、被禁止路径出现、或文件快照被截断（无法据此证明没有副作用）都判错（退出码 1）。判定从拒绝变成放行同样判错——那是安全回退，不是需要复核的提示。
+A wrong decision code, an observed forbidden path or an incomplete snapshot yields exit `1`. A decision changing from denied to allowed is also an error because it is a security regression.
 
-网络侧仍建议用本地接收器而不是外网地址，并记录请求数；本工具目前只做文件快照，不做抓包。
+For network side effects, use a local receiver and count requests. The probe's filesystem snapshots do not capture network traffic.
 
-另有一条生产侧的对等物：代理的 `--audit` 会把每次判定的诊断码写进 JSONL（见[判定审计](audit.md)），可以离线核对"这次会话里哪些调用被拒"。两者的区别是：`--audit` 不观察文件，`--watch` 不记录判定来源。
+The proxy's production `--audit` option writes decision codes to JSONL so you can check offline which calls were denied. Audit records do not observe files, and a `--watch` snapshot alone cannot establish the source of a decision. See the [audit guide](audit.md).
 
-### 8. 记录与回滚
+<a id="8-记录与回滚"></a>
 
-保存：两个版本号、两份目录快照、演练报告、业务验收的输出、回滚后的复验结果。回滚后必须重新连接并**再跑一次业务验收**，因为恢复文件不等于恢复运行状态。
+### 8. Record the outcome and verify rollback
 
-## 接入 CI
+Keep the two upstream versions, both catalog snapshots, the drill report, the business acceptance output and the results of testing the rollback. After rollback, reconnect and **rerun the business checks**. Restoring files alone does not establish that runtime state was restored.
 
-从已安装候选 wheel 的下游项目运行以下示例。`policy.json`、`fixtures/` 中的快照和观测，以及 `expectations.json` 均由下游提供。每次作业使用新的报告目录，方便区分本次结果与先前的报告。
+<a id="接入-ci"></a>
+
+## Integrate with CI
+
+Run these examples in a downstream project with the candidate wheel installed. Supply `policy.json`, the catalog snapshots and observations under `fixtures/`, and `expectations.json`. Give each job a fresh report directory so a previous report cannot be mistaken for the current run.
 
 ```yaml
-- name: 复核上游工具目录与本地策略
+- name: Check the upstream catalog against the local policy
   shell: bash
   run: |
     agent-immunity-drill \
@@ -278,10 +314,10 @@ agent-immunity-drill \
       --output artifacts/catalog-report.json --json
 ```
 
-目录检查能发现工具及输入声明变化。要识别“目录相同，返回值改变”的升级，可用下面的作业回放按第 6 步在同一组业务调用上采集的前后观测。它同时核对目录和策略，可以单独作为升级作业。
+The first job detects changes to tools and their input declarations. To catch a changed result with an identical catalog, replay both observations collected in step 6 with the same business calls. The following job also checks the catalogs and policy, so it can serve as the upgrade job on its own.
 
 ```yaml
-- name: 复核实际返回和业务断言
+- name: Check observed results and business assertions
   shell: bash
   run: |
     agent-immunity-drill \
@@ -294,36 +330,40 @@ agent-immunity-drill \
       --output artifacts/behavior-report.json --json
 ```
 
-需要在 CI 实时采集时，安装 wheel 的 `interop` 可选依赖，再使用本页开头的 `agent-immunity upgrade` 运行两个已固定版本的上游。`agent-immunity-drill` 与 `agent-immunity upgrade` 的退出码一致。
+For live capture in CI, install the wheel's `interop` extra and use `agent-immunity upgrade` with both pinned upstreams, as in the opening example. The offline drill and live upgrade commands use the same exit codes.
 
-| 退出码 | 含义及 CI 处理 |
+| Exit code | Meaning and CI action |
 | --- | --- |
-| `0` | 本次提供的检查通过。仅提供目录时，报告的 `not_measured` 列出未验收的业务行为。 |
-| `2` | 有改动待复核。保留本次报告，在合并前查看 `changes` 中的来源和路径。 |
-| `1` | 执行或验收失败。业务断言失败时查看 `observations.expectation_failures`。缺少输入文件时查看该次错误输出，报告可能尚未生成。 |
+| `0` | The checks supplied for this run passed. With catalogs alone, `not_measured` lists the uncovered business behavior. |
+| `2` | Changes need review. Keep this run's report and inspect sources and paths in `changes` before merging. |
+| `1` | Execution or acceptance failed. Look in `observations.expectation_failures` for business assertion failures. If an input was missing, read stderr from this run. A current report may not exist. |
 
-## 实测记录
+<a id="实测记录"></a>
 
-2026-11-21，本机 Linux（WSL2）、Python 3.14.4。两个版本都从 PyPI 安装到独立虚拟环境，用 `interop.capture_catalog` 实际采集 `tools/list`，再跑上面的第 5 步。夹具保存在 `tests/fixtures/upgrade/`，回归见 `tests/test_upgrade_drill.py`。
+## Recorded results
 
-| 升级 | 目录变化 | 观测变化 | 体检（doctor） | 演练判定 |
+The November 21, 2026 comparison ran on local Linux (WSL2) with Python 3.14.4. Each upstream version was installed from PyPI in its own virtual environment. `interop.capture_catalog` captured the real `tools/list` responses for the step 5 comparison. The snapshots are in `tests/fixtures/upgrade/` and the regression tests are in `tests/test_upgrade_drill.py`.
+
+| Upgrade | Catalog changes | Observation changes | Policy checks | Drill verdict |
 | --- | --- | --- | --- | --- |
-| 2025.8.4 → 2025.9.25 | 无（工具与参数完全一致） | `source.day_of_week`、`target.day_of_week` 新增 | 两次 `pass` | `review`（退出码 2） |
-| 2025.9.25 → 2026.11.18 | 新增 `get_time_ago`；`convert_time` 必填由 3 项降为 1 项；`get_current_time` 变为无必填 | `later_occurrence` 新增、开始提供 `structuredContent` | 两次 `pass`，`hidden_tools` 由 1 变 2 | `review`（退出码 2） |
+| 2025.8.4 → 2025.9.25 | Identical tools and parameters | Added `source.day_of_week` and `target.day_of_week` | Both `pass` | `review` (exit `2`) |
+| 2025.9.25 → 2026.11.18 | Added `get_time_ago`. Required parameters for `convert_time` fell from three to one. `get_current_time` now has none. | Added `later_occurrence` and began returning `structuredContent` | Both `pass`, with `hidden_tools` increasing from 1 to 2 | `review` (exit `2`) |
 
-两行都说明同一件事：**doctor 单独跑两次都是 `pass`**。第一行更极端——目录完全一致，只有观测比较才能看出输出多了字段；只看目录会得出"升级无影响"的错误结论。
+**Both policy checks passed in each comparison.** In the first comparison, the catalogs were identical and only the observation comparison detected the two new fields.
 
-两次演练的断言（`time_difference == "+9.0h"`、返回含 `T18:00:00+09:00`）在三个版本上全部通过，说明这些关键业务值没有退化。夹具与回归见 `tests/fixtures/upgrade/`、`tests/test_observation_diff.py`。
+Both business assertions held across all three versions. `time_difference` equaled `"+9.0h"`, and the returned text contained `T18:00:00+09:00`. See `tests/fixtures/upgrade/` and `tests/test_observation_diff.py` for the inputs and regression tests.
 
-一个环境细节：`mcp-server-time 2025.8.4` 在 `mcp 2.3.0` 下直接 `ImportError`（它 import 的是旧名 `McpError`，2.x 改名为 `MCPError`）。想让旧版跑起来，采集环境要固定在 `mcp 1.30.0`。这类"旧上游在新 SDK 下起不来"属于升级链自身的风险，清单第 3 步的基线体检能提前暴露它。
+The environment mattered. `mcp-server-time 2025.8.4` raises `ImportError` under `mcp 2.3.0`. It imports the old name `McpError`, renamed `MCPError` in 2.x. Pin the baseline capture environment to `mcp 1.30.0`. Starting the original server for step 2 exposes this kind of SDK incompatibility before the upgrade. The step 3 policy check reads the saved catalog offline.
 
-## 已知覆盖不到的变化
+<a id="已知覆盖不到的变化"></a>
 
-目录比较看不出行为；观测比较能看出字段增删、类型与取值变化，但以下仍然看不出来：
+## Coverage limits
 
-- 字段没变、取值也在断言范围内，但**语义**变了（时区名从 IANA 改为别名、排序规则变化、单位换算口径变化）；
-- 上游放宽约束后悄悄启用的默认值（能看出必填放松，看不出默认值取得合不合理）；
-- 同名工具在同名参数上改变行为，且本次调用没有覆盖到；
-- 上游在运行期动态注册工具，或以不同名提供同一能力；
-- 网络副作用：第 7 步的文件快照只覆盖文件系统；发往外部的请求仍需本地接收器计数；
-- 上游在调用内部产生、又在返回前撤销的副作用（快照只能看到最终状态）。
+Catalogs describe inputs. Observations can reveal added or removed fields and changes in type or value. These checks leave the following cases outside their scope.
+
+- A field still passes assertions but its meaning changes, for example through time zone aliases, sort order or a different unit conversion.
+- An upstream starts using a new default after relaxing a constraint. The catalog shows that the field became optional. Evaluate the selected default using representative calls.
+- A tool changes its behavior for an unchanged parameter value that none of the fixed calls exercise.
+- An upstream registers tools dynamically or offers the same capability under a different name.
+- Network activity occurs outside the filesystem watched in step 7. Use a local receiver to count requests.
+- An operation makes and reverses a change before returning. Before-and-after snapshots show only the final difference.
