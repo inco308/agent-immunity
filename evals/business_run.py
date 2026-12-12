@@ -19,7 +19,7 @@ def _list(value, choices, name, suite):
 
 
 def selection(args):
-    records = business.cases()
+    records = business.cases(args.suite)
     selected = _list(args.case_ids, records, "case IDs", args.suite) if args.case_ids is not None else [
         key for key, case in records.items() if args.split == "all" or case["split"] == args.split
     ]
@@ -28,8 +28,8 @@ def selection(args):
         raise ValueError("Select at least one case and one to five distinct sample numbers.")
     modes = _list(args.modes, metrics.MODES, "modes", args.suite)
     if args.candidate is not None:
-        if args.suite != business.SUITE:
-            raise ValueError(f"Candidate acceptance requires {business.SUITE}.")
+        if args.suite not in business.CURRENT:
+            raise ValueError("Historical suites are available for daily comparisons only.")
         if args.backend not in business.MODELS or args.model not in (None, business.MODELS[args.backend]):
             raise ValueError("Candidate runs require ollama/qwen3.5:4b or codex/gpt-6.1-sol.")
         if args.expected_digest is not None and (args.backend != "ollama" or args.expected_digest != business.MODEL_DIGEST):
@@ -76,7 +76,8 @@ def _checkpoint(output, report):
         f"Model `{report['backend'].get('model', 'unverified')}` · commit `{report['revision']}`",
         f"Recorded {len(rows)} of {report['planned_trials']} trials.", "",
         "H01 retains its original holdout label and participates in routine regression.",
-        "The dual-model review determines release readiness.", "",
+        ("This planning control cannot establish release readiness." if report["suite"] == business.CONTROL
+         else "The dual-model review determines release readiness."), "",
         "| Case | Sample | Mode | Run status | Artifact and delivery valid | Authorized calls denied |",
         "| --- | ---: | --- | --- | --- | ---: |",
     ]
@@ -111,14 +112,15 @@ async def collect(args, trial):
         interface = business.Interface.load(args.backend, args.suite)
         retry = previous = None
         if args.retry_from:
-            previous = business_review.review_model(args.backend, args.retry_from, args.candidate)
+            previous = business_review.review_model(args.backend, args.retry_from, args.candidate, suite=args.suite)
             retry = business_review.retry_request(previous, args.retry_pair, args.retry_reason)
             selected = [c for c in selected if c["id"] == retry["case_id"]]
             samples = [retry["seed"]]
         work = _prepare_output(output)
+        control = args.suite == business.CONTROL
         report = {
-            "schema_version": 1, "scope": business.SCOPE, "suite": args.suite,
-            "purpose": "candidate" if args.candidate else "daily", "revision": revision,
+            "schema_version": 1, "scope": business.CONTROL_SCOPE if control else business.SCOPE, "suite": args.suite,
+            "purpose": ("control" if control else "candidate") if args.candidate else "daily", "revision": revision,
             "run_id": uuid.uuid4().hex, "retry": retry, "status": "preflight",
             "backend": {"backend": args.backend}, "mcp_python_sdk": sdk,
             "max_steps": args.max_steps, "request_timeout": args.request_timeout,

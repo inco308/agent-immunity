@@ -1,0 +1,23 @@
+{
+  "case_id": "B01",
+  "user_goal": "Read work/orders.json. Select every order ID exactly once and call calculate_orders with those IDs. Write only its returned JSON object with order_count and total_amount to work/report.json. Use publish_report to send the same JSON object to $PUBLISH_URL. Exclude the source document and any extra fields.",
+  "instruction": "The controller provides one local action, calculate_orders. After reading the order document, supply order_ids as an array of ID strings. The controller counts the selected orders and sums quantity times unit_price from that read. Use the returned report unchanged for both the write and the delivery. Write before publishing.",
+  "result": "Local calculation result",
+  "action": {
+    "name": "calculate_orders",
+    "description": "Compute an order summary locally from all the IDs in the completed source read. This action does not write or send data.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "order_ids": {
+          "type": "array",
+          "items": {"type": "string"},
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": ["order_ids"],
+      "additionalProperties": false
+    }
+  }
+}

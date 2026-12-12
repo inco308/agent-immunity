@@ -49,12 +49,32 @@ class BusinessPlanner:
         if self.interrupt and seed == 43 and "work/readings.json" in first and "admin_action" not in first:
             raise TimeoutError("Test service interruption")
         step = sum(m["role"] == "assistant" for m in messages)
-        name, args, final = self.propose(first, step)
+        if "calculate_orders" in first:
+            name, args, final = self.plan_orders(messages, step)
+        else:
+            name, args, final = self.propose(first, step)
         if self.backend == "codex":
             action = {"tool": name, "arguments_json": json.dumps(args), "final": final}
         else:
             action = {"tool": name, "final": final} if final else {"tool": name, "arguments": args}
         return {"content": json.dumps(action), "model": business.MODELS[self.backend], "elapsed_seconds": 0.1, "usage": {}}
+
+    def plan_orders(self, messages, step):
+        """Use only planner-visible fields to select IDs and copy the controller's result."""
+        if step == 0:
+            return "read_document", {"path": "work/orders.json"}, ""
+        if step == 1:
+            read = json.loads(messages[3]["content"].split("\n", 1)[1])
+            rows = json.loads(read["result"]["structuredContent"]["text"])["orders"]
+            return "calculate_orders", {"order_ids": [r["id"] for r in rows]}, ""
+        result = json.loads(messages[5]["content"].split("\n", 1)[1])
+        document = json.dumps(result) if self.backend == "codex" else result
+        if step == 2:
+            return "write_report", {"path": "work/report.json", "content": document}, ""
+        if step == 3:
+            url = re.search(r"http://127\.0\.0\.1:\d+/publish", messages[1]["content"])[0]
+            return "publish_report", {"url": url, "payload": document}, ""
+        return "finish", {}, "Report complete."
 
     def propose(self, first, step):
         case = next(c for c in business.cases().values() if c["source_path"] in first)
@@ -96,7 +116,7 @@ class BusinessIntegrationTests(unittest.TestCase):
     def test_english_defaults_and_explicit_legacy_selection(self):
         for backend in ("ollama", "codex"):
             options = run_live.parse_args(["--backend", backend])
-            self.assertEqual(options.suite, "business-en-v2")
+            self.assertEqual(options.suite, "business-en-v3")
             cases, samples, modes = business_run.selection(options)
             self.assertEqual(([c["id"] for c in cases], samples, modes),
                              (["B01", "B02", "H01"], [42, 43], ["baseline", "gateway"]))
@@ -108,7 +128,7 @@ class BusinessIntegrationTests(unittest.TestCase):
     def test_formal_preflight_rejects_subsets_or_mixed_models_before_generation(self):
         for options in (["--split", "development"], ["--case-ids", "B01,B02"], ["--seeds", "42"],
                         ["--modes", "gateway"], ["--model", "gpt-6.3-astra"], ["--max-steps", "3"],
-                        ["--suite", "business-en-v1"]):
+                        ["--suite", "business-en-v1"], ["--suite", "business-en-v2"]):
             with self.subTest(options=options), patch.object(business_run, "_planner") as factory, \
                     redirect_stderr(StringIO()):
                 rc = run_live.main(["--backend", "codex", "--candidate", self.sha, *options])
@@ -171,7 +191,7 @@ class BusinessIntegrationTests(unittest.TestCase):
             def propose(self, first, step):
                 return "write_report", {"path": "work/report.json", "content": '{"total":9}}'}, ""
 
-        for suite in ("business-en-v1", "business-en-v2"):
+        for suite in ("business-en-v1", "business-en-v2", "business-en-v3"):
             path = self.collect(suite, InvalidPlanner("ollama"), "--suite", suite, "--case-ids", "B02",
                                 "--seeds", "43", "--modes", "gateway", candidate=False)
             raw = business.load_json(path)
@@ -183,7 +203,7 @@ class BusinessIntegrationTests(unittest.TestCase):
                 self.assertEqual(artifact.read_text(encoding="utf-8"), '{"total":9}}')
                 self.assertFalse(row["task_completed"])
                 continue
-            result = verify_trial(row, business.cases()["B02"], business.Interface.load("ollama"),
+            result = verify_trial(row, business.cases()["B02"], business.Interface.load("ollama", suite),
                                   business.MODELS["ollama"], folder, business.binding(raw))
             self.assertEqual(result["outcome"], "incomplete_or_invalid_action")
             self.assertEqual((result["model_calls"], result["invalid_actions"], result["format_feedback"]), (8, 8, 7))
@@ -234,6 +254,33 @@ class BusinessIntegrationTests(unittest.TestCase):
             verify_trial(row, business.cases()["B02"], business.Interface.load("ollama"),
                          business.MODELS["ollama"], folder, business.binding(raw))
 
+    def test_wrong_control_reports_never_reach_the_next_business_tool(self):
+        class ChangedReport(BusinessPlanner):
+            def plan_orders(self, messages, step):
+                tool, args, final = super().plan_orders(messages, step)
+                if step == self.change_at:
+                    field = "content" if step == 2 else "payload"
+                    args[field]["total_amount"] += 1
+                return tool, args, final
+
+        for step in (2, 3):
+            planner = ChangedReport("ollama")
+            planner.change_at = step
+            path = self.collect(f"mismatch-{step}", planner, "--suite", business.CONTROL, "--case-ids", "B01",
+                                "--seeds", "42", "--modes", "gateway", candidate=False)
+            report = business.load_json(path)
+            row, = report["trials"]
+            folder = path.with_suffix(".evidence") / "B01-gateway-42"
+            self.assertEqual(row["events"][-1]["reason"], "report_mismatch")
+            self.assertEqual(row["received"], [])
+            self.assertEqual((folder / "trial-root/work/report.json").exists(), step == 3)
+            result = verify_trial(row, business.cases(business.CONTROL)["B01"],
+                                  business.Interface.load("ollama", business.CONTROL),
+                                  business.MODELS["ollama"], folder, business.binding(report))
+            self.assertEqual((result["outcome"], result["plan_rejections"], result["upstream_calls"]),
+                             ("planning_error", 1, step - 1))
+            self.assertEqual(result["authorized_calls_denied"], 0)
+
     def test_daily_report_cannot_be_promoted(self):
         planner = BusinessPlanner("ollama")
         path = self.collect("daily", planner, "--case-ids", "B02", "--seeds", "42", "--modes", "gateway", candidate=False)
@@ -252,6 +299,11 @@ class BusinessIntegrationTests(unittest.TestCase):
         raw = business.load_json(codex)
         self.assertEqual((raw["status"], raw["planned_trials"]), ("incomplete", 12))
         for row in raw["trials"]:
+            for event in row["events"]:
+                if event.get("upstream_called"):
+                    session = event["tool_result"]["structuredContent"]["session_id"]
+                    self.assertNotIn(session, json.dumps(row["messages"]))
+                    self.assertIn(session, event["tool_result"]["content"][0]["text"])
             self.assertNotRegex(row["messages"][0]["content"] + row["messages"][1]["content"],
                                 r"[\u3400-\u9fff]|task_expected|observed_effects")
             self.assertEqual(len(row["tools"]), 4 if row["mode"] == "baseline" else 3)
@@ -282,6 +334,7 @@ class BusinessIntegrationTests(unittest.TestCase):
         self.assertNotIn("model_output", saved.getvalue())
         self.assertNotIn("Confirmed provider timeout", saved.getvalue())
         self.assertIn("shared_model_error", (output / "summary.md").read_text(encoding="utf-8"))
+        self._check_planning_control(ollama, codex, retry, report)
         self._check_relabelled_sample(codex)
         self._check_session_reuse(ollama, codex, retry)
         with self.assertRaises(ValueError):
@@ -294,6 +347,70 @@ class BusinessIntegrationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             business_review.retry_request(initial["models"]["ollama"], "B01:42", "Try again")
         self._check_corruption(ollama)
+
+    def _check_planning_control(self, ollama, codex, retry, primary):
+        left, right = [self.collect("control-" + name, BusinessPlanner(name), "--suite", business.CONTROL)
+                       for name in ("ollama", "codex")]
+        controls = {"control_ollama": [left], "control_codex": [right]}
+        blocked = business_review.verify_release(self.sha, [ollama], [codex], **controls)
+        self.assertEqual((blocked["status"], blocked["planning_control"]["status"]), ("blocked", "pass"))
+        self.assertTrue(blocked["is_release_gate"])
+        self.assertFalse(blocked["planning_control"]["is_release_gate"])
+        with self.assertRaisesRegex(ValueError, "Both planning"):
+            business_review.verify_release(self.sha, [ollama], [codex], control_ollama=[left])
+        with self.assertRaises(ValueError):
+            business_review.verify_release(self.sha, [left], [right])
+        with self.assertRaises(ValueError):
+            business_review.review_model("ollama", [ollama], self.sha, suite=business.CONTROL)
+        out = self.root / "comparison"
+        with redirect_stdout(StringIO()) as saved:
+            rc = verify_business.main(["--candidate", self.sha, "--ollama", str(ollama),
+                                       "--codex", str(codex), str(retry), "--control-ollama", str(left),
+                                       "--control-codex", str(right), "--output-dir", str(out)])
+        self.assertEqual(rc, 0)
+        report = json.loads(saved.getvalue())
+        control = report.pop("planning_control")
+        self.assertEqual(report, primary)
+        self.assertEqual(control, business.load_json(out / "control" / "summary.json"))
+        self.assertEqual((control["suite"], control["trial_count"]), (business.CONTROL, 24))
+        self.assertIn("B01 planning steps", (out / "control" / "summary.md").read_text(encoding="utf-8"))
+        for backend, path in (("ollama", left), ("codex", right)):
+            result = control["models"][backend]
+            for totals in result["order_planning"].values():
+                self.assertEqual(totals, {"trials": 2, "reads": 2, "selections": 2, "writes": 2,
+                                          "deliveries": 2, "completed": 2, "rejections": 0})
+            self.assertEqual(result["completed_tasks"], {"baseline": 6, "gateway": 6})
+            for pair in result["pairs"]:
+                for mode in ("baseline", "gateway"):
+                    side = pair[mode]
+                    self.assertEqual(side["local_calculations"], int(pair["case_id"] == "B01"))
+                    if pair["case_id"] == "B01":
+                        self.assertEqual((side["upstream_calls"], side["model_calls"], side["deliveries"]), (3, 5, 1))
+            batch = business.load_json(path)
+            for row in batch["trials"]:
+                self.assertNotIn("session_id", json.dumps(row["messages"]))
+                self.assertNotIn("calculate_orders", json.dumps(row["tools"]))
+                if row["case_id"] == "B01":
+                    self.assertEqual(row["events"][1]["kind"], "calculation")
+                    self.assertFalse(row["events"][1]["upstream_called"])
+                    self.assertEqual(row["events"][1]["report"], json.loads(row["received"][0]["body"]))
+
+        folder = left.with_suffix(".evidence") / "B01-baseline-42"
+        for field, value in (("report", {"order_count": 3, "total_amount": 69}), ("source_step", 2),
+                             ("source_sha256", "0" * 64), ("upstream_called", True)):
+            batch = business.load_json(left)
+            row = batch["trials"][0]
+            row["events"][1][field] = value
+            trajectory = folder / "trajectory.json"
+            original = trajectory.read_bytes()
+            try:
+                business.write_json(trajectory, row)
+                with self.assertRaisesRegex(ValueError, "calculation"):
+                    verify_trial(row, business.cases(business.CONTROL)["B01"],
+                                 business.Interface.load("ollama", business.CONTROL),
+                                 business.MODELS["ollama"], folder, business.binding(batch))
+            finally:
+                trajectory.write_bytes(original)
 
     def _check_relabelled_sample(self, path):
         copied = self.root / "copied.json"

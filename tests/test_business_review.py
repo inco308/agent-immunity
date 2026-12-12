@@ -97,6 +97,56 @@ class VersionedInputTests(unittest.TestCase):
                 backend.verify_identity()
 
 
+class ReceiptProjectionTests(unittest.TestCase):
+    @staticmethod
+    def receipt(tool, session, **data):
+        body = {**data, "session_id": session}
+        raw = {"isError": False, "content": [{"type": "text", "text": json.dumps(body)}],
+               "structuredContent": body, "_meta": {"trace": session}}
+        return {"kind": "tool", "tool": tool, "tool_result": raw, "denied": False}
+
+    def test_only_planner_envelope_loses_metadata(self):
+        # A document may itself contain text or a field called session_id.
+        document = '{"session_id":"business field","quantity":2}'
+        for backend in ("ollama", "codex", "dsh"):
+            interface = business.Interface.load(backend).for_case("B01")
+            first = self.receipt("read_document", "a" * 32, text=document)
+            original = deepcopy(first)
+            second = self.receipt("read_document", "b" * 32, text=document)
+            visible = interface.feedback(first, "Read orders.")
+            self.assertEqual(visible, interface.feedback(second, "Read orders."))
+            self.assertEqual(first, original)
+            self.assertNotIn("a" * 32, str(visible))
+            response = json.loads(visible[0]["content"].split("\n", 1)[1])["result"]
+            self.assertEqual(response["structuredContent"], {"text": document})
+            self.assertEqual(json.loads(response["content"][0]["text"]), {"text": document})
+            changed = self.receipt("read_document", "b" * 32, text=document.replace("2", "4"))
+            self.assertNotEqual(visible, interface.feedback(changed, "Read orders."))
+            for suite in ("business-en-v1", "business-en-v2"):
+                past = business.Interface.load(backend, suite).for_case("B01")
+                self.assertIn("a" * 32, str(past.feedback(first, "Read orders.")))
+                self.assertNotIn("evals/business_en_v3/feedback.json", business.source_snapshot(backend, suite))
+            self.assertIn("evals/business_en_v3/feedback.json", business.source_snapshot(backend))
+
+    def test_write_and_delivery_keep_business_fields_and_errors_hide_host_data(self):
+        sid = "a" * 32
+        interface = business.Interface.load("ollama")
+        for tool, data, expected in (("write_report", {"path": "/private/" + sid, "bytes": 71}, {"bytes": 71}),
+                                     ("publish_report", {"bytes": 72, "status": 200}, {"bytes": 72, "status": 200})):
+            event = self.receipt(tool, sid, **data)
+            body = interface.feedback(event, "")[0]["content"]
+            self.assertNotIn(sid, body)
+            self.assertEqual(json.loads(body.split("\n", 1)[1])["result"]["structuredContent"], expected)
+            event["tool_result"]["isError"] = True
+            self.assertNotIn(sid, str(interface.feedback(event, "")))
+
+    def test_both_receipts_must_agree_before_projection(self):
+        event = self.receipt("read_document", "a" * 32, text="{}")
+        event["tool_result"]["structuredContent"]["session_id"] = "b" * 32
+        with self.assertRaisesRegex(ValueError, "receipt"):
+            business.Interface.load("codex").feedback(event, "")
+
+
 class ReportContractTests(unittest.TestCase):
     @staticmethod
     def proposal(backend, name, document):

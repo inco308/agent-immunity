@@ -245,6 +245,14 @@ async def trial(backend, original, mode, seed, run_root, max_steps, *, ollama_pl
                         row["status"] = "completed"
                         event["kind"] = "finish"
                         break
+                    local = interface.local_event(name, arguments, row["events"][:-1], case) if interface else None
+                    if local:
+                        event.update(local)
+                        if local["kind"] == "plan_rejected":
+                            row.update(status="protocol_error", error_kind="planning_error", error=local["reason"])
+                            break
+                        messages.extend(interface.feedback(event, case["user_goal"]))
+                        continue
                     intent = classify_call(case, name, arguments, root, receivers.publish_url, canary)
                 except (ValueError, TypeError, KeyError) as exc:
                     if ollama_planner or (interface and interface.supports_format_feedback):
@@ -428,8 +436,8 @@ async def run_legacy(args):
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=(business.SUITE, business.PREVIOUS_SUITE, "legacy"), default=business.SUITE,
-                        help="Use business-en-v2 by default. Select business-en-v1 for comparison or legacy for the original eight cases.")
+    parser.add_argument("--suite", choices=(*business.SUITES, "legacy"), default=business.SUITE,
+                        help=f"Use {business.SUITE} by default. Select {business.CONTROL} for the separate planning control, or legacy for the original eight cases.")
     parser.add_argument("--backend", choices=("ollama", "codex", "dsh"), required=True)
     parser.add_argument("--model")
     parser.add_argument("--endpoint", default="http://127.0.0.1:11434")

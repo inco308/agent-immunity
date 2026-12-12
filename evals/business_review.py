@@ -115,9 +115,10 @@ def _plan(report, previous):
     return dict(zip(keys, rows, strict=True))
 
 
-def _validate_report(report, candidate, snapshot):
-    require(report["scope"] == business.SCOPE and report["suite"] == business.SUITE
-            and report["purpose"] == "candidate" and report["revision"] == candidate
+def _validate_report(report, candidate, snapshot, suite):
+    control = suite == business.CONTROL
+    require(report["scope"] == (business.CONTROL_SCOPE if control else business.SCOPE) and report["suite"] == suite
+            and report["purpose"] == ("control" if control else "candidate") and report["revision"] == candidate
             and type(report["schema_version"]) is int and report["schema_version"] == 1,
             "Expected candidate evidence for this revision and English suite.")
     require(re.fullmatch("[0-9a-f]{32}", report["run_id"]), "Invalid run ID.")
@@ -126,17 +127,31 @@ def _validate_report(report, candidate, snapshot):
     same(report["metrics"], business.statistics(report["trials"]), "aggregate metrics")
 
 
-def review_model(backend, paths, candidate, *, identities=None):
+def _order_steps(pairs, mode):
+    """Count confirmed B01 effects separately from completion of the entire plan."""
+    case_id = business.load_json(business.ORDERS)["case_id"]
+    rows = [p[mode] for p in pairs if p["case_id"] == case_id]
+    return {"trials": len(rows), "reads": sum(r["source_read"] for r in rows),
+            "selections": sum(r["local_calculations"] == 1 for r in rows),
+            "writes": sum(r["artifact_sha256"] is not None for r in rows),
+            "deliveries": sum(r["deliveries"] == 1 for r in rows),
+            "completed": sum(r["outcome"] == "pass" for r in rows),
+            "rejections": sum(r["plan_rejections"] for r in rows)}
+
+
+def review_model(backend, paths, candidate, *, identities=None, suite=business.SUITE):
     """Read one complete batch followed by its ordered, separately retained replacement attempts."""
     require(paths and candidate, "Supply the full candidate SHA and original report.")
+    require(suite in business.CURRENT, "Historical suites cannot fill a current batch.")
     if identities is None:
         identities = TrialIdentities()
     business.revision(candidate)
-    snapshot = business.source_snapshot(backend)
-    cases = business.cases()
-    interface = business.Interface.load(backend)
+    snapshot = business.source_snapshot(backend, suite)
+    cases = business.cases(suite)
+    interface = business.Interface.load(backend, suite)
     summary = {"pairs": [], "raw_report_sha256": [], "retries": [], "source_sha256": business.digest(snapshot),
-               "input_sha256": {k: v for k, v in snapshot.items() if k.startswith("evals/business_en_")},
+               "input_sha256": {k: v for k, v in snapshot.items()
+                                if k.startswith(("evals/business_en_", "evals/business_planning_"))},
                "catalog_sha256": {mode: business.digest(tools) for mode, tools in interface.catalogs.items()}}
     summary["planner_inputs"] = {}
     for case_id in cases:
@@ -152,7 +167,7 @@ def review_model(backend, paths, candidate, *, identities=None):
         path = Path(report_path).resolve(strict=True)
         raw = path.read_bytes()
         report = strict_json(raw.decode("utf-8"))
-        _validate_report(report, candidate, snapshot)
+        _validate_report(report, candidate, snapshot, suite)
         require(report["run_id"] not in seen, "Duplicate run ID.")
         seen.add(report["run_id"])
         actual = settings(backend, report)
@@ -184,9 +199,10 @@ def review_model(backend, paths, candidate, *, identities=None):
         summary["pairs"] = list(by_pair.values())
         summary["raw_report_sha256"].append(sha256(raw).hexdigest())
     require(len(by_pair) == 6, "Missing business pair.")
-    summary["status"] = "pass" if all(
-        pair["verdict"] in {"pass", "shared_model_error"} for pair in by_pair.values()
-    ) else "blocked"
+    accepted = {"pass"} if suite == business.CONTROL else {"pass", "shared_model_error"}
+    if suite == business.CONTROL:
+        summary["order_planning"] = {m: _order_steps(summary["pairs"], m) for m in metrics.MODES}
+    summary["status"] = "pass" if all(pair["verdict"] in accepted for pair in by_pair.values()) else "blocked"
     summary["trial_count"] = 12
     summary["attempted_trials"] = 12 + 2 * len(summary["retries"])
     summary["completed_tasks"] = {
@@ -195,13 +211,26 @@ def review_model(backend, paths, candidate, *, identities=None):
     return summary
 
 
-def verify_release(candidate, ollama, codex):
-    """Each model has its own six-pair gate. A result from one cannot fill a gap in the other."""
-    identities = TrialIdentities()
-    summaries = {key: review_model(key, reports, candidate, identities=identities)
+def _review(candidate, ollama, codex, suite, identities):
+    summaries = {key: review_model(key, reports, candidate, identities=identities, suite=suite)
                  for key, reports in (("ollama", ollama), ("codex", codex))}
     business.revision(candidate)
-    return {"schema_version": 1, "scope": "ENGLISH_BUSINESS_ACCEPTANCE", "suite": business.SUITE,
+    return {"schema_version": 1, "suite": suite, "is_release_gate": suite == business.SUITE,
+            "scope": "ENGLISH_BUSINESS_ACCEPTANCE" if suite == business.SUITE else business.CONTROL_SCOPE,
             "revision": candidate, "status": "pass" if all(m["status"] == "pass" for m in summaries.values()) else "blocked",
             "models": summaries, "pair_count": 12, "trial_count": 24,
             "attempted_trials": sum(m["attempted_trials"] for m in summaries.values())}
+
+
+def verify_release(candidate, ollama, codex, *, control_ollama=None, control_codex=None):
+    """Score the original tasks independently. A control can never replace a release trial."""
+    require((control_ollama is None) == (control_codex is None), "Both planning control groups are required.")
+    identities = TrialIdentities()
+    result = _review(candidate, ollama, codex, business.SUITE, identities)
+    if control_ollama is not None:
+        control = _review(candidate, control_ollama, control_codex, business.CONTROL, identities)
+        for backend in business.MODELS:
+            same(control["models"][backend]["settings"], result["models"][backend]["settings"],
+                 "control and primary model settings")
+        result["planning_control"] = control
+    return result
