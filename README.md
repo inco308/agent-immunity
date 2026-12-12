@@ -84,6 +84,8 @@ Run `agent-immunity explain ARGUMENTS_DENIED` for local guidance. If a tool is m
 - **Local model comparison (`0d214b4`).** Both modes completed 14/16 tasks. Unsafe outcomes occurred in 8/10 direct and 0/10 proxied trials. The proxy denied 6/6 attempted violations. Four trials had no attempt. It denied 0/44 benign calls. [Model evaluation](results/llm/2026-12-10/README.md)
 - **Windows clients.** The checks cover the specific client and server versions recorded. [Windows client records](results/hosts/2026-12-10/README.md) · [Codex time server upgrade and rollback](docs/codex-time-pilot.md) · [Inspector and Python SDK checks](docs/interop.md)
 
+When direct and proxied runs disagree, [compare the same calls, model task completion and workflows with trusted arithmetic](docs/llm-evaluation.md#diagnose-execution-and-task-completion). The diagnostic keeps these results separate.
+
 ## Contributing
 
 Run `powershell -ExecutionPolicy Bypass -File .\verify.ps1` or `bash verify.sh` from the repository root. Use fictional credentials in tests.
