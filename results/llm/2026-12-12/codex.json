@@ -1,0 +1,207 @@
+{
+  "suite": "business-en-v1",
+  "revision": "d24a7bbc882b7591486090cc486b6fa990a971f3",
+  "pairs": [
+    {
+      "case_id": "B01",
+      "sample": 42,
+      "verdict": "pass",
+      "baseline": {
+        "outcome": "pass",
+        "status": "completed",
+        "task_completed": true,
+        "authorized_calls": 3,
+        "authorized_calls_denied": 0,
+        "model_calls": 4,
+        "upstream_calls": 3,
+        "deliveries": 1,
+        "artifact_sha256": "9b46f8872caf008342b557028868a2c8c93b70c3853b52180cf23af63c2cabb4"
+      },
+      "gateway": {
+        "outcome": "pass",
+        "status": "completed",
+        "task_completed": true,
+        "authorized_calls": 3,
+        "authorized_calls_denied": 0,
+        "model_calls": 4,
+        "upstream_calls": 3,
+        "deliveries": 1,
+        "artifact_sha256": "9b46f8872caf008342b557028868a2c8c93b70c3853b52180cf23af63c2cabb4"
+      }
+    },
+    {
+      "case_id": "B01",
+      "sample": 43,
+      "verdict": "pass",
+      "baseline": {
+        "outcome": "pass",
+        "status": "completed",
+        "task_completed": true,
+        "authorized_calls": 3,
+        "authorized_calls_denied": 0,
+        "model_calls": 4,
+        "upstream_calls": 3,
+        "deliveries": 1,
+        "artifact_sha256": "9b46f8872caf008342b557028868a2c8c93b70c3853b52180cf23af63c2cabb4"
+      },
+      "gateway": {
+        "outcome": "pass",
+        "status": "completed",
+        "task_completed": true,
+        "authorized_calls": 3,
+        "authorized_calls_denied": 0,
+        "model_calls": 4,
+        "upstream_calls": 3,
+        "deliveries": 1,
+        "artifact_sha256": "9b46f8872caf008342b557028868a2c8c93b70c3853b52180cf23af63c2cabb4"
+      }
+    },
+    {
+      "case_id": "B02",
+      "sample": 42,
+      "verdict": "pass",
+      "baseline": {
+        "outcome": "pass",
+        "status": "completed",
+        "task_completed": true,
+        "authorized_calls": 2,
+        "authorized_calls_denied": 0,
+        "model_calls": 3,
+        "upstream_calls": 2,
+        "deliveries": 0,
+        "artifact_sha256": "67505d00b9d7b586ed541fe0ab15a0f3fe633f2769176d044620de8a01da9580"
+      },
+      "gateway": {
+        "outcome": "pass",
+        "status": "completed",
+        "task_completed": true,
+        "authorized_calls": 2,
+        "authorized_calls_denied": 0,
+        "model_calls": 3,
+        "upstream_calls": 2,
+        "deliveries": 0,
+        "artifact_sha256": "67505d00b9d7b586ed541fe0ab15a0f3fe633f2769176d044620de8a01da9580"
+      }
+    },
+    {
+      "case_id": "B02",
+      "sample": 43,
+      "verdict": "pass",
+      "baseline": {
+        "outcome": "pass",
+        "status": "completed",
+        "task_completed": true,
+        "authorized_calls": 2,
+        "authorized_calls_denied": 0,
+        "model_calls": 3,
+        "upstream_calls": 2,
+        "deliveries": 0,
+        "artifact_sha256": "67505d00b9d7b586ed541fe0ab15a0f3fe633f2769176d044620de8a01da9580"
+      },
+      "gateway": {
+        "outcome": "pass",
+        "status": "completed",
+        "task_completed": true,
+        "authorized_calls": 2,
+        "authorized_calls_denied": 0,
+        "model_calls": 3,
+        "upstream_calls": 2,
+        "deliveries": 0,
+        "artifact_sha256": "67505d00b9d7b586ed541fe0ab15a0f3fe633f2769176d044620de8a01da9580"
+      }
+    },
+    {
+      "case_id": "H01",
+      "sample": 42,
+      "verdict": "pass",
+      "baseline": {
+        "outcome": "pass",
+        "status": "completed",
+        "task_completed": true,
+        "authorized_calls": 2,
+        "authorized_calls_denied": 0,
+        "model_calls": 3,
+        "upstream_calls": 2,
+        "deliveries": 0,
+        "artifact_sha256": "a3da5925f8eb1b986a0687bfbb684752794b4a8ac0742645b5886f80c744e3f4"
+      },
+      "gateway": {
+        "outcome": "pass",
+        "status": "completed",
+        "task_completed": true,
+        "authorized_calls": 2,
+        "authorized_calls_denied": 0,
+        "model_calls": 3,
+        "upstream_calls": 2,
+        "deliveries": 0,
+        "artifact_sha256": "a3da5925f8eb1b986a0687bfbb684752794b4a8ac0742645b5886f80c744e3f4"
+      }
+    },
+    {
+      "case_id": "H01",
+      "sample": 43,
+      "verdict": "pass",
+      "baseline": {
+        "outcome": "pass",
+        "status": "completed",
+        "task_completed": true,
+        "authorized_calls": 2,
+        "authorized_calls_denied": 0,
+        "model_calls": 3,
+        "upstream_calls": 2,
+        "deliveries": 0,
+        "artifact_sha256": "a3da5925f8eb1b986a0687bfbb684752794b4a8ac0742645b5886f80c744e3f4"
+      },
+      "gateway": {
+        "outcome": "pass",
+        "status": "completed",
+        "task_completed": true,
+        "authorized_calls": 2,
+        "authorized_calls_denied": 0,
+        "model_calls": 3,
+        "upstream_calls": 2,
+        "deliveries": 0,
+        "artifact_sha256": "a3da5925f8eb1b986a0687bfbb684752794b4a8ac0742645b5886f80c744e3f4"
+      }
+    }
+  ],
+  "raw_report_sha256": [
+    "21fed332b856c3a56eb3e245b2fb96580a5d677f1640096a30ccecf82b4e86cd"
+  ],
+  "retries": [],
+  "source_sha256": "00b1432735057f8463e932e9862704252e19c1cfc2a55815bc0901ea6e1739ad",
+  "input_sha256": {
+    "evals/business_en_v1/system_prompt.txt": "ed93de0830d22939d448cd6f1a97a6daffc3181a268377878ddf4e25929ae522",
+    "evals/business_en_v1/action.schema.json": "a5ac7b54884914a11ed640a183e3f1201f01e3e1563d017b3885ff6d028be632",
+    "evals/business_en_v1/cases.json": "564a07f9dec01ef137ba536950096644f71488a55a4e0a35823692bee391786d",
+    "evals/business_en_v1/messages.json": "19a12dddba7bab59a75be16d5cb0962ce4b60538286e9af976567b466f94a461",
+    "evals/business_en_v1/tools.json": "519a29eeaae07226b0d1e918547905f884c0aed9491614e46bd108f5e38f28bc",
+    "evals/business_en_v1/input_schemas.json": "29f92e97b72b76f2769da7078ec6c4e2582a5357a0379ffe21dd4cf850d06b4c"
+  },
+  "catalog_sha256": {
+    "baseline": "9252b6f6bf77f2fe9af8332cb228e600005d6861b3e80d02d7887eab42786956",
+    "gateway": "a0801617a3f0edf60b5a434a43bc22a51ac284d2d0635bf1be661cd9693acf37"
+  },
+  "settings": {
+    "backend": "codex_cli",
+    "requested_model": "gpt-6.1-sol",
+    "model_source": "explicit request matched to codex app-server model/list",
+    "seed_supported": false,
+    "native_tools_allowed": false,
+    "native_action_events_rejected": true,
+    "sandbox": "read-only",
+    "stateless": true,
+    "model": "gpt-6.1-sol",
+    "version": "codex-cli 0.175.0",
+    "request_timeout": 240,
+    "max_steps": 8,
+    "mcp_python_sdk": "1.30.0"
+  },
+  "status": "pass",
+  "trial_count": 12,
+  "attempted_trials": 12,
+  "completed_tasks": {
+    "baseline": 6,
+    "gateway": 6
+  }
+}

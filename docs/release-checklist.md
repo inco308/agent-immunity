@@ -20,6 +20,8 @@ Use the matching source checkout when reviewing the candidate. The [merge review
 
 ## Evidence to review
 
+The [2026-12-12 review of `d24a7bb`](../results/llm/2026-12-12/README.md) returned `blocked` with three unresolved Qwen pairs. Keep that verdict with the original evidence. A change to the product or evaluation inputs requires fresh evidence for the affected comparisons on a newly frozen candidate.
+
 | Evidence | Scope | Review |
 | --- | --- | --- |
 | [CI](../.github/workflows/ci.yml) | Windows, Ubuntu and macOS, Python 3.10 through 3.14 | Check actual jobs for the target commit and record missing platforms or skips. |

@@ -1,0 +1,69 @@
+{
+  "scope": "CANDIDATE_ENGINEERING_CHECKS",
+  "revision": "d24a7bbc882b7591486090cc486b6fa990a971f3",
+  "workflows": {
+    "container-deployment": {
+      "run_id": 48942732728,
+      "event": "push",
+      "branch": "main",
+      "attempt": 1,
+      "conclusion": "success"
+    },
+    "codex-time-pilot": {
+      "run_id": 48942732578,
+      "event": "push",
+      "branch": "main",
+      "attempt": 1,
+      "conclusion": "success"
+    },
+    "verify": {
+      "run_id": 48942732622,
+      "event": "push",
+      "branch": "main",
+      "attempt": 1,
+      "conclusion": "success"
+    }
+  },
+  "job_count": 20,
+  "matrix_jobs": 15,
+  "independent_ci_installs": 30,
+  "ci_guide_checks": 120,
+  "distribution_artifact": {
+    "digest": "sha256:b4ceeae6ce4534bce0b04df7edcc516644eb513120c32ba8997b99c00b261863",
+    "expired": false,
+    "head": "d24a7bbc882b7591486090cc486b6fa990a971f3",
+    "id": 16603450531,
+    "name": "agent-immunity-dist",
+    "size_in_bytes": 232289
+  },
+  "archives": {
+    "agent_immunity-0.3.0-py3-none-any.whl": {
+      "sha256": "ac2db4ae59bd57d747cdf262aaa8e63b4b3fae5546b79e9cff5c22ef8b8b6a5c",
+      "git_members_equal": 35
+    },
+    "agent_immunity-0.3.0.tar.gz": {
+      "sha256": "b8307e6521158326ba0e1546654ed1264d8c9071d8cfa7fe9cf411599eafe6b5",
+      "git_members_equal": 35
+    }
+  },
+  "client_checks": {
+    "ubuntu": 18,
+    "windows": 18
+  },
+  "local_windows": {
+    "independent_ci_archive_installs": 2,
+    "bilingual_guide_checks": 8,
+    "live_upgrade_exit_codes": [
+      0,
+      2,
+      1,
+      1
+    ]
+  },
+  "time_upgrade_fields": [
+    "source.day_of_week",
+    "target.day_of_week"
+  ],
+  "host_config_restored": true,
+  "container_cleanup": true
+}
