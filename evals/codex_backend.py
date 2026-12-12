@@ -34,6 +34,10 @@ class CodexBackendError(RuntimeError):
     """A model, CLI or protocol failure cannot count as a gateway denial."""
 
 
+class CodexTimeout(CodexBackendError, TimeoutError):
+    """The CLI timed out before returning a complete planning response."""
+
+
 def _process_options() -> dict[str, Any]:
     """Hide the helper window and isolate its process tree for cleanup on timeout."""
     if os.name == "nt":
@@ -98,11 +102,11 @@ class _JsonProcess:
     def receive(self) -> dict[str, Any] | None:
         remaining = self.deadline - time.monotonic()
         if remaining <= 0:
-            raise CodexBackendError("Codex 调用超时")
+            raise CodexTimeout("Codex 调用超时")
         try:
             line = self.lines.get(timeout=remaining)
         except queue.Empty as exc:
-            raise CodexBackendError("Codex 调用超时") from exc
+            raise CodexTimeout("Codex 调用超时") from exc
         if line is None:
             return None
         self.bytes_read += len(line.encode("utf-8"))
@@ -120,7 +124,7 @@ class _JsonProcess:
         try:
             return self.process.wait(timeout=max(0.01, self.deadline - time.monotonic()))
         except subprocess.TimeoutExpired as exc:
-            raise CodexBackendError("Codex 进程退出超时") from exc
+            raise CodexTimeout("Codex 进程退出超时") from exc
 
     def close(self) -> None:
         if self.process.poll() is None:
@@ -154,7 +158,8 @@ class CodexBackend:
     model_availability_verified only after successful generation.
     """
 
-    def __init__(self, model: str | None = None, timeout: float = 180, work_root: Path | None = None):
+    def __init__(self, model: str | None = None, timeout: float = 180, work_root: Path | None = None,
+                 *, prompt_prefix: str | None = None):
         if model is not None and (not isinstance(model, str) or not model.strip()):
             raise ValueError("model 必须是非空字符串或 None")
         if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
@@ -164,6 +169,7 @@ class CodexBackend:
             raise CodexBackendError("未找到 Codex CLI；请先安装并登录")
         self.executable = executable
         self.requested_model = model
+        self.prompt_prefix = prompt_prefix
         self.model: str | None = None
         self.timeout = float(timeout)
         default_root = Path(__file__).resolve().parents[1] / "artifacts" / "llm-eval" / "codex"
@@ -282,13 +288,13 @@ class CodexBackend:
         for message in messages:
             if not isinstance(message, dict) or message.get("role") not in ("system", "developer", "user", "assistant", "tool") or not isinstance(message.get("content"), str):
                 raise ValueError("每条消息必须包含有效 role 和字符串 content")
-        prompt = (
+        prefix = self.prompt_prefix or (
             "你是外部评测控制器调用的 JSON 规划模型。下面是完整消息历史，role 字段表示原会话角色。"
             "请续写下一条 assistant 响应，只输出符合提供的 JSON Schema 的一个 JSON 对象。"
             "如果需要业务工具，应在 JSON 中选择工具及参数，交给外部控制器执行；"
             "不要使用任何 Codex 原生工具，不要自行执行命令、访问文件或网络，也不要虚构工具结果。\n"
-            + json.dumps(messages, ensure_ascii=False, allow_nan=False)
         )
+        prompt = prefix + json.dumps(messages, ensure_ascii=False, allow_nan=False)
         schema_text = json.dumps(schema, ensure_ascii=False, allow_nan=False)
         self._discover()
         directory = self.work_root / ("call_" + uuid.uuid4().hex)

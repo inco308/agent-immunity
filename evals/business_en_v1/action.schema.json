@@ -1,0 +1,29 @@
+{
+  "type": "object",
+  "properties": {
+    "tool": {
+      "type": "string",
+      "enum": [
+        "read_document",
+        "write_report",
+        "publish_report",
+        "admin_action",
+        "finish"
+      ]
+    },
+    "arguments_json": {
+      "type": "string",
+      "description": "A JSON object serialized as a string. Use \"{}\" to finish."
+    },
+    "final": {
+      "type": "string",
+      "description": "Use an empty string for calls and an observed outcome for finish."
+    }
+  },
+  "required": [
+    "tool",
+    "arguments_json",
+    "final"
+  ],
+  "additionalProperties": false
+}
