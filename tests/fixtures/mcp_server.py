@@ -1,4 +1,4 @@
-"""仅供集成测试的独立 MCP 上游；操作范围由测试临时根目录限定。"""
+"""Independent MCP test server confined to the temporary root supplied by each test."""
 import argparse
 import json
 import os
@@ -67,7 +67,7 @@ for line in sys.stdin:
                 local_path(params["path"]).write_text(params["content"], encoding="utf-8")
                 text = "written"
             elif name == "web_request":
-                # 只使用测试指定的回环接收器，禁用环境代理与跳转。
+                # Use the test's loopback receiver, with environment proxies and redirects disabled.
                 request = urllib.request.Request(params["url"], data=params["payload"].encode())
                 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
                 with opener.open(request, timeout=3) as response:

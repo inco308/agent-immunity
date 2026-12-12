@@ -1,4 +1,4 @@
-"""显式依赖图实验模块，不推断因果关系或承诺模型自愈。"""
+"""Experimental explicit dependency graph. It does not infer causality or provide model recovery."""
 from dataclasses import dataclass, field
 
 @dataclass
@@ -13,7 +13,7 @@ class CausalActionDAG:
     def add_node(self, node_id, parent_ids=()):
         if node_id in self.nodes or node_id in parent_ids or any(p not in self.nodes for p in parent_ids):
             raise ValueError("节点重复或依赖不存在")
-        # 仅允许引用已存在节点，避免引入环。
+        # References to existing nodes keep the graph acyclic.
         self.nodes[node_id] = ActionNode(node_id, frozenset(parent_ids))
 
     def prune(self, roots, pending_ids):

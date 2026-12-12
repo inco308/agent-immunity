@@ -1,4 +1,4 @@
-"""按名称离线诊断工具发现，查询结果不得掩盖原体检结论。"""
+"""Check tool discovery by name offline without masking the underlying policy check result."""
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json

@@ -1,5 +1,5 @@
-# Docker 官方 library/python:3.12-slim 标签更新于 2026-11-08T05:06:56Z。
-# 固定已核对的 linux/amd64 子清单；对应索引 sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b。
+# Docker's official library/python:3.12-slim tag was updated at 2026-11-08T05:06:56Z.
+# Pin the verified linux/amd64 manifest from index sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b.
 FROM docker.io/library/python:3.12-slim@sha256:05a994d2344eb364cc186910f4fc8786a38215f39f00d0acc25bff33a08f4177
 
 COPY agent_immunity-*.whl /opt/agent-immunity/

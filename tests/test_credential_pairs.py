@@ -1,4 +1,4 @@
-"""独立核对配对评测的覆盖、来源证据、计分与公开报告。"""
+"""Verify coverage, source evidence, scoring and the public report for paired credential cases."""
 import base64
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace

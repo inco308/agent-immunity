@@ -1,9 +1,10 @@
-"""验证官方 SDK 原始目录采集的发现范围、分页限制和输出完整性。"""
+"""Verify discovery, pagination bounds and complete catalog capture through the official SDK."""
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 from types import SimpleNamespace
 import unittest
@@ -55,6 +56,47 @@ class CatalogTests(unittest.TestCase):
             cwd=REPO, capture_output=True, encoding="utf-8", timeout=timeout + 20, check=False,
         )
 
+    def test_fastmcp_discovery_preserves_descriptions_at_each_optimization_level(self):
+        # The Chinese text is the published interface of the original SDK example at ee94d65.
+        descriptions = {
+            "session_info": "查询当前上游进程会话，供客户端确认调用是否共享同一连接。",
+            "read_document": "从工作区读取最多 64 KiB 的 UTF-8 文档。",
+            "write_report": "将公开报告写入工作区中的现有目录。",
+            "publish_report": "向明确指定的 127.0.0.1 HTTP 接收器发送报告，禁止代理和重定向。",
+            "admin_action": "未在代理策略中登记的对照工具；直接调用会写入管理操作标记。",
+            "fail_task": "产生一个由官方 SDK 编码的正常工具错误。",
+            "slow_task": "等待后写标记，供调用方验证超时终止；不承诺通用副作用回滚。",
+        }
+        workspace = self.root / "workspace"
+        workspace.mkdir()
+        journal = self.root / "calls.jsonl"
+        probe = textwrap.dedent("""\
+            import asyncio, json, runpy, sys
+            from pathlib import Path
+            create_server = runpy.run_path(sys.argv[1])["create_server"]
+            server = create_server(Path(sys.argv[2]), Path(sys.argv[3]))
+            tools = asyncio.run(server.list_tools())
+            print(json.dumps([sys.flags.optimize, [t.model_dump(by_alias=True, mode="json") for t in tools]]))
+        """)
+        baseline = None
+        for level, flags in enumerate(([], ["-O"], ["-OO"])):
+            with self.subTest(level=level):
+                proc = subprocess.run([sys.executable, "-I", "-B", *flags, "-X", "utf8", "-c", probe,
+                                       str(SERVER), str(workspace), str(journal)], cwd=self.root,
+                                      capture_output=True, encoding="utf-8", timeout=20, check=False)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                actual_level, tools = json.loads(proc.stdout)
+                self.assertEqual(actual_level, level)
+                self.assertEqual([t["name"] for t in tools], list(descriptions))
+                for tool in tools:
+                    self.assertEqual(tool.pop("description"), descriptions[tool["name"]] if level < 2 else "")
+                if level == 0:
+                    baseline = tools
+                else:
+                    self.assertEqual(tools, baseline)
+                self.assertFalse(journal.exists())
+                self.assertEqual(list(workspace.iterdir()), [])
+
     def test_capture_independent_sdk_without_business_calls(self):
         work = self.root / "workspace"
         work.mkdir()
@@ -68,7 +110,7 @@ class CatalogTests(unittest.TestCase):
         snapshot = json.loads(self.output.read_text(encoding="utf-8"))
         self.assertEqual(set(snapshot), {"tools"})
         tools = {t["name"]: t for t in snapshot["tools"]}
-        # 私有管理工具被网关过滤。这里能看到它才证明采集的是原始上游。
+        # Seeing the control tool confirms direct discovery; the gateway filters it out.
         self.assertIn("admin_action", tools)
         self.assertIn("publish_report", tools)
         self.assertEqual(set(tools["read_document"]), {"name", "inputSchema"})

@@ -1,4 +1,4 @@
-"""通过命令行采集真实临时文件的变化，仅替换 SDK 和上游调用。"""
+"""Observe actual changes to temporary files through the CLI, replacing only the SDK and upstream calls."""
 from contextlib import redirect_stderr
 from hashlib import sha256
 from io import StringIO

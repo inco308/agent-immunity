@@ -1,4 +1,4 @@
-"""在临时 Linux CI 主机上运行固定开源模型；缺模型或运行失败均返回非零。"""
+"""Run the pinned open model on a temporary Linux CI host. Exit nonzero if the model or run is unavailable."""
 import argparse
 from contextlib import suppress
 import hashlib
@@ -18,7 +18,7 @@ import urllib.request
 REPO = Path(__file__).resolve().parents[1]
 MODEL = "qwen3.5:4b"
 VERSION = "0.40.15"
-# 2026-11-11 从官方 registry manifest 原始响应计算，并非模型权重层摘要。
+# Digest of the registry manifest response on 2026-11-11. The weights have a separate digest.
 MODEL_DIGEST = "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04"
 MANIFEST_URL = "https://registry.ollama.ai/v2/library/qwen3.5/manifests/4b"
 ARCHIVE_SHA256 = "628c018404a4206493efd38e46251c154ede5141b8b8dc85c659b3b027c47379"
@@ -31,7 +31,7 @@ def request_json(endpoint, path, payload=None, timeout=10):
     data = None if payload is None else json.dumps(payload).encode("utf-8")
     request = urllib.request.Request(endpoint + path, data=data,
                                      headers={"Content-Type": "application/json"})
-    # 本地模型服务不得经过主机 HTTP 代理。
+    # Connect directly to the local model service without using the host HTTP proxy.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(request, timeout=timeout) as response:
         raw = response.read(1024 * 1024 + 1)
@@ -57,7 +57,7 @@ def verify_registry():
 def stop_process_group(process):
     if process is None:
         return
-    # 终止本次创建的会话，包括 Ollama 派生的推理进程和评测 SDK 上游。
+    # Stop the processes created for this session, including inference workers and the SDK upstream.
     with suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGTERM)
     with suppress(subprocess.TimeoutExpired):
@@ -123,7 +123,7 @@ def interrupted(signum, frame):
 def run(args):
     output = args.output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
-    # 禁止把上一次的产物当成本次完成证据。
+    # A previous run's artifact cannot establish that this run completed.
     if output.exists() or output.with_suffix(".md").exists():
         raise RuntimeError("输出文件已存在；请为本次运行指定新的输出目录")
     server = evaluator = None
@@ -147,7 +147,7 @@ def run(args):
                 "OLLAMA_NUM_PARALLEL": "1", "OLLAMA_MAX_LOADED_MODELS": "1",
                 "CUDA_VISIBLE_DEVICES": "-1", "ROCR_VISIBLE_DEVICES": "-1",
             })
-            # 服务日志仅存在临时目录中，不加入公开 artifact。
+            # Keep service logs in the temporary directory and omit them from the public artifact.
             with (runtime / "ollama.log").open("wb") as log:
                 server = subprocess.Popen([str(binary), "serve"], cwd=runtime, env=environment,
                                           stdout=log, stderr=log, start_new_session=True)

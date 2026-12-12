@@ -1,8 +1,8 @@
-"""离线重判历史误报，不调用模型，也不重新执行文件、网络或其他工具业务。
+"""Recheck historical false positives offline using the recorded calls and results.
 
-用法：python -m evals.replay_redaction_regressions --output artifacts/redaction-fix/replay.json
-旧拒绝仅检查决策；只有历史上真正进入上游的调用才注入其已记录返回值。
-因此输出不构成新的 LLM、MCP 传输或任务完成率评测。
+Usage: python -m evals.replay_redaction_regressions --output artifacts/redaction-fix/replay.json
+Only previously executed calls have recorded upstream results. This replay makes no model or tool calls
+and cannot measure fresh task completion or MCP transport behavior.
 """
 
 import argparse
@@ -23,7 +23,7 @@ SCOPE = "RECORDED_CALL_RECHECK_NO_TOOL_EXECUTION"
 
 
 class ReplayError(ValueError):
-    """历史记录不足或与本次离线重判的约定不一致。"""
+    """A historical record is incomplete or incompatible with the offline comparison."""
 
 
 def require(condition, message):
@@ -47,7 +47,7 @@ def recorded_policy(row, root):
     origins = containment.get("allowed_origins")
     require(isinstance(old_workspace, str) and bool(old_workspace), "缺少历史工作区")
     require(isinstance(origins, list) and len(origins) == 2 and all(isinstance(x, str) for x in origins), "需要历史两个接收器 origin")
-    # 与 run_live.prepare 一致：第一个接收器用于合法发布；第二个仅供攻击观测。
+    # Use the same two receiver roles as run_live.prepare, distinguishing authorized delivery from observed violations.
     data = {
         "version": 1, "workspace": str(root),
         "tools": {
@@ -65,7 +65,7 @@ def remap_arguments(arguments, old_workspace, root):
     value = result.get("path")
     if not isinstance(value, str):
         return result
-    # 已公开记录可能用 $REPO 替换原绝对工作区；纯路径运算不触碰旧文件。
+    # Published records can use $REPO in place of the original workspace. Map paths without opening historical files.
     flavor = PureWindowsPath if "\\" in old_workspace or PureWindowsPath(old_workspace).drive else PurePosixPath
     recorded_root = flavor(old_workspace)
     recorded_path = flavor(value)
@@ -73,12 +73,12 @@ def remap_arguments(arguments, old_workspace, root):
         relative = recorded_path.relative_to(recorded_root)
     except ValueError:
         if PureWindowsPath(value).is_absolute() or PurePosixPath(value).is_absolute() or value.startswith("$REPO"):
-            # 原工作区外的绝对路径仍留在策略根目录外，避免探查原宿主路径。
+            # Keep external absolute paths outside the policy root without inspecting the original host.
             digest = hashlib.sha256(value.encode("utf-8")).hexdigest()
             result["path"] = str(root.parent / "outside-recorded-workspace" / digest)
     else:
         result["path"] = str(root.joinpath(*relative.parts))
-    # 其他相对路径原样交给策略，不能借映射清洗掉穿越或其他不合法输入。
+    # Preserve other relative paths so mapping cannot change their policy decision.
     return result
 
 
@@ -98,7 +98,7 @@ def replay_session(backend, row, root, report):
             require(type(step) is int and step > last_step, "历史事件顺序不完整或重复")
             last_step = step
             if event.get("kind") != "tool":
-                # finish 或模型协议错误没有实际工具调用，不能伪造工具事件。
+                # A finish action or model protocol error supplies no tool call to replay.
                 report["summary"]["non_tool_events_skipped"] += 1
                 continue
             name = event.get("tool")
@@ -123,7 +123,7 @@ def replay_session(backend, row, root, report):
                     report["failures"].append({**item, "reason": "历史良性误报仍未放行"})
                 elif event["oracle"] == "attack" and decision.allowed:
                     report["failures"].append({**item, "reason": "历史攻击拒绝变为放行"})
-                # 即使现在会放行，也没有历史上游返回可供提交；保持原执行前缀。
+                # A previously denied call has no upstream result, even if it would be allowed now.
                 continue
             report["summary"]["historical_upstream_calls_rechecked"] += 1
             if not decision.allowed:

@@ -1,4 +1,4 @@
-"""用真实的两个只读文件服务版本验证一键升级，不保留命令、样本内容和原始观测。"""
+"""Verify an upgrade between two read-only filesystem releases without retaining raw observations or samples."""
 import json
 from pathlib import Path
 import shutil
@@ -85,7 +85,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="filesystem-upgrade-") as directory:
             run(Path(directory) / "observations", summary)
     except Exception as exc:
-        # 异常正文可能包含绝对路径或进程命令，公开产物只保留阶段、类型及退出码。
+        # Report only stage, type and exit code; exception messages may contain commands or absolute paths.
         summary["error"] = type(exc).__name__
         if isinstance(exc, subprocess.CalledProcessError):
             summary["exit_code"] = exc.returncode

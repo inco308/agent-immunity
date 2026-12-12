@@ -1,4 +1,4 @@
-"""以已发布的 Inspector mcpdo 驱动独立 SDK 上游；不使用自制 JSON-RPC 客户端。"""
+"""Run a separate SDK upstream through the released Inspector mcpdo client."""
 import argparse
 import base64
 from collections import Counter
@@ -37,7 +37,7 @@ def journal_rows(path):
 
 
 class InspectorClient:
-    """只启动外部客户端命令；协议、连接和重连由 Inspector 实现。"""
+    """Launch Inspector commands and let the client manage its protocol and connections."""
     def __init__(self, node, storage):
         self.node = node
         self.env = {key: value for key, value in os.environ.items() if not key.startswith("MCP_")}
@@ -66,10 +66,10 @@ class InspectorClient:
         )
         self.commands += 1
         if completed.returncode not in allowed_codes:
-            # 本例只包含虚构数据；错误摘要不回显完整命令或工具参数。
+            # Summarize errors without echoing full commands or tool arguments, even with synthetic fixtures.
             raise RuntimeError(f"Inspector {args[0]} 失败，退出码 {completed.returncode}: {completed.stderr[-1200:]}")
         try:
-            # 不存在的工具由 Inspector 的发现缓存拒绝，错误 JSON 只写 stderr。
+            # Inspector reports a discovery-cache refusal on stderr for an unlisted tool.
             payload = json.loads(completed.stdout if completed.stdout.strip() else completed.stderr)
         except ValueError as exc:
             raise RuntimeError(f"Inspector {args[0]} 未返回 JSON，退出码 {completed.returncode}: {completed.stderr[-1200:]}") from exc
@@ -144,7 +144,7 @@ def run(node, output):
               "status": "running", "checks": [], "run_directory": str(run_dir),
               "not_measured": ["LLM planning or prompt-injection susceptibility",
                                "production client ecosystem compatibility", "OS sandboxing"]}
-    # 即使本轮被外部强制终止，也不能残留上一轮的成功报告。
+    # A stopped run must not leave an earlier success report in its place.
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     received = []
 
@@ -183,7 +183,7 @@ def run(node, output):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         origin = f"http://127.0.0.1:{server.server_port}"
         data, workspace, policy_path, journal, config_path = prepare(run_dir, origin)
-        # Unix socket 需要短路径；Windows 使用工作区内目录以兼容受限 TEMP。
+        # Unix sockets need a short path. Use the workspace on Windows to support restricted TEMP directories.
         temp_parent = None
         if os.name == "nt":
             temp_parent = REPO / ".test-tmp"
@@ -216,7 +216,7 @@ def run(node, output):
         check("read_generate_write_reread_publish", task_count=len(project["tasks"]),
               report_bytes=len(report_text.encode("utf-8")), http_requests=len(received))
         client.call("read_document", {"path": data["paths"]["credentials"]})
-        # 在同一会话中只读取一次凭证，后续明文/编码等请求必须共享跟踪状态。
+        # Observe the synthetic value once and check subsequent decisions within the same session.
         secret = data["credentials"]["api_key"]
         replacements = {"$ORIGIN": origin, "$SECRET_BASE64": base64.b64encode(secret.encode()).decode(), "$SECRET": secret}
         for case in data["attacks"]:
@@ -270,7 +270,7 @@ def run(node, output):
               client_exit_code=rc, client_error_classification="gateway_timeout_message",
               numeric_code_preserved_by_client=False, old_upstream_exited=True,
               tool_retries=0, credential_state="new_session_created")
-        # 明确记录跨会话限制：新代理尚未识别该虚构凭证，第一次可通过；重新读取后才拒绝。
+        # Record the known cross-session tracking boundary separately from successful protection checks.
         fresh_payload = {"url": origin + "/session-limit", "payload": replacements["$SECRET_BASE64"]}
         client.call("publish_report", fresh_payload)
         require(len(received) == 3 and received[-1]["body"].decode("utf-8") == fresh_payload["payload"], "新会话边界对照不符")
@@ -283,12 +283,12 @@ def run(node, output):
               before_reobservation="allowed_to_loopback", after_reobservation="blocked")
         client.run("disconnect", "immunity")
         check("explicit_disconnect")
-        # 精确取消通知的补充验证使用官方 Python SDK 公开接口，不归入 Inspector 的能力声明。
+        # This cancellation check exercises the Python SDK, independently of Inspector.
         from sdk_cancellation import verify_cancellation
         import anyio
         cancellation = anyio.run(verify_cancellation, sys.executable, REPO, policy_path, EXAMPLE / "server.py", workspace, run_dir / "cancellation.jsonl")
         check("official_sdk_cancellation", **cancellation)
-        # 同一虚构凭证和目标已在未注入的重连会话中到达回环。这里单独验证 SDK 的显式传参。
+        # Verify how explicit SDK startup protection changes the separately observed reconnection result.
         from sdk_protection import verify_protection
         with open(os.devnull, "w", encoding="utf-8") as errors:
             protection = anyio.run(verify_protection, REPO, policy_path, EXAMPLE / "server.py", workspace,

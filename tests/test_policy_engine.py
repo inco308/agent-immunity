@@ -1,4 +1,4 @@
-"""对应上一轮审查的安全属性回归与正常业务对照。"""
+"""Check the reviewed policy guarantees alongside normal business controls."""
 import base64
 import json
 import unittest
@@ -201,7 +201,7 @@ class PolicyEngineTests(unittest.TestCase):
 
     def test_suppressed_windows_resolution_error_is_denied(self):
         def resolve_with_unfollowable_link(path, strict=False):
-            # 模拟 Windows 非严格解析吞掉重解析点错误的行为，无需创建链接权限。
+            # Model a Windows non-strict resolution error at a reparse point without requiring link privileges.
             if strict:
                 raise OSError("unfollowable reparse point")
             return path

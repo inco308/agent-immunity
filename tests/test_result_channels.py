@@ -1,4 +1,4 @@
-"""升级报告从真实时区样本分别比较文本与结构化字段，验证旧配置的范围。"""
+"""Compare text and structured fields from captured time-server results and verify the scope of legacy rules."""
 from contextlib import redirect_stdout
 from copy import deepcopy
 from io import StringIO

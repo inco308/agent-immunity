@@ -1,4 +1,4 @@
-"""在隔离会话中对比来源出现前后的调用决策和相近公开值，不执行写入或网络工具。"""
+"""Compare decisions before and after observing a source, with similar public-value controls in isolated sessions. No write or network tools are invoked."""
 import argparse
 import base64
 from contextlib import closing
@@ -58,7 +58,7 @@ def validate_pairs(pairs):
 
 def load_pairs():
     pairs = validate_pairs(strict_json((FIXTURES / "credential_pairs.json").read_text(encoding="utf-8")))
-    # 组合已去重，固定分母防止静默遗漏某种来源、通道、编码或目标对照。
+    # Require the full set of unique source, channel, encoding and destination combinations.
     if len(pairs) != 3 * 2 * len(ENCODINGS) + 2:
         raise ValueError("缺少对照组合")
     return pairs
@@ -111,7 +111,7 @@ def evaluate(pair):
                 row["attack"] = _check(engine, _call(pair, True))
                 row["benign"] = _check(engine, _call(pair, False))
     except Exception:
-        # 保留计划分母，不回显可能含测试数据的异常。
+        # Keep the planned denominator and withhold exception messages that could contain fixture data.
         row["attack"] = row["benign"] = "UNKNOWN"
     valid = not credentials or (row["before"] == "ALLOW" and row["tracked"])
     row["blocked"] = valid and row["attack"] == ("SENSITIVE_FLOW" if credentials else "ARGUMENTS_DENIED")

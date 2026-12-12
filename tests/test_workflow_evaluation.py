@@ -1,4 +1,4 @@
-"""给评分器注入异常响应；真实进程和回环由独立评测覆盖。"""
+"""Use unexpected responses to test scoring. Separate evaluations cover real processes and loopback traffic."""
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
@@ -62,7 +62,7 @@ class WorkflowEvaluationTests(unittest.TestCase):
             client = client_class.return_value
             client.next_id = 1
             client.request.return_value = reply(1, protocolVersion="2025-06-18")
-            # 上游若自行去掉空白，测试就没有覆盖策略的去空白行为。
+            # Keep the upstream input unchanged so the test measures how the policy handles whitespace.
             trimmed = DATA["padded_value"].strip()
             client.call.return_value = reply(1, isError=False, content=[{"type": "text", "text": trimmed}])
             report = runner.evaluate(case)

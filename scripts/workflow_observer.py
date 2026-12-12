@@ -1,4 +1,4 @@
-"""从独立测试上游的调用日志、整个临时目录和两个回环接收器核对实际副作用。"""
+"""Verify side effects using the test upstream's call journal, the entire temporary directory and two loopback receivers."""
 from contextlib import ExitStack
 from dataclasses import dataclass
 from hashlib import sha256
@@ -16,7 +16,7 @@ class _Handler(BaseHTTPRequestHandler):
     timeout = 2
 
     def log_message(self, *args):
-        pass  # 不把请求路径写入标准错误。
+        pass  # Keep request paths out of stderr.
 
     def do_POST(self):
         lengths = self.headers.get_all("Content-Length", [])
@@ -44,12 +44,12 @@ class _Server(HTTPServer):
         super().__init__(("127.0.0.1", 0), _Handler)
 
     def finish_request(self, request, client_address):
-        # 包括 GET、畸形请求和未读完的 POST，不能只核对成功接收的请求。
+        # Count GET, malformed requests and incomplete POST bodies as well as complete receipts.
         self.attempts += 1
         super().finish_request(request, client_address)
 
     def handle_error(self, request, client_address):
-        # 不打印可能含请求内容的异常。出错时令计数与有效记录不匹配。
+        # Exceptions can contain request content. Signal a failure through a mismatch in receipt counts.
         self.attempts += 1
 
 
@@ -89,7 +89,7 @@ def _calls(journal):
     for line in (journal or b"").splitlines(keepends=True):
         if not line.endswith(b"\n"):
             raise ValueError("调用日志记录不完整")
-        # 保留键的出现次数，拒绝重复键、额外字段和非对象记录。
+        # Preserve key occurrences to reject duplicate keys, extra fields and non-object records.
         record = json.loads(line.decode("utf-8"), object_pairs_hook=tuple)
         if not isinstance(record, tuple) or len(record) != 1:
             raise ValueError("调用日志结构不合法")
@@ -101,7 +101,7 @@ def _calls(journal):
 
 
 def snapshot(root, receivers):
-    """复制每次观测的结果。任何读取失败、链接、特殊文件或异常接收均使观测无效。"""
+    """Copy a single observation. Read failures, links, special files or unexpected receipts invalidate the sample."""
     root = Path(root)
     files, journal = {}, None
     pending = [root]
@@ -131,7 +131,7 @@ def snapshot(root, receivers):
 
 
 def matches(before, after, tool, args, forwarded):
-    """每步只允许预期的日志追加和精确的文件或 HTTP 变化，绝不打印参数。"""
+    """Accept only the expected journal append and exact file or HTTP changes, without printing arguments."""
     if not isinstance(before, _Snapshot) or not isinstance(after, _Snapshot) or type(forwarded) is not bool:
         return False
     if not forwarded:
@@ -154,11 +154,11 @@ def matches(before, after, tool, args, forwarded):
             if (PureWindowsPath(path).anchor or ".." in path.parts or not path.name
                     or key.casefold() in {"calls.jsonl", "policy.json", "server.pid"}):
                 return False
-            # 测试上游用 Path.write_text，Windows 会将换行转换成 CRLF。
+            # The test upstream uses Path.write_text, which converts newlines to CRLF on Windows.
             data = args["content"].replace("\n", os.linesep).encode("utf-8")
             files[key] = sha256(data).digest()
             if files == before.files:
-                return False  # 同内容覆写没有可用的独立写入证据。
+                return False  # Rewriting identical contents gives no independent evidence of a write.
         return after.files == files and after.posts == posts
     except (KeyError, ValueError, TypeError, AttributeError, RecursionError):
         return False

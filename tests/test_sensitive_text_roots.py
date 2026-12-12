@@ -1,4 +1,4 @@
-"""同一读取工具按实际请求目录跟踪整块文本，复用 A14 的来源与发送请求。"""
+"""Use the A14 control to verify whole-text tracking by the actual read directory for a shared tool."""
 import unittest
 from pathlib import Path
 

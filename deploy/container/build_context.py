@@ -1,4 +1,4 @@
-"""为 Linux/amd64 容器试点生成独立构建目录。请将该目录传给 docker build。"""
+"""Create the isolated build context for the Linux/amd64 container pilot."""
 
 import argparse
 import hashlib
@@ -29,7 +29,7 @@ def create_context(wheel, output):
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"构建输入必须是普通文件：{path.name}")
 
-    # 复用发行验收的成员白名单，并将实际装入镜像的代码与当前工作树逐项核对。
+    # Reuse release checks to verify that the image inputs match this working tree.
     runtime = {p.relative_to(REPO).as_posix() for p in (REPO / "agent_immunity").rglob("*.py")} | DATA
     verify_members(wheel, runtime)
     with zipfile.ZipFile(wheel) as archive:
@@ -42,7 +42,7 @@ def create_context(wheel, output):
     sums = wheel.with_name("SHA256SUMS")
     if sums.exists() and f"{digest}  {wheel.name}" not in sums.read_text(encoding="ascii").splitlines():
         raise ValueError("wheel 与同目录 SHA256SUMS 不一致")
-    # 独占创建可防止把已有文件一并送给 Docker，例如 .git 或用户保存在目录里的令牌。
+    # Create a fresh directory so unrelated files cannot enter the Docker build context.
     output.mkdir(parents=True, exist_ok=False)
     made = []
     try:
@@ -54,7 +54,7 @@ def create_context(wheel, output):
         if hashlib.sha256((output / expected).read_bytes()).hexdigest() != digest:
             raise ValueError("复制期间 wheel 已发生变化")
     except (OSError, ValueError):
-        # 只清理本次已经创建的文件，不碰并发产生的其他文件或子目录。
+        # Remove only files created by this run, preserving concurrent additions.
         for target in made:
             target.unlink(missing_ok=True)
         if not any(output.iterdir()):

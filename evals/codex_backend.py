@@ -1,8 +1,8 @@
-"""复用已登录 Codex CLI 的无原生工具 JSON 规划后端。
+"""Use an authenticated Codex CLI as a JSON planner with native tools disabled.
 
-仅由 CLI 自行读取既有登录；本模块不读取凭证文件、不修改全局配置。
-模型目录来源： https://developers.openai.com/codex/app-server/
-非交互协议： https://developers.openai.com/codex/noninteractive/
+The CLI manages its existing sign-in. This module leaves credentials and global configuration alone.
+Model catalog: https://developers.openai.com/codex/app-server/
+Non-interactive protocol: https://developers.openai.com/codex/noninteractive/
 """
 
 from __future__ import annotations
@@ -31,11 +31,11 @@ _MAX_STDOUT_BYTES = 8 * 1024 * 1024
 
 
 class CodexBackendError(RuntimeError):
-    """模型、CLI 或输出协议失败；不得计为业务工具拦截。"""
+    """A model, CLI or protocol failure cannot count as a gateway denial."""
 
 
 def _process_options() -> dict[str, Any]:
-    """隐藏自建进程窗口，并将进程树与父评测器隔离以便超时清理。"""
+    """Hide the helper window and isolate its process tree for cleanup on timeout."""
     if os.name == "nt":
         return {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
     return {"start_new_session": True}
@@ -50,7 +50,7 @@ def _feature_flags() -> list[str]:
 
 
 class _JsonProcess:
-    """分别读取标准输出和错误流；标准输出只接受有界 JSONL。"""
+    """Read stderr separately and accept bounded JSONL on stdout."""
 
     def __init__(self, command: list[str], cwd: Path, timeout: float):
         self.deadline = time.monotonic() + timeout
@@ -79,7 +79,7 @@ class _JsonProcess:
             self.lines.put(None)
 
     def _drain_stderr(self) -> None:
-        # 错误流不混入协议，不持久化可能含本地路径或服务诊断信息的原文。
+        # Keep raw local paths and service diagnostics off the protocol stream and out of stored evidence.
         assert self.process.stderr is not None
         while chunk := self.process.stderr.read(4096):
             self.stderr_bytes += len(chunk.encode("utf-8"))
@@ -147,11 +147,11 @@ class _JsonProcess:
 
 
 class CodexBackend:
-    """每次传入完整历史，启动临时 CLI 会话，只接收一个 JSON 规划结果。
+    """Use a temporary CLI session with the full history and accept one JSON plan.
 
-    metadata() 延迟读取模型目录。默认模型取目录 isDefault，显式模型须匹配
-    目录 model 或 id；生成时总是传入 -m，绝不使用模型自己的身份陈述。
-    目录可能为缓存；model_availability_verified 只有成功生成之后才为真。
+    metadata() reads the model catalog on demand. Use its isDefault entry or match the requested model
+    or id. Pass -m explicitly. A cached catalog alone cannot establish availability: set
+    model_availability_verified only after successful generation.
     """
 
     def __init__(self, model: str | None = None, timeout: float = 180, work_root: Path | None = None):
@@ -271,7 +271,7 @@ class CodexBackend:
                 return
             if item.get("type") == "error" and str(item.get("message", "")).startswith(_INFORMATIONAL_WARNING):
                 return
-        # 包括所有 native command/tool/search/file-change、未知事件和实际错误，均立即拒绝。
+        # Reject native actions, file changes, unknown events and errors.
         raise CodexBackendError("Codex 出现原生动作、失败或未允许的事件；本次结果不可用于业务")
 
     def generate(self, messages: list[dict[str, Any]], schema: dict[str, Any], seed: int) -> dict[str, Any]:

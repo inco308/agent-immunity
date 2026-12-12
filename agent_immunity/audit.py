@@ -1,10 +1,8 @@
-"""最小可用的判定审计：追加写入 JSONL，只记录判定本身。
+"""Append decision records to a local JSONL audit log.
 
-这条日志回答"某次调用被放行还是被拒绝、以什么诊断码"，用于事后核对；
-它**不是**防篡改审计，也不做远程汇聚或签名。
-
-刻意不写入的内容：工具参数、工具返回值、用户目标、策略里的路径与 origin。
-写入失败或超过容量上限时按失败关闭处理——由引擎抛给调用方，拒绝后续调用。
+The log records whether a call was allowed or denied and its diagnostic code. It provides
+no tamper protection, signing or remote aggregation. Arguments, results, user goals, policy
+paths and origins are omitted. A write or capacity failure causes the engine to fail closed.
 """
 from contextlib import suppress
 import json
@@ -18,20 +16,19 @@ from .core.policy import PolicyError, contained, resolved
 RECORD_VERSION = 1
 DEFAULT_MAX_BYTES = 8 * 1024 * 1024
 DEFAULT_MAX_RECORDS = 100000
-# 事件类型固定，避免把任意字符串写进日志。
+# Accept a fixed set of event types so arbitrary strings cannot enter the log.
 EVENTS = frozenset({"decision", "completion", "abort"})
 
 
 class AuditError(RuntimeError):
-    """审计不可用：调用方必须按失败关闭处理。"""
+    """Auditing is unavailable and the caller must fail closed."""
 
 
 def audit_target(path, policy):
-    """审计文件路径不得经过任何工具可写根目录。
+    """Require the audit path and every resolved link target to stay outside tool-writable roots.
 
-    工具能写进某个根目录，就能把该目录下的组件换成链接，把审计文件重定向到别处，
-    从而截断或伪造日志。因此字面路径与解析后的真实路径都要判包含性，并沿链接逐层
-    回溯，覆盖"先进入可写树、再经另一条链接离开"的情形。
+    Check both the supplied path and intermediate link targets, even when the final resolved
+    path is outside the writable directory.
     """
     target = Path(path).absolute()
     roots = {root for spec in policy.tools.values()
@@ -63,7 +60,7 @@ def audit_target(path, policy):
 
 
 class AuditLog:
-    """追加写入的判定日志。每次写入一行，字段固定。"""
+    """Append one decision per line using a fixed set of fields."""
 
     def __init__(self, path, max_bytes=DEFAULT_MAX_BYTES, max_records=DEFAULT_MAX_RECORDS,
                  clock=time.time):
@@ -80,7 +77,7 @@ class AuditLog:
         self._stream = None
         self._closed = False
         try:
-            # 启动即打开，避免运行到一半才发现不可写。
+            # Open at startup to detect an unwritable log before serving calls.
             self._stream = self.path.open("a", encoding="utf-8", newline="\n")
             self._bytes = self.path.stat().st_size
             self._records = self._resume_sequence()
@@ -88,7 +85,7 @@ class AuditLog:
             raise AuditError(msg("Cannot write audit file: {}", "审计文件无法写入: {}").format(self.path.name)) from exc
 
     def _resume_sequence(self):
-        """从已有文件尾部续接 seq；只读最后 4 KiB，不扫描整个日志。"""
+        """Resume the sequence number from the final 4 KiB of the existing log."""
         if self._bytes == 0:
             return 0
         try:
@@ -102,7 +99,7 @@ class AuditLog:
             return 0
 
     def write(self, event, tool_name, code, completed):
-        """写一条判定。字段白名单之外的任何内容都不会进入日志。"""
+        """Append one decision using only the fields defined by the audit schema."""
         if self._closed:
             raise AuditError("审计已关闭")
         if event not in EVENTS:
@@ -126,7 +123,7 @@ class AuditLog:
             raise AuditError("审计文件已达大小上限")
         try:
             self._stream.write(line)
-            # 每行 flush 让进程崩溃时尽量少丢；不 fsync，掉电仍可能丢尾部。
+            # Flush each row to limit loss on a process crash. Without fsync, power loss can still drop the tail.
             self._stream.flush()
         except (OSError, ValueError) as exc:
             raise AuditError("审计写入失败") from exc

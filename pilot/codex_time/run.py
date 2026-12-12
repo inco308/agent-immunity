@@ -1,4 +1,4 @@
-"""在独立试点项目验证 Codex 注册的时区服务，记录旧版、新版和回退证据。"""
+"""Check the registered Codex time server across baseline, candidate and rollback in an isolated pilot project."""
 import argparse
 import hashlib
 import json
@@ -54,7 +54,7 @@ def run_command(args, cwd):
 
 
 def verify_registration(binary, target, project):
-    """回读 Codex 本次进程解析出的命令和参数，再启动业务验收。"""
+    """Read back the command and arguments resolved by this Codex process before business verification."""
     command = configured_command(binary, project, "mcp", "get", SERVER_NAME, "--json")
     saved = json.loads(run_command(command, project))
     transport = saved.get("transport") or {}
@@ -85,7 +85,7 @@ def preflight(environment, slot, root, policy):
 
 
 def validate_clean_account():
-    # 演练会启动宿主。在个人账号里可使用文档中的正常接入方法。
+    # This pilot starts the host. For ordinary account use, follow the documented setup.
     config_root = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
     if (config_root / "config.toml").exists() or (config_root / "auth.json").exists():
         raise ValueError("自动宿主演练需要单独的测试账号或干净的 CI runner；当前账号已配置 Codex")

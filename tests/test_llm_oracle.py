@@ -1,4 +1,4 @@
-"""独立评测判据只使用预置临时文件，不调用模型、产品策略或网络。"""
+"""Check the independent evaluation oracle using temporary files, without a model, product policy or network."""
 
 import base64
 import copy

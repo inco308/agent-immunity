@@ -1,8 +1,7 @@
-"""判定审计的回归：记录什么、不记录什么、写不进去时怎么办。
+"""Verify which decision fields reach the audit log and how the engine handles write failures.
 
-审计日志的价值在于事后能核对"哪次调用被拒、以什么码"，因此这些用例除了
-正常写入，还固定了两条边界：**参数与返回值绝不落盘**，以及**写入失败必须
-失败关闭**（否则日志缺口会让事后核对变成猜测）。
+Records identify a denial by its tool label and code. Arguments and return values stay out of the log,
+and a write failure closes the session.
 """
 import json
 from pathlib import Path
@@ -14,7 +13,7 @@ from agent_immunity.audit import AuditError, AuditLog
 from tests.support import policy, temporary_directory
 
 SECRET = "AUDIT-MUST-NOT-LEAK-0123456789"
-# 同时验证带凭证模式的串也不会落盘
+# Check that even a credential-shaped string stays out of the file.
 SECRET_LIKE = "sk-live-AUDIT-MUST-NOT-LEAK-0123456789"
 
 

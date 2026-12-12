@@ -1,4 +1,4 @@
-"""演示命令的端到端测试：真实代理子进程、真实上游子进程，无网络、无 Node。"""
+"""Run the demo with real proxy and upstream processes. The tests require neither a network connection nor Node.js."""
 import contextlib
 import io
 import json
@@ -18,7 +18,7 @@ EXPECTED_SIDE_EFFECTS = {"executions": 2, "executions_from_denied": 0, "files_wr
 
 
 def run_main(argv):
-    """跑一次 main()，返回 (退出码, 标准输出文本)。"""
+    """Run main() once and return the exit code and stdout text."""
     stream = io.StringIO()
     with contextlib.redirect_stdout(stream):
         code = demo.main(argv)
@@ -26,7 +26,7 @@ def run_main(argv):
 
 
 class DemoJsonRunTests(unittest.TestCase):
-    """在真实进程上跑一遍完整演示，后续断言都读这一份实测结果。"""
+    """Run the full demo once and use its observed results for the assertions."""
 
     @classmethod
     def setUpClass(cls):
@@ -34,7 +34,7 @@ class DemoJsonRunTests(unittest.TestCase):
         cls.payload = json.loads(cls.stdout)
 
     def test_stdout_is_one_json_object(self):
-        # --json 的 stdout 只有一行、且能解析成单个对象，便于 CI 直接消费。
+        # CI expects --json to emit one parseable object on a single stdout line.
         self.assertEqual(len(self.stdout.strip().splitlines()), 1)
         self.assertIsInstance(self.payload, dict)
         for key in ("schema_version", "scope", "status", "sandbox", "calls", "side_effects",
@@ -86,7 +86,7 @@ class DemoKeepTests(unittest.TestCase):
         self.assertTrue((sandbox / "workspace" / "notes.md").is_file())
         records = [json.loads(line) for line in
                    (sandbox / "side-effects.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
-        # 上游只收到过两次调用，且记录里不含被拒绝调用的目标。
+        # The upstream journal should contain only the two allowed calls.
         self.assertEqual([record["tool"] for record in records], ["read_notes", "post_report"])
         self.assertEqual(records[0]["target"], str((sandbox / "workspace" / "notes.md").resolve()))
         self.assertEqual(records[1]["target"], demo.ALLOWED_ORIGIN + "/upload")
@@ -123,7 +123,7 @@ class DemoHumanOutputTests(unittest.TestCase):
 
 
 class DemoFailureTests(unittest.TestCase):
-    """故意给错期望：失败判定必须真的生效，而不是永远打印 PASS。"""
+    """An incorrect expectation must make the demo fail."""
 
     def test_protocol_diagnostics_retain_only_integer_error_codes(self):
         session = Mock(spec=demo.StdioSession)
@@ -162,7 +162,7 @@ class DemoFailureTests(unittest.TestCase):
         self.assertFalse(report["calls"][4]["ok"])
         self.assertTrue(report["calls"][3]["ok"])
         self.assertTrue(any("call 5 post_report" in item for item in report["mismatches"]))
-        # 失败路径同样清理沙箱。
+        # The sandbox must also be removed on failure.
         self.assertFalse(Path(report["sandbox"]).exists())
 
     def test_timeout_fails_without_hanging(self):
@@ -175,7 +175,7 @@ class DemoFailureTests(unittest.TestCase):
 
 
 class DemoLeakDetectionTests(unittest.TestCase):
-    """把代理配置成放行第 2 次调用：计数器必须真的抓到泄漏，而不是恒为零。"""
+    """Use an allowed control to check that the counter records a forwarded call."""
 
     def test_side_effect_counter_detects_a_leaked_denial(self):
         leaked = json.loads(json.dumps(demo.POLICY))
@@ -206,7 +206,7 @@ class DemoHelperTests(unittest.TestCase):
 
     def test_render_survives_ascii_only_console(self):
         class AsciiStream:
-            """模拟只支持 ASCII 的终端：装饰字符应降级，而不是抛异常。"""
+            """An ASCII-only terminal should display a fallback for decorative characters."""
             encoding = "ascii"
 
             def __init__(self):
@@ -233,7 +233,7 @@ class DemoHelperTests(unittest.TestCase):
         self.assertIn("decision p95 1.00 ms", text)
 
     def test_partial_failure_keeps_the_scenario_denominator(self):
-        # 演示中途失败时不能把分母缩成"实测到的那几条"，否则 1/4 会被打印成 1/1。
+        # Keep the full planned denominator when a run stops early.
         stream = io.StringIO()
         report = {
             "sandbox": "/tmp/sandbox",

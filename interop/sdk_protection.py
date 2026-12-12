@@ -1,4 +1,4 @@
-"""用真实 SDK 分别启动两个代理，复核每次首个调用的凭证保护。"""
+"""Use the official SDK to check startup protection on the first call of two independent proxy sessions."""
 import base64
 from datetime import timedelta
 import json
@@ -15,7 +15,7 @@ def _require(condition, message):
 
 
 async def verify_protection(repo, policy, server, workspace, journal, origin, received, secret, errors):
-    """仅注入公开的虚构值。直接核对独立上游日志和真实回环接收记录。"""
+    """Use public synthetic values and verify the upstream journal and loopback receiver independently."""
     name = "AI_INTEROP_TOKEN"
     parameters = StdioServerParameters(
         command=sys.executable, cwd=repo, env={name: secret},

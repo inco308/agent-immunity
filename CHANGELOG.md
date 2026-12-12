@@ -6,6 +6,7 @@ Agent Immunity follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- Source comments and Python docstrings now use English, including the help introductions derived from them in maintainer scripts. The SDK example preserves the original tool descriptions used in existing evaluations. See the [source migration inventory](docs/english-first-inventory.md#source-translation-and-preserved-inputs).
 - Maintainer guides, CI instructions and release diagnostics are available in English. The release notes check recognizes both English and Chinese draft markers.
 - The core user guides cover setup, authorization, troubleshooting and upstream upgrades in English and Simplified Chinese. The English guides retain the original section links.
 - Gateway-generated MCP refusals and protocol errors use English in both terminal languages. Clients can read the existing decision codes and outcome fields. Chinese troubleshooting guidance is available through `agent-immunity --lang zh explain CODE`.

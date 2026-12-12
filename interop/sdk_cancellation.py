@@ -1,4 +1,4 @@
-"""通过官方 Python SDK 的公开通知接口验证真实 stdio 取消链。"""
+"""Check stdio cancellation with the official Python SDK notification interface."""
 import ctypes
 from datetime import timedelta
 from importlib.metadata import version
@@ -13,7 +13,7 @@ from mcp.shared.exceptions import McpError
 
 
 def process_is_running(pid: int) -> bool:
-    """只查询已知上游 PID，不向 Windows 进程发送 os.kill(pid, 0)。"""
+    """Query only the known upstream PID without sending os.kill(pid, 0) on Windows."""
     if os.name == "nt":
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
@@ -50,14 +50,14 @@ def _tool_entered(journal: Path, session_id: str) -> bool:
     try:
         rows = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()]
     except json.JSONDecodeError:
-        # 日志的最后一行可能还在写入，下一轮再读；整体等待有上限。
+        # The last journal entry may be incomplete. Read it again within the existing deadline.
         return False
     return any(row.get("tool") == "slow_task" and row.get("session_id") == session_id for row in rows)
 
 
 async def _wait_for(check, *args, expected=True):
-    # 日志和外部 PID 都没有进程内事件可订阅。每次仅在线程里检查一次，
-    # 两次检查之间由调用方的取消作用域控制等待，不启动后台轮询任务。
+    # There is no in-process notification for the external journal or PID.
+    # Check once per worker call; the caller controls waits and cancellation.
     while True:
         if await anyio.to_thread.run_sync(check, *args) is expected:
             return
@@ -72,7 +72,7 @@ async def verify_cancellation(
     workspace: Path,
     journal: Path,
 ) -> dict:
-    """验证取消响应、传输 EOF、直接上游退出及延迟写入未发生。"""
+    """Verify the cancellation response, transport EOF, direct child exit and absence of the delayed marker."""
     repo, policy, server, workspace, journal = [
         Path(await anyio.Path(path).resolve()) for path in (repo, policy, server, workspace, journal)
     ]
@@ -112,7 +112,7 @@ async def verify_cancellation(
                         and isinstance(request.params, dict)
                         and request.params.get("name") == "slow_task"
                     ):
-                        # 观察 SDK 生成的真实请求 ID，不读取 SDK 私有计数器或改写消息。
+                        # Observe the actual SDK request ID without reading private counters or modifying messages.
                         observed_request["id"] = request.id
                         request_seen.set()
                     await transport_write.send(message)
@@ -121,7 +121,7 @@ async def verify_cancellation(
             async with incoming:
                 async for message in transport_read:
                     await incoming.send(message)
-            # 只在真实传输 EOF 时置位；取消转发任务不会伪造 EOF 证据。
+            # Record only a real transport EOF; cancellation of the forwarding task is not evidence of EOF.
             transport_closed.set()
 
         async with anyio.create_task_group() as relays:
@@ -157,8 +157,8 @@ async def verify_cancellation(
                         with anyio.fail_after(8):
                             await request_seen.wait()
                             await _wait_for(_tool_entered, journal, session_id)
-                        # mcp 1.30 的本地取消/读取超时不会自动发出协议取消通知。
-                        # 使用公开 API 和公开协议类型显式取消已观察到的在途请求。
+                        # In SDK 1.30, local cancellation and read timeouts do not send a protocol notification.
+                        # Explicitly cancel the observed in-flight ID with the public SDK API and protocol type.
                         with anyio.fail_after(5):
                             await session.send_notification(
                                 types.ClientNotification(

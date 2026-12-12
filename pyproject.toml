@@ -31,7 +31,7 @@ agent-immunity-probe = "agent_immunity.probe:main"
 agent-immunity-drill = "agent_immunity.drill:main"
 
 [project.optional-dependencies]
-# 采集上游 tools/list 快照需要官方 MCP SDK；核心运行时仍不依赖它。
+# Capturing upstream tools/list snapshots requires the official MCP SDK as an optional dependency.
 interop = ["mcp==1.30.0"]
 
 [project.urls]
@@ -47,18 +47,16 @@ include = ["agent_immunity*"]
 [tool.setuptools.package-data]
 "agent_immunity.dataset" = ["*.json"]
 
-# 质量门配置必须写在仓库里：runner 与开发者本机都可能有用户级 ruff/mypy 配置，
-# 缺省时同一份代码在 CI 与本地会得到不同结论。
+# Keep the quality gates in the repository so CI and local checks use the same configuration.
 [tool.ruff]
 line-length = 120
 target-version = "py310"
 
 [tool.ruff.lint]
-# E501 不入选：源码里有 30 余行超过 120 字符的长表达式，格式化不是本轮目标。
+# E501 is outside the current gate, which permits existing expressions longer than 120 characters.
 select = ["E4", "E7", "E9", "F", "B", "ASYNC", "SIM", "UP", "PLW", "ISC", "RUF"]
 ignore = [
-    # 注释、文档字符串与字面量大量使用中文与全角标点，这三条占全部告警的九成以上，
-    # 只会淹没真实问题。
+    # Chinese text and full-width punctuation are intentional in localized strings and Unicode fixtures.
     "RUF001", "RUF002", "RUF003",
 ]
 
@@ -68,6 +66,6 @@ files = ["agent_immunity"]
 ignore_missing_imports = true
 
 [tool.bandit]
-# 代理的全部职责就是以 shell=False 启动一个上游进程，B404/B603 是结构性的必然结果；
-# B105 命中的是 {"pass": 0, ...} 这类字典键名。三者都是 low，门禁只卡 medium 及以上。
+# Starting an upstream process with shell=False triggers B404/B603. Dictionary keys such as
+# "pass" can trigger B105. These findings are low severity. The gate enforces medium and above.
 exclude_dirs = ["tests", "artifacts", "dist", "interop"]

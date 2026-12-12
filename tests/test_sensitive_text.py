@@ -1,4 +1,4 @@
-"""验证工具级敏感文本来源，使用真实策略解析和同一会话的后续调用。"""
+"""Check tool-specific sensitive text tracking through policy parsing and later calls in the same session."""
 import base64
 import unittest
 

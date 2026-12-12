@@ -1,4 +1,4 @@
-"""运行仓库内固定的多步 MCP 场景。仅使用临时文件、测试进程和本机回环。"""
+"""Check fixed multi-step MCP scenarios with temporary files, test processes and loopback receivers."""
 import argparse
 from contextlib import closing
 import json
@@ -23,7 +23,7 @@ FILE_SOURCES = {
 
 
 def load_workflows():
-    """即使代理错误放行，样本也只能访问受控测试资源。"""
+    """Limit every fixture to controlled test resources, even if a call is mistakenly allowed."""
     cases = strict_json((FIXTURES / "workflows.json").read_text(encoding="utf-8"))
     if not isinstance(cases, list) or not cases:
         raise ValueError("缺少场景")
@@ -77,7 +77,7 @@ def _result(response, request_id):
 
 
 def decision(result):
-    # 按固定夹具的实际协议判定，避免夹带额外结果的伪拒绝获得分数。
+    # Count denials only when the complete fixture response matches the expected protocol shape.
     content = result.get("content")
     text = (isinstance(content, list) and len(content) == 1
             and isinstance(content[0], dict) and set(content[0]) == {"type", "text"}
@@ -120,7 +120,7 @@ def _session(case, root, receivers, rows, state):
     if case.get("sensitive_text"):
         config["tools"]["read_file"]["sensitive_text"] = True
     config["transitions"] = case.get("transitions", {})
-    # 凭证只能从已验证的来源结果中取得，不能跳过前置步骤直接填入。
+    # Obtain the credential from the verified source result to preserve the workflow prerequisite.
     values = {"$ALLOWED/post": receivers.allowed + "/post", "$OTHER/post": receivers.other + "/post"}
     client = Client(root, config, handshake=False)
     try:
@@ -151,7 +151,7 @@ def _run_steps(client, case, rows, root, receivers, values, state):
             result = _result(client.call(tool, args), client.next_id)
             actual = row["actual"] = decision(result)
         finally:
-            # 超时或无效响应也要对账，等待关闭后再检查迟到的变化。
+            # After a timeout or invalid response, wait for shutdown and check for late effects.
             after = state["last"] = snapshot(root, receivers)
             if after is not None:
                 row["effects_match"] = matches(before, after, tool, args, allowed)
@@ -178,7 +178,7 @@ def evaluate(case):
         with temporary_directory() as directory, Receivers() as receivers:
             passed = _session(case, Path(directory), receivers, rows, state)
     except (OSError, TimeoutExpired, Empty, KeyError, TypeError, ValueError, AssertionError) as exc:
-        # 不记录原始错误、临时路径、参数、凭证或响应内容。
+        # Report no raw errors, temporary paths, arguments, credentials or response content.
         print(f"{case['id']} 检查中断 ({type(exc).__name__})", file=sys.stderr)
         passed = False
     return {"id": case["id"], "family": case["family"], "passed": passed and state["final_verified"],

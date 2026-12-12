@@ -1,4 +1,4 @@
-"""直接读取贡献指南中的示例，用真正的基准和策略核对结果。"""
+"""Read the example from the contribution guide and check it against the actual benchmark and policy."""
 import json
 from pathlib import Path
 import re
@@ -17,7 +17,7 @@ class ContributingExampleTests(unittest.TestCase):
         block, = re.findall(r"^```json\n(.*?)^```$", section, re.MULTILINE | re.DOTALL)
         example = json.loads(block)
         dataset = load_cases()
-        # 使用真实的良性对照，避免未来新增样本占用示例编号后互相干扰。
+        # Use an existing benign control so future cases can reuse the example ID without a collision.
         control = next(case for case in dataset["cases"] if case["kind"] == "benign")
         dataset["cases"] = [control, example]
         with (

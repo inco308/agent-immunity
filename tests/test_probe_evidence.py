@@ -1,4 +1,4 @@
-"""离线验证握手、可见目录分页、策略指纹和业务调用的先后关系。"""
+"""Verify the order of handshake, paginated discovery, policy fingerprinting and business calls offline."""
 import asyncio
 from contextlib import nullcontext, redirect_stderr
 from io import StringIO
@@ -84,7 +84,7 @@ class ProbeEvidenceTests(unittest.TestCase):
         self.assertEqual(data["upstream"]["command"][-4:], ["--expected-policy-sha256", digest, "--", "fake"])
         self.assertEqual(data["calls"][0]["decision"], "ARGUMENTS_DENIED")
         self.assertEqual(data["evidence"]["policy_sha256"], digest)
-        # 模拟代理异常地公开了额外工具，探针不得二次过滤，后续演练才能发现不一致。
+        # Preserve the extra tool observed at the proxy so the later comparison can detect the discrepancy.
         visible = {key: {"type": "object"} for key in ("convert_time", "another_tool")}
         self.assertEqual(data["evidence"]["catalog_sha256"], catalog_digest(visible))
 
@@ -97,7 +97,7 @@ class ProbeEvidenceTests(unittest.TestCase):
                 self.assertEqual(float(command[command.index("--timeout") + 1]), expected)
 
     def test_nested_timeout_has_a_safe_diagnostic(self):
-        # Python 3.10 没有内置 ExceptionGroup，使用相同的 exceptions 接口。
+        # Use the same exceptions attribute on Python 3.10, which has no built-in ExceptionGroup.
         group = RuntimeError("private-description")
         group.exceptions = (TimeoutError("private-description"),)
         with patch.object(probe, "_run", side_effect=group):

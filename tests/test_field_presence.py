@@ -1,4 +1,4 @@
-"""存在性断言要能区分字段缺失、显式 null 和无法核实。"""
+"""Distinguish a missing field, an explicit null and an unverifiable path in presence assertions."""
 import json
 from pathlib import Path
 import unittest

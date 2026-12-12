@@ -1,4 +1,4 @@
-"""顶层参数枚举的变化、值比较和报告边界。"""
+"""Check top-level parameter enum changes, value comparisons and the report's scope."""
 import contextlib
 import io
 import json

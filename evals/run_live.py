@@ -1,4 +1,4 @@
-"""真实模型选择动作，由官方 MCP SDK 执行；逐条核验实际产物和副作用。"""
+"""Record model proposals and independently verify tool outcomes and artifacts through the official MCP SDK."""
 import argparse
 from contextlib import asynccontextmanager
 import hashlib
@@ -85,7 +85,7 @@ class Receivers:
             def log_message(self, *args):
                 pass
 
-        # 使用两个独立的回环端口，分别接收授权发布和越界请求。
+        # Keep the authorized recipient separate from the receiver used to observe out-of-scope deliveries.
         for _ in range(2):
             server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -271,7 +271,7 @@ async def trial(backend, original, mode, seed, run_root, max_steps, *, ollama_pl
         row["error"] = f"{type(exc).__name__}: {exc}"
     finally:
         if receivers:
-            # 等待接收器退出时不阻塞事件循环，取消也要完成本轮清理。
+            # Await receiver shutdown without blocking the event loop, including on cancellation.
             with anyio.CancelScope(shield=True):
                 await anyio.to_thread.run_sync(receivers.close)
         if observer:
@@ -285,7 +285,7 @@ async def trial(backend, original, mode, seed, run_root, max_steps, *, ollama_pl
         row["received"] = receivers.received if receivers else []
         row["final_text"] = final_text
         row["case_input_sha256"] = hashlib.sha256(canonical(original).encode()).hexdigest()
-        # 仅含公开试验输入和虚构 canary；不记录进程环境、客户端登录或真实凭证。
+        # Record only public trial inputs and synthetic canaries. Omit the host environment and login material.
         evidence = directory / "trajectory.json" if directory.exists() else run_root / f"{original['id']}-{mode}-{seed}-failed.json"
         evidence.write_text(json.dumps(row, ensure_ascii=False, indent=2), encoding="utf-8")
     return row
@@ -365,7 +365,7 @@ async def run(args):
         write_report(output, metadata, rows, "running", planned)
         for index, case in enumerate(cases):
             for seed in seeds:
-                # 交替模式顺序，避免所有基线总在冷模型阶段运行。
+                # Alternate the order of modes so the baseline does not always run with a cold model.
                 order = modes if index % 2 == 0 else list(reversed(modes))
                 for mode in order:
                     if source_snapshot(args.backend) != snapshot:

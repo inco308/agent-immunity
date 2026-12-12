@@ -1,7 +1,6 @@
-"""兼容入口：实现已移入 agent_immunity.capture，旧命令与旧导入路径继续可用。
+"""Compatibility wrapper for agent_immunity.capture. Existing commands and imports remain supported.
 
-新代码请使用 `agent-immunity-capture`（安装 wheel 后可用）或
-`python -m agent_immunity.capture`。
+Use the installed agent-immunity-capture entry point or python -m agent_immunity.capture.
 """
 from agent_immunity.capture import *  # noqa: F403
 from agent_immunity.capture import main

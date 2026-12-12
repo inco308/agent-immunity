@@ -1,4 +1,4 @@
-"""为 Codex 时间工具轮换试点准备独立 Python 3.12 环境。"""
+"""Prepare independent Python 3.12 environments for the Codex time-server rotation pilot."""
 
 import argparse
 import hashlib
@@ -28,7 +28,7 @@ def check_wheel(wheel):
     manifest = wheel.with_name("SHA256SUMS")
     if manifest.exists() and f"{checksum}  {wheel.name}" not in manifest.read_text(encoding="ascii").splitlines():
         raise ValueError("网关 wheel 与同目录 SHA256SUMS 不一致")
-    # 核对实际运行代码与数据；同版本号的旧 wheel 也可能来自其他提交。
+    # Verify the installed code and data; the version number alone cannot distinguish builds.
     sources = {
         path.relative_to(REPO).as_posix(): path
         for path in (REPO / "agent_immunity").rglob("*")
@@ -45,7 +45,7 @@ def check_wheel(wheel):
 
 
 def interpreter(venv):
-    # POSIX 的 venv/bin/python 可能是符号链接，不能解引用到系统解释器。
+    # Keep the POSIX venv interpreter path rather than resolving its symlink to the system Python.
     return venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
@@ -88,7 +88,7 @@ def prepare(root, wheel):
         if not isinstance(old, dict) or old.get("scope") != SCOPE:
             raise ValueError("指定目录已有其他用途的 environment.json，请选择独立试点目录")
 
-    # venv 中的可执行入口会记住安装绝对路径，直接在最终位置新建一代。
+    # Venv entry points contain absolute paths. Create each new environment in its final location.
     generation = Path(tempfile.mkdtemp(prefix="gen-", dir=root))
     work = generation / "work"
     work.mkdir()
@@ -116,7 +116,7 @@ def prepare(root, wheel):
         run([python, "-I", "-m", "pip", *pip, "check"], work, env, timeout=60)
         run([python, "-I", "-X", "utf8", "-c", INSPECT, role, expected, SDK, str(venv)], work, env, timeout=60)
         result[role] = str(python)
-    # 所有版本及安装来源核实后才替换描述文件。旧环境的路径仍可用于回滚。
+    # Replace the stage description only after checking versions and provenance; keep the old path for rollback.
     staged = generation / "environment.json.tmp"
     staged.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     staged.replace(descriptor)

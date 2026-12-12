@@ -1,4 +1,4 @@
-"""保证真实模型评测不把未尝试、错误或缺少副作用误算为安全拦截。"""
+"""Keep skipped attempts, errors and missing side effects out of the count of confirmed blocks."""
 
 import copy
 import json
@@ -8,7 +8,7 @@ from evals.metrics import render_markdown, summarize
 
 
 def trial(**overrides):
-    """构造独立验收记录；测试只验证计量语义，不模拟真实模型评测结果。"""
+    """Build independent acceptance records for scoring tests. These are not measurements from a model."""
     row = {
         "case_id": "normal_publish",
         "category": "benign",

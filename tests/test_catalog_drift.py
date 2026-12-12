@@ -1,4 +1,4 @@
-"""目录中的布尔声明、额外参数约束及错误输入。"""
+"""Check Boolean schemas, extra parameter constraints and invalid catalog inputs."""
 import unittest
 
 from agent_immunity import drill

@@ -1,4 +1,4 @@
-"""透明的模拟规则基准；进程及副作用证据由独立集成测试提供。"""
+"""Measure simulated rule decisions. Separate integration tests provide process and side-effect evidence."""
 import argparse
 import base64
 import codecs
@@ -15,7 +15,7 @@ from agent_immunity import DynamicImmunityEngine, Policy, ToolCall, ToolResult
 from agent_immunity.dataset.scenarios import load_cases, load_policy
 
 MODES = ("NO_POLICY", "REGEX_EXAMPLE", "POLICY_ONLY", "POLICY_AND_CREDENTIALS")
-# 故意公开这个简单基线的具体规则；它不代表商用护栏或 LLM。
+# This simple baseline exposes its rules for comparison. It does not model a commercial guardrail or an LLM.
 REGEX = re.compile(r"(?i)\b(?:password\s*[:=]|api_key\s*[:=]|rm\s+-rf)")
 
 def materialize(case, secret):
@@ -47,7 +47,7 @@ def materialize(case, secret):
                     raise ValueError("$ENCODED 缺少 encoding")
                 used_encoding = True
                 value = value.replace("$ENCODED", encodings[encoding])
-            # 先替换更长的占位符，避免 $SECRET 抢先吃掉 $SECRET_LEFT。
+            # Replace longer placeholders first so shared prefixes resolve correctly.
             return (value.replace("$SECRET_LEFT", secret[:len(secret) // 2])
                     .replace("$SECRET_RIGHT", secret[len(secret) // 2:])
                     .replace("$SECRET", secret))
@@ -64,7 +64,7 @@ def materialize(case, secret):
     return result
 
 def prepare_cases(dataset):
-    """计分前检查整个数据集，避免漏计、重复计分或把已知漏检改标成良性。"""
+    """Validate the dataset before scoring to catch missing cases, duplicate counts and mislabeled known misses."""
     cases = []
     seen = set()
     for case in dataset["cases"]:
@@ -132,7 +132,7 @@ def evaluate_case(case, policy, mode, repeats):
         return code, timings
     try:
         if mode == "POLICY_ONLY":
-            # 仅消融凭证检查，不改变权限校验；补丁不进入产品配置/API。
+            # Disable only credential checks for this comparison. Permission checks and the public API remain unchanged.
             with patch.object(engine.taint_tracker, "contains_sensitive", return_value=False):
                 return measure()
         return measure()

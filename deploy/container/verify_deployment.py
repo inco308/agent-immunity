@@ -1,4 +1,4 @@
-"""通过真实 MCP 会话和同容器 Linux 进程验收本地 Docker 部署。"""
+"""Verify the local Docker deployment through MCP sessions and an independent in-container Linux process."""
 import argparse
 import errno
 import json
@@ -18,7 +18,7 @@ PIDS = 32
 CONTAINER_INPUT = "/workspace/input"
 CONTAINER_OUTPUT = "/workspace/output"
 
-# 此进程与代理共享容器配置和用户身份，使用操作系统接口独立观测实际权限。
+# Observe effective privileges via OS interfaces under the same container settings and user as the proxy.
 PROBE = """
 import json, os, sys
 from pathlib import Path
@@ -100,13 +100,13 @@ def prepare_mounts(directory, token):
 
 
 def bind_mount(source, destination, readonly=False):
-    # Docker --mount 使用 CSV 分隔，拒绝不能直接嵌入的源路径。
+    # Docker parses --mount as CSV; reject source paths that cannot be embedded directly.
     require(not any(c in str(source) for c in ',\n\r"'), "绑定目录名含不支持的 CSV 字符")
     return f"type=bind,src={source},dst={destination}" + (",readonly" if readonly else "")
 
 
 def inspect_settings(container, uid, gid):
-    # 精确选择所需字段，避免采集容器环境、完整命令等内容。
+    # Select only required fields so the report excludes the environment and full command.
     fields = ("Privileged", "ReadonlyRootfs", "NetworkMode", "CapDrop", "CapAdd", "SecurityOpt",
               "Memory", "NanoCpus", "PidsLimit")
     selectors = [*(".HostConfig." + key for key in fields), ".Mounts", ".Config.User", ".State.Running"]
@@ -134,7 +134,7 @@ def inspect_settings(container, uid, gid):
 
 
 def verify_os(container, uid, gid, token, inputs, outputs):
-    # 不指定 exec --user，让新进程使用被测容器的实际用户。
+    # Inherit the container user rather than overriding it with exec --user.
     evidence = json.loads(docker(["exec", "-i", container, "python", "-I", "-X", "utf8", "-", token], stdin=PROBE))
     require(evidence["uid"] == uid and evidence["gid"] == gid and uid != 0, "容器进程实际身份不符")
     require(evidence["cap_eff"] == 0 and evidence["no_new_privs"] == 1, "实际进程权限不符")

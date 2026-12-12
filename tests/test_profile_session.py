@@ -1,4 +1,4 @@
-"""只跑小规模追踪和评分故障注入，完整压力场景由 --stress 显式启用。"""
+"""Exercise small tracking and scoring-failure cases. The full stress workload requires --stress."""
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json

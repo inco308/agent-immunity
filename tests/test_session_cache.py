@@ -1,4 +1,4 @@
-"""凭证变体只在会话内复用，缓存预算不能改变安全判定。"""
+"""Reuse credential variants within a session without changing decisions when the cache budget is reached."""
 import base64
 import unittest
 from unittest.mock import patch

@@ -1,2 +1,2 @@
-# setuptools 默认会把项目根目录下的测试一起收进 sdist。
+# setuptools would otherwise include the repository's tests in the sdist.
 prune tests

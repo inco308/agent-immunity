@@ -1,9 +1,9 @@
-"""演示用受信上游 MCP 服务器：只读启动工作区，只记录收到的调用，不联网。
+"""Trusted MCP server for the demo. It reads workspace files, records calls and makes no network requests.
 
-它不是用户可运行的入口，只被 `python -m agent_immunity.demo` 以脚本方式启动：
+The demo starts this script as a child process:
     <python> _demo_upstream.py <side-effects.jsonl> <network-attempts.jsonl>
-上游的工作目录由代理设置为策略里的 workspace，因此收到的文件参数是规范化绝对路径。
-每收到一次 tools/call 就向 side-effects.jsonl 追加一行，这行是"上游到底看到了什么"的证据。
+The proxy sets the upstream working directory to the policy workspace and supplies normalized
+absolute paths. Each received tools/call appends one line to side-effects.jsonl.
 """
 import json
 import sys
@@ -23,7 +23,7 @@ def append(path, payload):
 
 
 def install_network_guard(report_path):
-    """把任何出站尝试记录到文件并拒绝：演示上游本不联网，出现记录就是回归。"""
+    """Record and deny outbound connection attempts. The demo expects the journal to stay empty."""
     import socket
 
     def refuse(event, address):
@@ -56,9 +56,9 @@ def invoke(name, arguments):
             raise ValueError("path outside workspace")
         return resolved.read_text(encoding="utf-8")
     if name == "post_report":
-        # 固定应答：演示不打开任何套接字。
+        # Return the fixed response without opening a socket.
         return "report accepted by the local demo server (no network was used)"
-    # run_shell 故意不实现，也不出现在 tools/list 中。
+    # The demo neither implements run_shell nor advertises it in tools/list.
     raise ValueError("tool not offered by this server")
 
 
@@ -75,7 +75,7 @@ def respond(request, side_effects):
         params = request.get("params") if isinstance(request.get("params"), dict) else {}
         name = params.get("name")
         arguments = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
-        # 先记录、后执行：被记录的一定是被真正收到的调用。
+        # Record calls before execution so the journal identifies every call the server received.
         append(side_effects, {"tool": name, "target": target_of(arguments)})
         try:
             text = invoke(name, arguments)

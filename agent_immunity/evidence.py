@@ -11,10 +11,10 @@ from .core.policy import ToolPolicy, canonical
 
 
 def _policy_value(value):
-    # asdict 会尝试深拷贝只读映射，逐字段读取也能覆盖以后新增的策略字段。
+    # Walk fields rather than using asdict, which attempts to deep-copy read-only mappings.
     if is_dataclass(value):
         data = {field.name: _policy_value(getattr(value, field.name)) for field in fields(value)}
-        # 未启用按目录跟踪的策略仍可核对新增此字段之前采集的证据。
+        # Keep evidence from before directory tracking comparable when the policy does not enable it.
         if isinstance(value, ToolPolicy) and not value.sensitive_text_roots:
             data.pop("sensitive_text_roots", None)
         return data

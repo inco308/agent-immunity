@@ -1,4 +1,4 @@
-"""核对部署证据判据与容器清理归属。真实部署验收由 Linux Docker 执行。"""
+"""Verify the deployment evidence criteria and cleanup ownership. Linux Docker runs the actual deployment check."""
 import json
 import unittest
 from unittest.mock import patch

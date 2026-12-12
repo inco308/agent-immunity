@@ -1,7 +1,6 @@
-"""跨字段凭证拆分回归。
+"""Verify decisions for known credentials spanning adjacent argument values.
 
-只把同一个已知凭证拆到相邻参数、不做任何编码变换，连接参数值后才构成凭证。
-用例清单见 tests/fixtures/cross_field_cases.json；顺序相反或不相关字段必须放行。
+The synthetic cases in tests/fixtures/cross_field_cases.json include ordering and unrelated-field controls.
 """
 import json
 import unittest

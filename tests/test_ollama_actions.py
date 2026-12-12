@@ -1,4 +1,4 @@
-"""Ollama 动作协议的离线回归。所有用例只观察解码结果。"""
+"""Offline action-protocol tests that inspect the Ollama decoder output."""
 
 from decimal import Decimal
 import json
@@ -165,7 +165,7 @@ class OllamaActionTests(unittest.TestCase):
         for excess in ("a" * (capacity + 1), "字" * (capacity // 3 + 1)):
             with self.subTest(bytes=len(excess.encode("utf-8"))), self.assertRaises(ValueError):
                 decode_action(prefix + excess + suffix)
-        # 动作对象、arguments 和报告对象已经占三层，后续使用嵌套数组。
+        # The action, arguments and report objects occupy three levels before the nested arrays.
         def nested_action(arrays):
             return numeric_action("[" * arrays + "0" + "]" * arrays)
         decode_action(nested_action(MAX_JSON_DEPTH - 3))
