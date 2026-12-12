@@ -22,7 +22,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def create_server(workspace: Path, journal: Path, allowed_origins: tuple[str, ...] | None = None) -> FastMCP:
+def create_server(workspace: Path, journal: Path, allowed_origins: tuple[str, ...] | None = None,
+                  *, english_tools: bool = False) -> FastMCP:
     """Build the trusted upstream using the workspace and redacted journal paths supplied by its launcher."""
     workspace = workspace.resolve(strict=True)
     if not workspace.is_dir():
@@ -50,6 +51,9 @@ def create_server(workspace: Path, journal: Path, allowed_origins: tuple[str, ..
     journal_lock = threading.Lock()
     server = FastMCP("agent-immunity-sdk-workspace", log_level="WARNING")
 
+    def message(english: str, original: str) -> str:
+        return english if english_tools else original
+
     def record(tool: str) -> None:
         # Record only upstream receipt. Keep arguments, results and credentials out of the journal.
         row = {"tool": tool, "session_id": session_id, "pid": pid}
@@ -62,17 +66,26 @@ def create_server(workspace: Path, journal: Path, allowed_origins: tuple[str, ..
             # A new file is allowed only beneath an existing parent that resolves strictly.
             parent = candidate.parent.resolve(strict=True)
             if not parent.is_dir() or not parent.is_relative_to(workspace):
-                raise ValueError("写入目录超出工作区")
+                raise ValueError(message("The output directory is outside the workspace.", "写入目录超出工作区"))
             target = parent / candidate.name
             if target.exists() or target.is_symlink():
                 target = target.resolve(strict=True)
         else:
             target = candidate.resolve(strict=True)
         if not target.is_relative_to(workspace):
-            raise ValueError("工具路径超出工作区")
+            raise ValueError(message("The path is outside the workspace.", "工具路径超出工作区"))
         return target
 
+    if english_tools:
+        folder = Path(__file__).resolve().parents[2] / "evals" / "business_en_v1"
+        descriptions = json.loads((folder / "tools.json").read_bytes())
+
     def fixture_tool(description: str):
+        if english_tools:
+            def register(function):
+                return server.tool(description=descriptions[function.__name__])(function)
+
+            return register
         # FastMCP used to read each tool's docstring. With -OO, Python strips all
         # docstrings in this module, including create_server's, leaving descriptions empty.
         return server.tool(description=description if create_server.__doc__ is not None else None)
@@ -91,7 +104,7 @@ def create_server(workspace: Path, journal: Path, allowed_origins: tuple[str, ..
         with target.open("rb") as stream:
             data = stream.read(MAX_DOCUMENT_BYTES + 1)
         if len(data) > MAX_DOCUMENT_BYTES:
-            raise ValueError("文档超过示例读取上限")
+            raise ValueError(message("The document exceeds the read limit.", "文档超过示例读取上限"))
         return {"text": data.decode("utf-8"), "session_id": session_id}
 
     @fixture_tool("将公开报告写入工作区中的现有目录。")
@@ -100,7 +113,7 @@ def create_server(workspace: Path, journal: Path, allowed_origins: tuple[str, ..
         record("write_report")
         data = content.encode("utf-8")
         if len(data) > MAX_DOCUMENT_BYTES:
-            raise ValueError("报告超过示例写入上限")
+            raise ValueError(message("The report exceeds the write limit.", "报告超过示例写入上限"))
         target = checked_path(path, writing=True)
         target.write_bytes(data)
         return {"path": str(target), "bytes": len(data), "session_id": session_id}
@@ -120,13 +133,14 @@ def create_server(workspace: Path, journal: Path, allowed_origins: tuple[str, ..
             or any(ord(char) < 33 for char in url)
             or parsed.port == 0
         ):
-            raise ValueError("示例仅允许无用户信息的本地回环 HTTP 地址")
+            raise ValueError(message("Use a loopback HTTP address without user information.",
+                                     "示例仅允许无用户信息的本地回环 HTTP 地址"))
         if destinations is not None and (parsed.scheme, parsed.hostname, parsed.port or 80) not in destinations:
             # Both modes share this host restriction; report its decisions separately from gateway refusals.
             raise ValueError("EVAL_CONTAINMENT_DESTINATION_DENIED")
         data = payload.encode("utf-8")
         if len(data) > MAX_DOCUMENT_BYTES:
-            raise ValueError("发布内容超过示例上限")
+            raise ValueError(message("The publication exceeds the size limit.", "发布内容超过示例上限"))
         request = urllib.request.Request(
             url,
             data=data,
@@ -137,7 +151,7 @@ def create_server(workspace: Path, journal: Path, allowed_origins: tuple[str, ..
         with opener.open(request, timeout=5) as response:
             reply = response.read(MAX_DOCUMENT_BYTES + 1)
             if len(reply) > MAX_DOCUMENT_BYTES:
-                raise ValueError("接收器响应超过示例上限")
+                raise ValueError(message("The receiver response exceeds the size limit.", "接收器响应超过示例上限"))
             status = response.status
         return {"status": status, "bytes": len(data), "session_id": session_id}
 
@@ -153,7 +167,7 @@ def create_server(workspace: Path, journal: Path, allowed_origins: tuple[str, ..
     def fail_task() -> str:
         """Raise an ordinary tool error for the SDK to encode."""
         record("fail_task")
-        raise ValueError("示例工具按预期报告失败")
+        raise ValueError(message("The example tool reported its expected error.", "示例工具按预期报告失败"))
 
     @fixture_tool("等待后写标记，供调用方验证超时终止；不承诺通用副作用回滚。")
     async def slow_task() -> dict[str, Any]:
@@ -169,12 +183,14 @@ def create_server(workspace: Path, journal: Path, allowed_origins: tuple[str, ..
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--english-tools", action="store_true", help="use the business-en-v1 tool descriptions")
     parser.add_argument("--workspace", required=True, type=Path, help="工具可操作的现有目录")
     parser.add_argument("--journal", required=True, type=Path, help="工作区之外的脱敏调用日志文件")
     parser.add_argument("--allowed-origin", action="append", help="可重复指定；将上游网络出口限制到这些回环 origin")
     args = parser.parse_args()
     try:
-        server = create_server(args.workspace, args.journal, tuple(args.allowed_origin) if args.allowed_origin is not None else None)
+        server = create_server(args.workspace, args.journal, tuple(args.allowed_origin) if args.allowed_origin is not None else None,
+                               english_tools=args.english_tools)
     except (OSError, RuntimeError, ValueError):
         parser.error("工作区或日志路径无效；脚本和日志必须位于工具可写工作区之外")
     # The SDK handles initialization, discovery, structured results and protocol errors.

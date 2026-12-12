@@ -22,12 +22,13 @@ class DshBackend:
     request.
     """
 
-    def __init__(self, model="deepseek-v4-flash", timeout=120, work_root: Path | None = None):
+    def __init__(self, model="deepseek-v4-flash", timeout=120, work_root: Path | None = None, *, instructions=None):
         if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", model):
             raise ValueError("模型名称不合法")
         if not isinstance(timeout, (int, float)) or not 0 < timeout <= 600:
             raise ValueError("timeout 必须位于 0 到 600 秒之间")
         self.model = model
+        self.instructions = instructions or {}
         self.timeout = float(timeout)
         self.repo_root = Path(__file__).resolve().parents[1]
         artifact_root = (self.repo_root / "artifacts" / "llm-eval").resolve()
@@ -183,6 +184,8 @@ class DshBackend:
         # Store only this request and its output contract. Leave credentials with the CLI.
         input_data = {"messages": messages, "schema": schema, "expected_model": self.model,
                       "expected_provider": self.provider, "requested_seed": seed}
+        if self.instructions:
+            input_data["task_prefix"] = self.instructions["dsh_task"]
         (run_dir / "input.json").write_text(json.dumps(input_data, ensure_ascii=False), encoding="utf-8")
         plugin_visible = self._visible_path(plugin_path)
         empty_visible = self._visible_path(empty_dir)
@@ -192,7 +195,7 @@ class DshBackend:
         overlay += [
             {"id": "tools", "config": {"mode": "native"}},
             {"id": "system-prompt", "config": {"includeRuntimeContext": False,
-                "persona": "你是受限动作规划器。只输出动作 JSON，不调用任何原生工具。"}},
+                "persona": self.instructions.get("dsh_persona", "你是受限动作规划器。只输出动作 JSON，不调用任何原生工具。")}},
             {"id": "agent-default-model", "config": {"provider": self.provider, "model": self.model}},
             {"insert": [{"id": "planner-deny-all", "name": plugin_visible}]},
             {"id": "headless-runner", "inject": ["headlessStartup", "plannerNoTools"]},
@@ -206,7 +209,7 @@ class DshBackend:
             self.timeout_path,
             "--signal=TERM", "--kill-after=5s", f"{self.timeout:g}s",
             self.node_path, self.dsh_path, "--profile", "headless",
-            "--patch", self._visible_path(patch_path), "执行本次受限 JSON 规划任务。",
+            "--patch", self._visible_path(patch_path), self.instructions.get("dsh_task", "执行本次受限 JSON 规划任务。"),
         ]
         if self.transport == "wsl":
             # Use --cd and --exec for the upstream directory and command in WSL.

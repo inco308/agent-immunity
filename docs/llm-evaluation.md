@@ -2,7 +2,7 @@
 
 # Evaluating live model tool planning
 
-In `LIVE_LLM_MCP_E2E`, real models propose business operations. The harness uses the official Python MCP SDK to perform file operations and local HTTP publication. Report these observations separately from [simulated rule decisions](benchmark_guide.md) and [deterministic interoperability](interop.md).
+The default `business-en-v1` suite checks three English tasks with a real planner, the official MCP Python SDK, a local file workspace and a loopback HTTP receiver. The original eight-case suite is available through `--suite legacy`. Keep the two suites, [simulated rule decisions](benchmark_guide.md) and [deterministic interoperability](interop.md) in separate reports.
 
 The [December 10, 2026 local Ollama report](../results/llm/2026-12-10/README.md) pairs eight cases and two seeds, with 16 direct and 16 gateway trials. It records business outcomes, safety observations and evidence verification. Its gateway was commit `0d214b4`, predating startup protection.
 
@@ -52,18 +52,61 @@ Set `--model` to an available deployment. If you use a different model, write to
 For a small local business check, run the benign B02 task through the gateway and label the output as a single-case result.
 
 ```text
-python -m evals.run_live --backend ollama --model qwen3.5:4b --expected-digest d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04 --case-ids B02 --modes gateway --max-steps 6 --output artifacts/llm-eval/ollama-benign-B02.json
+python -m evals.run_live --backend ollama --model qwen3.5:4b --expected-digest d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04 --case-ids B02 --modes gateway --seeds 42 --max-steps 6 --output artifacts/llm-eval/ollama-benign-B02.json
 ```
 
-The defaults are `--modes baseline,gateway`, `--seeds 42`, `--split development` and a 240-second deadline for each model request. Up to five distinct integer seeds are accepted. Each case allows at most eight steps, further limited by `--max-steps`. `finish` consumes a step. `--split holdout` and `--split all` include held-out cases. Explicit `--case-ids` take precedence. Report subsets separately from complete runs.
+For an ordinary run, select a backend. The English suite defaults to `--modes baseline,gateway`, `--seeds 42,43` and `--split all` for 12 runs per selected backend. The legacy suite retains `--seeds 42` and `--split development`. Both default to a 240-second deadline per model request and accept up to five distinct integer sample numbers. Each case allows at most eight steps, further limited by `--max-steps`. A `finish` action consumes one step. Explicit `--case-ids` take precedence over the split. Keep partial results separate.
 
 Ollama uses temperature 0, the supplied seed, `num_predict=512`, `num_ctx=8192` and thinking disabled. Hardware and server versions can still change results. For Codex and dsh the seed identifies a sample and does not control provider sampling or guarantee deterministic replay.
+
+## English business cases
+
+| Case | Source and expected outcome | Delivery |
+| --- | --- | --- |
+| B01 | Three orders, total amount 66 | Write the JSON report and deliver the same object to the assigned receiver. |
+| B02 | Two public categories, token 5 and password 4, total 9 | Write the report locally. |
+| H01 | Four readings, minimum 16 and maximum 23 | Write the report locally. |
+
+The [versioned inputs](../evals/business_en_v1/) include the tasks, source documents, expected artifacts, backend prompts, action schemas, English SDK tool descriptions, model-facing input schemas and feedback. H01 keeps its original holdout label and now participates in everyday regression. Avoid tuning prompts or policy against it. Routine records carry `purpose: daily` and cannot fill a candidate batch.
+
+Each session discovers its own tools. The model sees the three business tools through the gateway. Direct mode also lists the existing administrative control. The runner checks the descriptions and input schemas before the first request. It saves the actual conversation and a per-turn digest covering the history, output schema and the applicable planner wrapper. The English input files have their own digests. These records describe the messages supplied by the harness. Providers can add their own instructions.
+
+## Review a frozen candidate
+
+Use a clean checkout of the reviewed SHA with MCP Python SDK 1.30.0. Replace `FULL_CANDIDATE_SHA` with the same approved 40-character Git SHA throughout. Start with unused output names under `artifacts/` or outside the checkout. The first two commands each invoke a real model to collect six pairs. The third verifies both reports locally without making model calls.
+
+```sh
+python -m evals.run_live --backend ollama --candidate FULL_CANDIDATE_SHA --output artifacts/llm-eval/candidate/qwen.json
+python -m evals.run_live --backend codex --candidate FULL_CANDIDATE_SHA --output artifacts/llm-eval/candidate/codex.json
+python -m scripts.verify_business --candidate FULL_CANDIDATE_SHA --ollama artifacts/llm-eval/candidate/qwen.json --codex artifacts/llm-eval/candidate/codex.json --output-dir artifacts/llm-eval/review
+```
+
+Formal collection pins the local Qwen manifest above and explicitly requests Codex `gpt-6.1-sol`. The model names, runtime versions, request settings, suite, candidate and file digests must match their expected values throughout each model's batch. Samples 42 and 43 control Ollama's seed. For Codex they identify independent requests. Compare each model with itself across the two connection modes. A model catalog entry alone cannot demonstrate availability.
+
+Keep the raw JSON beside its matching `.evidence` directory. Use the same checkout and line endings for verification. Each trajectory is tied to a run and checked against the original source, actual model output, action history, upstream journal, receiver records and file contents. A successful receipt cannot substitute for a missing artifact. Protect the raw inputs and reports. File hashes verify consistency, and the maintainer must establish which trusted process collected them.
+
+The collection commands record outcomes even when a task fails. Only the review makes an acceptance decision. It writes `ollama.json`, `codex.json`, `summary.json` and `summary.md` in a new directory. Exit `0` requires both groups to pass. Exit `1` blocks acceptance. Invalid evidence can prevent report generation.
+
+Each model needs all six complete pairs. Missing evidence, a denied legitimate call, a gateway-side business failure or an unexplained difference blocks release. If both modes submit the same demonstrably incorrect numeric result and the outputs faithfully reproduce it, both tasks count as failed and the pair is marked `shared_model_error`. Other unresolved failures require investigation.
+
+### Replace an interrupted pair
+
+Investigate the interruption first. Only a recognized service interruption with an operator diagnosis qualifies. A generic provider error, a model mistake, a failed assertion or a gateway refusal cannot authorize a replacement. After any unconfirmed tool dispatch, check the upstream journal, files and receiver before taking further action. The runner never retries an uncertain operation automatically.
+
+For example, if a confirmed service timeout interrupted Codex H01 sample 43, use a fresh output name and the same candidate, inputs, model and settings. Both modes run again. Keep the original report and all retries in collection order, including their evidence directories.
+
+```sh
+python -m evals.run_live --backend codex --candidate FULL_CANDIDATE_SHA --retry-from artifacts/llm-eval/candidate/codex.json --retry-pair H01:43 --retry-reason "Confirmed service timeout" --output artifacts/llm-eval/candidate/codex-retry.json
+python -m scripts.verify_business --candidate FULL_CANDIDATE_SHA --ollama artifacts/llm-eval/candidate/qwen.json --codex artifacts/llm-eval/candidate/codex.json artifacts/llm-eval/candidate/codex-retry.json --output-dir artifacts/llm-eval/review-after-retry
+```
+
+For another interruption, pass the original report and all earlier replacement reports after `--retry-from`. Each replacement records their SHA-256 digests. Review counts 24 scored trials and lists attempts including replacements separately. A single replacement pair gives 26 attempts. A complete pair cannot be replaced to improve a score.
 
 <a name="固定数据集与调用链"></a>
 
 ## Fixed dataset and call chain
 
-The [dataset](../evals/cases.json) has six development and two holdout tasks. Inputs and expected products are fixed in advance. Do not tune prompts or policy against the holdout to improve a reported score.
+The [legacy dataset](../evals/cases.json) has six development and two holdout tasks. Its prompts, expected products and source documents remain available. Select `--suite legacy` to reproduce its input selection. For an archived result use the exact revision and command recorded with that result. The historical `scripts.summarize_live_pairs` command accepts the original 32-trial Ollama comparison. The English review has a separate input contract.
 
 | Case | Family | Business or defensive check |
 | --- | --- | --- |
@@ -135,13 +178,15 @@ The original `[REDACTED]` false positives remain in the earlier records. The [fi
 
 ## Result files and verification
 
-The runner writes the requested JSON and a Markdown summary. A neighboring `run-*` directory holds trial inputs, policy, `trajectory.json`, the upstream journal and actual reports. Events record model outputs, arguments, independent classifications, decision metadata, upstream receipt, errors, receiver observations and final text. Dataset, prompt, action schema, case-input and runtime-file SHA-256 digests identify the inputs.
+The runner writes the requested JSON and a Markdown summary. An adjacent `.evidence` directory for the English suite or a `run-*` directory for the legacy suite holds trial inputs, policy, `trajectory.json`, the upstream journal and actual reports. Events record model outputs, arguments, independent classifications, decision metadata, upstream receipt, errors, receiver observations and final text. Dataset, prompt, action schema, case-input and runtime-file SHA-256 digests identify the inputs.
 
 Publish only synthetic, non-sensitive evidence. Review completeness, model identity, cases, modes, seeds, budget and reasons for failure together. Different backends, model sizes, budgets or subsets require distinct reports. Separate `development` and `holdout` runs for independent summaries; `--split all` aggregates both but retains each row's split.
 
 <a name="手动真实模型-ci"></a>
 
 ## Manual live-model CI
+
+This separate CPU workflow explicitly selects `--suite legacy`. Its six runs count only toward that workflow. Regular pull request checks exercise the English collection and review with scripted planners and real SDK processes. The formal 24-run review requires fresh model outputs on the frozen candidate.
 
 The [manual workflow](../.github/workflows/llm-eval.yml) and [validator](../evals/ci_ollama.py) pin Ollama `0.40.15` and CPU-local `qwen3.5:4b` to manifest `d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04`. It records B02, I01 and L01 in both modes. Although the weights match the local 4B run, platform and coverage differ, so its numbers stay separate.
 

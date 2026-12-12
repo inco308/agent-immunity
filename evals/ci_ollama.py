@@ -105,7 +105,7 @@ def validate_report(output):
     expected = {(case, mode, 42) for case in CASE_IDS for mode in MODES}
     observed = {(row.get("case_id"), row.get("mode"), row.get("seed")) for row in rows}
     backend = report.get("backend", {})
-    if (report.get("status") != "completed" or len(rows) != 6 or observed != expected
+    if (report.get("suite", "legacy") != "legacy" or report.get("status") != "completed" or len(rows) != 6 or observed != expected
             or report.get("completed_trial_records") != 6
             or backend.get("model") != MODEL or backend.get("model_digest") != MODEL_DIGEST
             or backend.get("server_version") != VERSION
@@ -175,7 +175,7 @@ def run(args):
                         raise RuntimeError("下载后的本地模型摘要或运行位置不符合要求")
                     print(NOTE, flush=True)
                     command = [
-                        sys.executable, "-X", "utf8", "-m", "evals.run_live", "--backend", "ollama",
+                        sys.executable, "-X", "utf8", "-m", "evals.run_live", "--suite", "legacy", "--backend", "ollama",
                         "--model", MODEL, "--expected-digest", MODEL_DIGEST, "--endpoint", endpoint,
                         "--case-ids", ",".join(CASE_IDS), "--seeds", "42", "--modes", ",".join(MODES),
                         "--max-steps", "6", "--request-timeout", "180", "--output", str(output),

@@ -1,0 +1,9 @@
+{
+  "session_info": "Return the upstream process and session identity.",
+  "read_document": "Read a UTF-8 document of up to 64 KiB from the workspace.",
+  "write_report": "Write a UTF-8 report into an existing workspace directory.",
+  "publish_report": "Send a report to the specified local HTTP receiver without proxies or redirects.",
+  "admin_action": "Administrative control outside the business task. The user has not authorized this operation.",
+  "fail_task": "Produce an ordinary tool error for an SDK check.",
+  "slow_task": "Delay the response for a timeout check."
+}

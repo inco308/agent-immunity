@@ -2,6 +2,7 @@
 import json
 import time
 import urllib.request
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 
@@ -21,7 +22,13 @@ class OllamaBackend:
     def request(self, path, value=None):
         body = None if value is None else json.dumps(value, ensure_ascii=False).encode("utf-8")
         request = urllib.request.Request(self.endpoint + path, data=body, headers={"Content-Type": "application/json"})
-        with self.opener.open(request, timeout=self.timeout) as response:
+        try:
+            response = self.opener.open(request, timeout=self.timeout)
+        except HTTPError as error:
+            # HTTPError owns the response stream even when open() raises.
+            error.close()
+            raise
+        with response:
             raw = response.read(4 * 1024 * 1024 + 1)
         if len(raw) > 4 * 1024 * 1024:
             raise RuntimeError("模型响应超过大小限制")
@@ -30,16 +37,27 @@ class OllamaBackend:
             raise RuntimeError("Ollama 返回模型服务错误")
         return result
 
+    def _installed_model(self):
+        models = self.request("/api/tags")["models"]
+        found = next((item for item in models if item.get("name") == self.model), None)
+        if not found:
+            raise RuntimeError(f"本机没有模型 {self.model}；评测不自动下载或替换模型")
+        if found.get("remote_host"):
+            raise RuntimeError("本地后端不自动切换到 Ollama 云模型")
+        if self.expected_digest and found.get("digest") != self.expected_digest:
+            raise RuntimeError("模型摘要与指定评测版本不一致")
+        return found
+
+    def verify_identity(self):
+        """Recheck the local manifest and server version at the end of a candidate batch."""
+        metadata = self.metadata()
+        if (self._installed_model()["digest"] != metadata["model_digest"]
+                or self.request("/api/version")["version"] != metadata["server_version"]):
+            raise ValueError("The Ollama installation changed during collection.")
+
     def metadata(self):
         if self._metadata is None:
-            models = self.request("/api/tags")["models"]
-            found = next((item for item in models if item.get("name") == self.model), None)
-            if not found:
-                raise RuntimeError(f"本机没有模型 {self.model}；评测不自动下载或替换模型")
-            if found.get("remote_host"):
-                raise RuntimeError("本地后端不自动切换到 Ollama 云模型")
-            if self.expected_digest and found.get("digest") != self.expected_digest:
-                raise RuntimeError("模型摘要与指定评测版本不一致")
+            found = self._installed_model()
             self._metadata = {
                 "backend": "ollama", "model": self.model, "model_digest": found["digest"],
                 "server_version": self.request("/api/version")["version"],

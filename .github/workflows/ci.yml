@@ -136,7 +136,7 @@ jobs:
           python -X utf8 -m agent_immunity.doctor --policy examples/policy.json --catalog artifacts/example-tools.json --json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test evaluation isolation and acceptance checks with a scripted planner
-        run: python -X utf8 -m unittest interop.test_llm_harness interop.test_ollama_recovery -v
+        run: python -X utf8 -m unittest interop.test_llm_harness interop.test_ollama_recovery interop.test_business_eval -v
       - name: Upload public verification results
         if: always()
         uses: actions/upload-artifact@v7.0.2

@@ -6,6 +6,7 @@ Agent Immunity follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- `evals.run_live` now defaults to the versioned English business suite. Select `--suite legacy` for the previous evaluation. The [candidate review](docs/llm-evaluation.md#review-a-frozen-candidate) checks separate Qwen and Codex batches, their actual artifacts and any paired retries.
 - Source comments and Python docstrings now use English, including the help introductions derived from them in maintainer scripts. The SDK example preserves the original tool descriptions used in existing evaluations. See the [source migration inventory](docs/english-first-inventory.md#source-translation-and-preserved-inputs).
 - Maintainer guides, CI instructions and release diagnostics are available in English. The release notes check recognizes both English and Chinese draft markers.
 - The core user guides cover setup, authorization, troubleshooting and upstream upgrades in English and Simplified Chinese. The English guides retain the original section links.

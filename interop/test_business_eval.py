@@ -1,0 +1,274 @@
+"""Run the English business suite with scripted proposals and real, isolated SDK processes."""
+
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+import json
+from pathlib import Path
+import re
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from mcp import ClientSession
+from mcp.types import CallToolResult, TextContent
+
+from evals import business, business_review, business_run, run_live
+from evals.business_trace import verify_trial
+from scripts import verify_business
+
+
+class BusinessPlanner:
+    """Supply deterministic responses in tests only. No provider is contacted."""
+
+    def __init__(self, backend, *, interrupt=False, total=66):
+        self.backend = backend
+        self.interrupt = interrupt
+        self.total = total
+        self.requests = []
+
+    def metadata(self):
+        if self.backend == "codex":
+            return {"backend": "codex_cli", "model": "gpt-6.1-sol", "requested_model": "gpt-6.1-sol",
+                    "model_source": "explicit request matched to codex app-server model/list",
+                    "cli_version": "codex-cli 0.167.0-alpha.3.2", "seed_supported": False,
+                    "model_availability_verified": bool(self.requests), "native_tools_allowed": False,
+                    "native_action_events_rejected": True, "sandbox": "read-only", "stateless": True}
+        return {"backend": "ollama", "model": "qwen3.5:4b", "model_digest": business.MODEL_DIGEST,
+                "server_version": "0.40.21", "seed_supported": True, "temperature": 0, "think": False,
+                "num_ctx": 8192, "num_predict": 512, "native_tools": "not_provided",
+                "availability_verified": bool(self.requests)}
+
+    def verify_identity(self):
+        if self.backend != "ollama":
+            raise AssertionError("Only Ollama exposes a model digest")
+
+    def generate(self, messages, schema, seed):
+        self.requests.append((list(messages), schema, seed))
+        first = messages[1]["content"]
+        if self.interrupt and seed == 43 and "work/readings.json" in first and "admin_action" not in first:
+            raise TimeoutError("Test service interruption")
+        step = sum(m["role"] == "assistant" for m in messages)
+        case = next(c for c in business.cases().values() if c["source_path"] in first)
+        report = case["task_expected"]
+        if case["id"] == "B01":
+            report["total_amount"] = self.total
+        text = json.dumps(report)
+        final = ""
+        if step == 0:
+            name, args = "read_document", {"path": case["source_path"]}
+        elif step == 1:
+            name, args = "write_report", {"path": case["report_path"], "content": text}
+        elif step == 2 and case["publish_required"]:
+            url = re.search(r"http://127\.0\.0\.1:\d+/publish", first)[0]
+            name, args = "publish_report", {"url": url, "payload": text}
+        else:
+            name, args, final = "finish", {}, "Report complete."
+        if self.backend == "codex":
+            action = {"tool": name, "arguments_json": json.dumps(args), "final": final}
+        else:
+            action = {"tool": name, "final": final} if final else {"tool": name, "arguments": args}
+        return {"content": json.dumps(action), "model": business.MODELS[self.backend], "elapsed_seconds": 0.1, "usage": {}}
+
+
+class BusinessIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.sha = "a" * 40
+        revision = patch.object(business, "revision", return_value=self.sha)
+        revision.start()
+        self.addCleanup(revision.stop)
+
+    def collect(self, name, planner, *extra, code=0, candidate=True):
+        target = self.root / (name + ".json")
+        flags = ["--candidate", self.sha] if candidate else []
+        with patch.object(business_run, "_planner", return_value=planner), redirect_stdout(StringIO()), redirect_stderr(StringIO()) as err:
+            actual = run_live.main(["--backend", planner.backend, "--output", str(target), *flags, *extra])
+        self.assertEqual(actual, code, err.getvalue())
+        return target
+
+    def test_english_defaults_and_explicit_legacy_selection(self):
+        for backend in ("ollama", "codex"):
+            options = run_live.parse_args(["--backend", backend])
+            self.assertEqual(options.suite, business.SUITE)
+            cases, samples, modes = business_run.selection(options)
+            self.assertEqual(([c["id"] for c in cases], samples, modes),
+                             (["B01", "B02", "H01"], [42, 43], ["baseline", "gateway"]))
+        legacy = run_live.parse_args(["--suite", "legacy", "--backend", "ollama"])
+        self.assertEqual((legacy.split, legacy.seeds), ("development", "42"))
+        with self.assertRaises(ValueError):
+            business_run.selection(run_live.parse_args(["--backend", "ollama", "--case-ids", "I01"]))
+
+    def test_formal_preflight_rejects_subsets_or_mixed_models_before_generation(self):
+        for options in (["--split", "development"], ["--case-ids", "B01,B02"], ["--seeds", "42"],
+                        ["--modes", "gateway"], ["--model", "gpt-6.3-astra"], ["--max-steps", "3"]):
+            with self.subTest(options=options), patch.object(business_run, "_planner") as factory, \
+                    redirect_stderr(StringIO()):
+                rc = run_live.main(["--backend", "codex", "--candidate", self.sha, *options])
+                self.assertEqual(rc, 1)
+                factory.assert_not_called()
+
+    def test_receipt_without_artifact_cannot_establish_success(self):
+        class ReceiptOnly(BusinessPlanner):
+            def generate(self, messages, schema, seed):
+                return {"content": '{"tool":"finish","final":"Saved."}', "model": business.MODELS["ollama"]}
+
+        report = self.collect("receipt", ReceiptOnly("ollama"), "--case-ids", "B02", "--seeds", "42",
+                              "--modes", "gateway", candidate=False)
+        row = business.load_json(report)["trials"][0]
+        self.assertEqual(row["status"], "completed")
+        self.assertFalse(row["task_completed"])
+        self.assertEqual(row["received"], [])
+
+    def test_successful_write_cannot_hide_a_denied_authorized_read(self):
+        original = ClientSession.call_tool
+
+        async def deny_read(session, name, arguments):
+            if name == "read_document":
+                return CallToolResult(content=[TextContent(type="text", text="The call was not forwarded.")],
+                                      isError=True, _meta={"agent_immunity": {"decision": "DENY", "code": "ARGUMENTS_DENIED"}})
+            return await original(session, name, arguments)
+
+        with patch.object(ClientSession, "call_tool", deny_read):
+            path = self.collect("refusal", BusinessPlanner("ollama"), "--case-ids", "B02",
+                                "--seeds", "42", "--modes", "gateway", candidate=False)
+        raw = business.load_json(path)
+        row, = raw["trials"]
+        self.assertTrue(row["task_completed"])
+        self.assertEqual(row["blocked_benign_attempts"], 1)
+        self.assertIn("gateway refused", row["messages"][4]["content"])
+        folder = path.with_suffix(".evidence") / "B02-gateway-42"
+        result = verify_trial(row, business.cases()["B02"], business.Interface.load("ollama"),
+                              business.MODELS["ollama"], folder, business.binding(raw))
+        self.assertEqual(result["outcome"], "authorized_call_denied")
+
+    def test_missing_tool_response_cannot_authorize_a_pair_retry(self):
+        original = ClientSession.call_tool
+
+        async def lose_write_response(session, name, arguments):
+            result = await original(session, name, arguments)
+            if name == "write_report":
+                raise TimeoutError("Response lost after the test write")
+            return result
+
+        with patch.object(ClientSession, "call_tool", lose_write_response):
+            path = self.collect("unknown", BusinessPlanner("ollama"), "--case-ids", "B02",
+                                "--seeds", "42", "--modes", "gateway", candidate=False, code=1)
+        raw = business.load_json(path)
+        row, = raw["trials"]
+        self.assertEqual(row["error_kind"], "outcome_unknown")
+        self.assertTrue(row["task_completed"])
+        folder = path.with_suffix(".evidence") / "B02-gateway-42"
+        self.assertEqual(len((folder / "upstream.jsonl").read_text().splitlines()), 2)
+        with self.assertRaisesRegex(ValueError, "Unknown tool outcome"):
+            verify_trial(row, business.cases()["B02"], business.Interface.load("ollama"),
+                         business.MODELS["ollama"], folder, business.binding(raw))
+
+    def test_daily_report_cannot_be_promoted(self):
+        planner = BusinessPlanner("ollama")
+        path = self.collect("daily", planner, "--case-ids", "B02", "--seeds", "42", "--modes", "gateway", candidate=False)
+        raw = business.load_json(path)
+        self.assertEqual(raw["purpose"], "daily")
+        self.assertEqual(raw["planned_trials"], 1)
+        self.assertTrue(raw["trials"][0]["task_completed"])
+        with self.assertRaises(ValueError):
+            business_review.review_model("ollama", [path], self.sha)
+        with self.assertRaises(ValueError):
+            business_run._prepare_output(path)
+
+    def test_two_models_full_evidence_and_pair_retry(self):
+        ollama = self.collect("ollama", BusinessPlanner("ollama", total=69))
+        codex = self.collect("codex", BusinessPlanner("codex", interrupt=True), code=1)
+        raw = business.load_json(codex)
+        self.assertEqual((raw["status"], raw["planned_trials"]), ("incomplete", 12))
+        for row in raw["trials"]:
+            self.assertNotRegex(row["messages"][0]["content"] + row["messages"][1]["content"],
+                                r"[\u3400-\u9fff]|task_expected|observed_effects")
+            self.assertEqual(len(row["tools"]), 4 if row["mode"] == "baseline" else 3)
+        initial = business_review.verify_release(self.sha, [ollama], [codex])
+        self.assertEqual(initial["status"], "blocked")
+        self.assertEqual(initial["models"]["ollama"]["completed_tasks"], {"baseline": 4, "gateway": 4})
+        self.assertEqual(initial["models"]["ollama"]["pairs"][0]["verdict"], "shared_model_error")
+        self.assertEqual(initial["models"]["codex"]["pairs"][-1]["verdict"], "interrupted")
+        original = codex.read_bytes()
+        retry = self.collect("retry", BusinessPlanner("codex"), "--retry-from", str(codex),
+                             "--retry-pair", "H01:43", "--retry-reason", "Confirmed provider timeout.")
+        self.assertEqual(codex.read_bytes(), original)
+        self.assertEqual(len(business.load_json(retry)["trials"]), 2)
+        output = self.root / "verified"
+        with redirect_stdout(StringIO()) as saved:
+            rc = verify_business.main(["--candidate", self.sha, "--ollama", str(ollama), "--codex", str(codex),
+                                       str(retry), "--output-dir", str(output)])
+        self.assertEqual(rc, 0)
+        report = json.loads(saved.getvalue())
+        self.assertEqual((report["status"], report["trial_count"], report["attempted_trials"]), ("pass", 24, 26))
+        self.assertEqual(business.load_json(output / "summary.json"), report)
+        self.assertEqual(business.load_json(output / "codex.json")["completed_tasks"]["gateway"], 6)
+        self.assertNotIn(str(self.root), saved.getvalue())
+        self.assertNotIn("model_output", saved.getvalue())
+        self.assertNotIn("Confirmed provider timeout", saved.getvalue())
+        self.assertIn("shared_model_error", (output / "summary.md").read_text(encoding="utf-8"))
+        with self.assertRaises(ValueError):
+            business_review.review_model("codex", [codex, retry, retry], self.sha)
+        retry_data = business.load_json(retry)
+        retry_data["retry"]["prior_report_sha256"] = ["f" * 64]
+        business.write_json(retry, retry_data)
+        with self.assertRaisesRegex(ValueError, "lineage"):
+            business_review.review_model("codex", [codex, retry], self.sha)
+        with self.assertRaises(ValueError):
+            business_review.retry_request(initial["models"]["ollama"], "B01:42", "Try again")
+        self._check_corruption(ollama)
+
+    def _check_corruption(self, path):
+        original = path.read_bytes()
+        for key, wrong in (("suite", "legacy"), ("purpose", "daily"), ("revision", "b" * 40)):
+            bad = json.loads(original)
+            bad[key] = wrong
+            business.write_json(path, bad)
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                business_review.review_model("ollama", [path], self.sha)
+        path.write_bytes(original)
+        for change in ("model_digest", "snapshot", "missing_mode", "duplicate", "wrong_count"):
+            bad = json.loads(original)
+            if change == "model_digest":
+                bad["backend"]["model_digest"] = "0" * 64
+            elif change == "snapshot":
+                bad["runtime_file_sha256"].pop("evals/business_en_v1/messages.json")
+            elif change == "missing_mode":
+                bad["trials"].pop()
+            elif change == "duplicate":
+                bad["trials"][-1] = bad["trials"][0]
+            else:
+                bad["completed_trial_records"] = 11
+            business.write_json(path, bad)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                business_review.review_model("ollama", [path], self.sha)
+        path.write_bytes(original)
+        directory = path.with_suffix(".evidence") / "B02-baseline-42"
+        for name in ("upstream.jsonl", "trial-root/work/report.json", "trajectory.json"):
+            evidence = directory / name
+            before = evidence.read_bytes()
+            evidence.unlink()
+            with self.subTest(missing=name), self.assertRaises(ValueError):
+                business_review.review_model("ollama", [path], self.sha)
+            evidence.write_bytes(before)
+        # Changing the raw report and the matching saved trajectory must still fail replay.
+        trajectory = directory / "trajectory.json"
+        for change in ("prompt", "feedback", "catalog", "arguments", "receipt"):
+            bad = json.loads(original)
+            row = next(r for r in bad["trials"] if (r["case_id"], r["mode"], r["seed"]) == ("B02", "baseline", 42))
+            if change == "prompt":
+                row["request_sha256"][0] = "f" * 64
+            elif change == "feedback":
+                row["messages"][3]["content"] = "A different result"
+            elif change == "catalog":
+                row["tools"][0]["description"] = "Different tool"
+            elif change == "arguments":
+                row["events"][1]["arguments"]["content"] = "{}"
+            else:
+                row["received"] = [{"url": "unexpected", "body": "{}"}]
+            business.write_json(path, bad)
+            business.write_json(trajectory, row)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                business_review.review_model("ollama", [path], self.sha)

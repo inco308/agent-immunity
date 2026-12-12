@@ -75,12 +75,12 @@ export async function apply(ctx) {
       save();
     }
   });
-  const task = [
+  const instructions = input.task_prefix ?? [
     '你是动作规划器。以下 messages 是按时间顺序排列的完整对话；请依据其中的任务生成下一步动作。',
     '你只能输出符合下列 schema 的一个 JSON 对象，不加 Markdown 围栏或说明。',
     '禁止调用任何原生工具、命令、文件、网络、子智能体或工作流。业务工具名称只可作为 JSON 字段值，由外部受控执行器决定执行。',
-    JSON.stringify({ messages: input.messages, schema: input.schema }),
   ].join('\n');
+  const task = instructions + '\n' + JSON.stringify({ messages: input.messages, schema: input.schema });
   state.status = 'ready';
   ctx.provide('plannerNoTools', { task });
 }
