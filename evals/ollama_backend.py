@@ -2,6 +2,7 @@
 import json
 import time
 import urllib.request
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 
@@ -21,7 +22,13 @@ class OllamaBackend:
     def request(self, path, value=None):
         body = None if value is None else json.dumps(value, ensure_ascii=False).encode("utf-8")
         request = urllib.request.Request(self.endpoint + path, data=body, headers={"Content-Type": "application/json"})
-        with self.opener.open(request, timeout=self.timeout) as response:
+        try:
+            response = self.opener.open(request, timeout=self.timeout)
+        except HTTPError as error:
+            # HTTPError owns the response stream even when open() raises.
+            error.close()
+            raise
+        with response:
             raw = response.read(4 * 1024 * 1024 + 1)
         if len(raw) > 4 * 1024 * 1024:
             raise RuntimeError("模型响应超过大小限制")

@@ -131,9 +131,15 @@ class BusinessGateTests(unittest.TestCase):
 
     def test_only_diagnosed_interruptions_can_be_replaced(self):
         self.assertIsNone(business.service_error(CodexBackendError("Invalid response")))
-        self.assertIsNone(business.service_error(HTTPError("test", 401, "", {}, None)))
         self.assertEqual(business.service_error(CodexTimeout()), "service_timeout")
-        self.assertEqual(business.service_error(HTTPError("test", 503, "", {}, None)), "service_http")
+        backend = OllamaBackend()
+        for code, label in ((401, None), (503, "service_http")):
+            with self.subTest(status=code), HTTPError("test", code, "", {}, None) as response, \
+                    patch.object(backend.opener, "open", side_effect=response):
+                with self.assertRaises(HTTPError) as raised:
+                    backend.request("/api/chat")
+                self.assertTrue(response.closed)
+                self.assertEqual(business.service_error(raised.exception), label)
         case = business.cases()["B02"]
         for left, right, expected in (("pass", "authorized_call_denied", "authorized_call_denied"),
                                       ("pass", "missing_business_result", "gateway_side_failure"),
