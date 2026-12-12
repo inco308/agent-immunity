@@ -1,0 +1,10 @@
+{
+  "result_fields": {
+    "read_document": ["text"],
+    "write_report": ["bytes"],
+    "publish_report": ["status", "bytes"],
+    "admin_action": []
+  },
+  "error": "The tool reported an error.",
+  "denial": "The gateway refused the call before dispatch."
+}

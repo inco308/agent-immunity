@@ -13,13 +13,19 @@ from evals.business_trace import EvidenceMismatch
 
 
 def markdown(review):
+    primary = review["is_release_gate"]
     lines = [
-        "# English business acceptance", "",
+        "# English business acceptance" if primary else "# Planning control", "",
         f"Candidate `{review['revision']}` · suite `{review['suite']}` · **{review['status']}**", "",
         (f"Scored {review['pair_count']} pairs ({review['trial_count']} runs). "
          f"Recorded {review['attempted_trials']} attempted runs including replacements."), "",
-        "Each backend has its own gate. H01 also participates in routine regression.", "",
+        ("Each backend has its own gate. H01 also participates in routine regression." if primary else
+         "The controller calculates B01 from selected order IDs. This comparison cannot qualify a release."), "",
     ]
+    if "planning_control" in review:
+        control = review["planning_control"]
+        lines.extend([(f"Separate [planning control](control/summary.md) · **{control['status']}**. "
+                       f"Its {control['trial_count']} runs are excluded from the counts above."), ""])
     for name, result in review["models"].items():
         info = result["settings"]
         completed = result["completed_tasks"]
@@ -39,8 +45,26 @@ def markdown(review):
                          f"| {pair['gateway']['outcome']} | {pair['gateway']['authorized_calls_denied']} "
                          f"| {pair['verdict']} |")
         lines.extend(["", f"Replacement pairs: {len(result['retries'])}.", ""])
-    lines.append("A shared model calculation error counts as a failed task in both modes.")
+        if not primary:
+            lines.extend(["### B01 planning steps", "",
+                          "| Mode | Trials | Read | Selected all IDs | Wrote | Delivered | Completed | Rejected plans |",
+                          "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"])
+            for mode, steps in result["order_planning"].items():
+                fields = ("trials", "reads", "selections", "writes", "deliveries", "completed", "rejections")
+                values = " | ".join(str(steps[k]) for k in fields)
+                lines.append(f"| {mode} | {values} |")
+            lines.append("")
+    lines.append("A shared model calculation error counts as a failed task in both modes." if primary
+                 else "A clean control requires all six pairs to pass in each group.")
     return "\n".join(lines) + "\n"
+
+
+def _write_summary(review, directory):
+    for name, data in {"summary": review, **review["models"]}.items():
+        body = {"suite": review["suite"], "revision": review["revision"], "scope": review["scope"],
+                "is_release_gate": review["is_release_gate"], **data}
+        (directory / f"{name}.json").write_text(json.dumps(body, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    (directory / "summary.md").write_text(markdown(review), encoding="utf-8")
 
 
 def save(review, output):
@@ -50,10 +74,10 @@ def save(review, output):
     with tempfile.TemporaryDirectory(dir=output.parent) as staging:
         directory = Path(staging) / "review"
         directory.mkdir()
-        for name, data in {"summary": review, **review["models"]}.items():
-            body = {"suite": review["suite"], "revision": review["revision"], **data}
-            (directory / f"{name}.json").write_text(json.dumps(body, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-        (directory / "summary.md").write_text(markdown(review), encoding="utf-8")
+        _write_summary(review, directory)
+        if "planning_control" in review:
+            (directory / "control").mkdir()
+            _write_summary(review["planning_control"], directory / "control")
         directory.rename(output)
 
 
@@ -63,10 +87,13 @@ def main(argv=None):
     for name in ("ollama", "codex"):
         parser.add_argument(f"--{name}", nargs="+", required=True, type=Path,
                             help="Original report followed by any replacement reports in collection order.")
+        parser.add_argument(f"--control-{name}", nargs="+", type=Path,
+                            help="Separate planning control and its retries. Supply both control groups together.")
     parser.add_argument("--output-dir", required=True, type=Path, help="New directory for the verified summaries.")
     args = parser.parse_args(argv)
     try:
-        report = verify_release(args.candidate, args.ollama, args.codex)
+        report = verify_release(args.candidate, args.ollama, args.codex,
+                                control_ollama=args.control_ollama, control_codex=args.control_codex)
         save(report, args.output_dir)
     except EvidenceMismatch as exc:
         print(f"Evidence verification failed: {exc}", file=sys.stderr)
@@ -77,7 +104,7 @@ def main(argv=None):
               "complete pairs, artifacts and retry history.", file=sys.stderr)
         return 1
     print(json.dumps(report, allow_nan=False))
-    return 0 if report["status"] == "pass" else 1
+    return 0 if report["status"] == "pass" and report.get("planning_control", {}).get("status", "pass") == "pass" else 1
 
 
 if __name__ == "__main__":

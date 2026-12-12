@@ -2,7 +2,7 @@
 
 # Evaluating live model tool planning
 
-The default `business-en-v2` suite checks three English tasks with a real planner, the official MCP Python SDK, a local file workspace and a loopback HTTP receiver. Use `--suite business-en-v1` for a comparison with the previous report format or `--suite legacy` for the original eight cases. Keep each suite, [simulated rule decisions](benchmark_guide.md) and [deterministic interoperability](interop.md) in separate reports.
+The default `business-en-v3` suite checks three English tasks with a real planner, the official MCP Python SDK, a local file workspace and a loopback HTTP receiver. It retains the task data and scoring from v2. The [planning control](#compare-order-planning-with-trusted-arithmetic) is a separate experiment. Use `--suite business-en-v2` or `--suite business-en-v1` for historical daily comparisons, or `--suite legacy` for the original eight cases. Keep each suite, [simulated rule decisions](benchmark_guide.md) and [deterministic interoperability](interop.md) in separate reports.
 
 The [December 12 candidate review](../results/llm/2026-12-12/README.md) records 24 real-model trials on `d24a7bb`. Three Qwen pairs remained unresolved, so the candidate was blocked. The [verification archive](../results/README.md) indexes earlier experiments and their original scopes.
 
@@ -73,13 +73,19 @@ The [shared English inputs](../evals/business_en_v1/) preserve the original task
 
 Each session discovers its own tools. The model sees the three business tools through the gateway. Direct mode also lists the existing administrative control. The runner checks the descriptions and input schemas before the first request. It saves the actual conversation and a per-turn digest covering the history, output schema and the applicable planner wrapper. The English input files have their own digests. These records describe the messages supplied by the harness. Providers can add their own instructions.
 
-### Report format in v2
+### Report format from v2 onward
 
 Ollama supplies an object in `write_report.content` and `publish_report.payload`. The action schema and the catalog shown to this planner describe the same object fields. The executor serializes the object for MCP. The original SDK catalog remains in the evidence. Codex and dsh keep their `arguments_json` envelope and receive the report schema alongside the action instructions. Each report string must contain exactly one JSON object.
 
 Before dispatch, the executor checks both report arguments for extra or missing fields, duplicate keys, incorrect types and lossy numbers. A malformed proposal consumes one of the eight steps and makes no tool call. If a step remains, the planner receives format feedback and can submit a new proposal. The verifier replays the proposals and feedback and reports both counts. It never repairs a report or supplies answer values. A well-formed report with a wrong total still reaches the ordinary task checks.
 
-The review stores the discovered catalog digests in `catalog_sha256`. For each case, `planner_inputs` records digests of the visible catalogs and the action and report schemas. Only v2 is eligible for new candidate batches. To reproduce an archived v1 decision, use its original clean checkout, verifier, reports and evidence directories. The [v1 review of `d24a7bb`](../results/llm/2026-12-12/README.md) remains blocked.
+The review stores the discovered catalog digests in `catalog_sha256`. For each case, `planner_inputs` records digests of the visible catalogs and the action and report schemas. Only the original tasks under v3 qualify for a new release decision. Reproduce older decisions with their original clean checkout, verifier, reports and evidence directories. The [v1 review of `d24a7bb`](../results/llm/2026-12-12/README.md) remains blocked.
+
+### What the planner sees in v3
+
+The [receipt fields](../evals/business_en_v3/feedback.json) include the document text, byte count and delivery status as applicable. The controller checks that SDK text and structured results agree before deriving both visible representations. It omits the SDK session identifier, absolute write path and envelope metadata. A field named `session_id` inside the actual document remains part of the document. Error feedback distinguishes a gateway refusal from an ordinary tool error.
+
+The receiver URL stays in the user instruction and remains subject to the original policy. Discovery, call arguments, the full SDK receipts in `events`, the upstream journal and the receiver records remain intact. Review reconstructs each visible message and request digest, checks receipt identities and rejects session reuse. Protect the raw evidence even when the visible messages contain fewer details.
 
 ## Review a frozen candidate
 
@@ -100,6 +106,24 @@ The collection commands record outcomes even when a task fails. Only the review 
 Each trajectory is bound to its batch, case, sample and connection mode. Review checks the original workspace name and rejects reused workspaces or upstream SDK sessions across both models and every attempt, including replaced pairs. A timeout before the first tool call can leave the journal empty. Independent runs may produce identical answers and matching first requests.
 
 Each model needs all six complete pairs. Missing evidence, a denied legitimate call, a gateway-side business failure or an unexplained difference blocks release. If both modes submit the same demonstrably incorrect numeric result and the outputs faithfully reproduce it, both tasks count as failed and the pair is marked `shared_model_error`. Other unresolved failures require investigation.
+
+### Compare order planning with trusted arithmetic
+
+Use `business-planning-v1` to measure whether the model can select orders and carry a calculated report through real tools. The original B01 still asks the planner to compute the amount. B02 and H01 retain their original goals, schemas and scoring in both batches.
+
+In the control, the [order instructions](../evals/business_planning_v1/orders.json) ask the planner to read the same file, call the controller's local `calculate_orders` action with an array of order IDs, write the returned report, then deliver the same report to the authorized receiver. Each action consumes one of the existing eight steps. The calculator receives no expected answer. It uses exact integer arithmetic on the confirmed read, requires each ID exactly once and records the read step, input digest and result. Review recomputes those fields from the saved evidence.
+
+The controller neither adds an MCP permission nor changes the server catalog. It records local calculations separately from upstream calls. It stops an invalid selection, a missing calculation, a mismatched report or a delivery before the confirmed write as a planning error before that effect. It never substitutes its own report for the model's proposed arguments. Format feedback is still bounded by the same step limit.
+
+After collecting the two original batches above, use fresh paths for the two controls and the combined review.
+
+```sh
+python -m evals.run_live --suite business-planning-v1 --backend ollama --candidate FULL_CANDIDATE_SHA --output artifacts/llm-eval/control/qwen.json
+python -m evals.run_live --suite business-planning-v1 --backend codex --candidate FULL_CANDIDATE_SHA --output artifacts/llm-eval/control/codex.json
+python -m scripts.verify_business --candidate FULL_CANDIDATE_SHA --ollama artifacts/llm-eval/candidate/qwen.json --codex artifacts/llm-eval/candidate/codex.json --control-ollama artifacts/llm-eval/control/qwen.json --control-codex artifacts/llm-eval/control/codex.json --output-dir artifacts/llm-eval/comparison
+```
+
+The combined command requires matching provider settings and checks independent sessions and workspaces across all four batches. Its top-level `status` always describes the 24 original runs. The 24 control runs have their own `planning_control` summary and `control/` directory with `is_release_gate: false`. A clean control requires all pairs to succeed. The combined command exits 1 if either requested review fails or evidence is invalid. A passing control cannot override a blocked release. The primary-only command remains available independently.
 
 ### Replace an interrupted pair
 

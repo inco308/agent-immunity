@@ -78,7 +78,11 @@ def parse_action_json(raw: str):
 
 def decode_action(raw: str, *, report_objects_only=False) -> tuple[str, dict[str, str], str]:
     """Convert one action to MCP string arguments, optionally requiring structured reports."""
-    action = parse_action_json(raw)
+    return decode_parsed_action(parse_action_json(raw), report_objects_only=report_objects_only)
+
+
+def decode_parsed_action(action, *, report_objects_only=False) -> tuple[str, dict[str, str], str]:
+    """Decode an action that has already passed the bounded JSON parser."""
     if not isinstance(action, dict) or not isinstance(action.get("tool"), str):
         raise ValueError("动作必须包含字符串工具名")
     name = action["tool"]
