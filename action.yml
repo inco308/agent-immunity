@@ -116,12 +116,12 @@ runs:
         AI_ACTION_PATH: ${{ github.action_path }}
       run: |
         set -euo pipefail
-        # 调用方的工作目录可能包含同名模块。安装、检查、读取报告和生成摘要
-        # 均使用隔离模式，避免从当前目录、PYTHONPATH 或用户站点导入。
+        # A caller's checkout may contain modules with the same names. Use isolated mode
+        # for installation, checks, report parsing and the summary to exclude the checkout, PYTHONPATH and user site.
         case "$AI_INSTALL_FROM" in
           action)
-            # 优先复用本地构建环境。导入 setuptools 后可用其随附的 packaging，
-            # 也可能加载到环境中的旧版，需确认能解析 SPDX 许可证声明。
+            # Reuse the local backend if setuptools and packaging can parse SPDX license declarations.
+            # Import setuptools first so that its bundled packaging is available.
             if python -I -c "import setuptools; from packaging.version import Version; from packaging.licenses import canonicalize_license_expression; raise SystemExit(Version(setuptools.__version__) < Version('77.0.3'))" >/dev/null 2>&1; then
               python -I -m pip install --disable-pip-version-check --no-deps \
                 --no-build-isolation "$AI_ACTION_PATH"
@@ -242,12 +242,12 @@ runs:
             raise SystemExit(0)
 
         def cell(value):
-            """把不可信文本安全地放进表格单元格或行内位置。
+            """Render untrusted text in a Markdown table cell or inline.
 
-            漂移演练的工具名与字段名来自上游目录，攻击者可控；体检模式下来自本地策略文件。
-            换行会冲出表格行，尖括号会在摘要里渲染成 HTML，方括号与感叹号能注入链接和图片，
-            反引号会闭合代码跨度。这里转义全部 ASCII 标点，GFM 会把它们还原成字面量；
-            GFM 在代码跨度内不处理反斜杠转义，因此不要把 cell() 的结果包进反引号。
+            Tool and field names can come from an upstream catalog or a local policy.
+            Collapse whitespace so a value cannot start a new table row. Escape ASCII punctuation
+            so HTML, links, images and backticks render literally in GitHub Flavored Markdown.
+            Use the result outside code spans, where Markdown honors backslash escapes.
             """
             text = " ".join(str(value).split())
             return "".join("\\" + char if char in string.punctuation else char for char in text)
@@ -311,8 +311,8 @@ runs:
         AI_REPORT: ${{ steps.check.outputs.report }}
       run: |
         set -uo pipefail
-        # 比较两份策略时全部诊断都是 review 严重度，用 fail-on: error 会让放宽的授权
-        # 永远不阻断，因此基线模式单独取阈值。
+        # Policy comparison findings have review severity. Use the baseline threshold
+        # so a widened grant can block the job even when fail-on is set to error.
         if [ "$AI_MODE" = baseline ]; then
           threshold="$AI_BASELINE_FAIL_ON"
           threshold_input=baseline-fail-on

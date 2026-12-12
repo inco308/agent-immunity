@@ -1,10 +1,14 @@
-# 在 Linux Docker 中运行本地文件工具
+<a name="在-linux-docker-中运行本地文件工具"></a>
 
-这个样例允许客户端从指定目录读取一份公开资料，将结果写入专用输出目录，并在宿主上核对文件内容。容器内运行 Agent Immunity 和仓库的受信上游 `local_tools.py`。客户端通过标准输入输出连接代理，策略只登记 `read_file` 和 `write_file`。Docker 限制这两个进程可以改写的业务文件和使用的网络接口。
+# Run a local file service in Linux Docker
 
-## 构建和验收
+The client reads a public input file, writes a report in a dedicated output directory and verifies the contents on the host. The container runs Agent Immunity and the repository's trusted `local_tools.py` server. The client connects over stdio. The gateway registers only `read_file` and `write_file`. Docker constrains the writable files and network interfaces available to both processes.
 
-在 Linux/amd64 的仓库根目录执行以下命令。宿主需要 Python 3.12，以及有权访问本地 `/var/run/docker.sock` 的账户。构建和验收使用同一个以 root 身份运行的 Docker Engine。验收客户端使用锁定在宿主虚拟环境中的官方 MCP Python SDK 1.30.0。容器内的代理从当前提交构建的 wheel 安装。[验收依赖锁](../interop/requirements.lock)
+<a name="构建和验收"></a>
+
+## Build and verify
+
+Run these commands from the checkout root on Linux/amd64 with Python 3.12. The account needs access to the local `/var/run/docker.sock`. Use the same rootful Docker Engine for the build and verification. The host virtual environment uses the hash-locked MCP Python SDK 1.30.0. The gateway inside the container is installed from the wheel built at the revision under test. [Acceptance dependencies](../interop/requirements.lock)
 
 ```sh
 python3.12 -m venv artifacts/container-venv
@@ -22,21 +26,25 @@ python deploy/container/verify_deployment.py \
   --output artifacts/container-e2e/report.json
 ```
 
-构建脚本核对 wheel 内的运行时代码与当前工作树，并将 wheel、Dockerfile、策略和受信上游脚本复制到新目录。Dockerfile 按摘要固定 Linux/amd64 基础镜像，从上下文中的 wheel 离线安装代理。首次安装宿主依赖和拉取基础镜像可能需要网络。重复运行时，为构建上下文和验收报告选择新的输出目录。[构建脚本](../deploy/container/build_context.py) · [镜像定义](../deploy/container/Dockerfile)
+The build script compares the wheel's runtime code with the working tree and copies the wheel, Dockerfile, policy and upstream script into a new build context. The Dockerfile pins its Linux/amd64 base image by digest and installs the wheel offline. Installing host dependencies and fetching the base image for the first time may require network access. Use new output directories when repeating the build and verification. [Build script](../deploy/container/build_context.py) · [Dockerfile](../deploy/container/Dockerfile)
 
-## 哪些目录可用
+<a name="哪些目录可用"></a>
 
-| 容器内的位置 | Docker 设置 | 在这个工作流中的用途 |
+## Filesystem and resource limits
+
+| Container location | Docker setting | Use |
 | --- | --- | --- |
-| 镜像根文件系统 | 只读 | 保存解释器、程序和策略。 |
-| `/workspace/input` | 只读绑定挂载 | 客户端按 `input/source.txt` 读取宿主提供的文件。 |
-| `/workspace/output` | 可写绑定挂载 | 客户端写入后可读回 `output/report.txt`，宿主从该专用目录取得结果。 |
+| Image root filesystem | Read-only | Interpreter, application and policy. |
+| `/workspace/input` | Read-only bind mount | The client reads the host's `input/source.txt`. |
+| `/workspace/output` | Writable bind mount | The client writes and rereads `output/report.txt`. The host obtains the result from this directory. |
 
-容器以非 root 身份运行，移除所有 Linux capabilities，并启用 `no-new-privileges`。内存、CPU 和进程数上限分别为 128 MiB、1 个 CPU 和 32 个进程，swap 使用 Docker 默认设置。`--network none` 保留容器内的回环接口。绑定挂载在 Docker 引擎所在的主机上解析，默认可写，因此输入目录须显式指定 `readonly`。选用独立的普通目录，避免把在用的仓库、用户主目录、Docker 套接字或含其他挂载的目录交给容器。[Docker 网络设置](https://docs.docker.com/engine/network/drivers/none/) · [Docker 绑定挂载](https://docs.docker.com/engine/storage/bind-mounts/) · [容器运行参数](https://docs.docker.com/reference/cli/docker/container/run/)
+The container runs as a non-root user, drops all Linux capabilities and enables `no-new-privileges`. It has limits of 128 MiB of memory, one CPU and 32 processes. Swap uses the Docker default. With `--network none`, loopback remains available. The Docker daemon resolves bind paths on its own host. Bind mounts default to writable, so mark the input `readonly`. Use dedicated ordinary directories and keep active repositories, home directories, the Docker socket and directories containing other mounts outside them. [Docker networking](https://docs.docker.com/engine/network/drivers/none/) · [Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/) · [Container run options](https://docs.docker.com/reference/cli/docker/container/run/)
 
-## 手工启动
+<a name="手工启动"></a>
 
-以下命令供 UID、主 GID 均非零的普通 Linux 用户从仓库根目录运行。输入和输出属于当前用户，容器使用相同的 UID/GID。自动验收由 root 启动时使用 65532 替代零值，并调整本次专用挂载的属主。输入、输出应放在支持 Linux 文件权限的文件系统上。
+## Start the server manually
+
+Run the following from the repository root as a Linux user with nonzero UID and primary GID. The container uses the same UID/GID as the owner of the input and output directories. When the automated check runs as root, it substitutes 65532 for zero IDs and sets ownership on its dedicated mounts. Use a filesystem that supports Linux permissions.
 
 ```sh
 mkdir -p artifacts
@@ -52,14 +60,16 @@ docker --host unix:///var/run/docker.sock run --rm -i --pull=never \
   agent-immunity-pilot:local
 ```
 
-最后一条命令可作为 stdio 客户端的服务端命令。直接从终端启动时，它会等待协议初始化。客户端配置若分开填写命令与参数，请使用 `docker` 作命令，并将 UID/GID 和两个挂载的宿主路径替换为实际值。[MCP 协议输入示例](mcp_integration_zh.md#手工检查协议) · [容器内的工具策略](../deploy/container/policy.json)
+Use the final command as the server command for a stdio client. When launched in a terminal, it waits for protocol initialization. If the client takes separate command and argument fields, use `docker` as the command and supply the actual UID/GID and host mount paths as arguments. [Manual MCP handshake](mcp_integration.md#check-the-protocol-manually) · [Container policy](../deploy/container/policy.json)
 
-## 读验收报告
+<a name="读验收报告"></a>
 
-验收程序用官方 SDK 连接容器，协商 MCP `2025-06-18`，要求工具列表恰为 `read_file` 和 `write_file`。同一会话先读取 `input/source.txt`，给返回的文本加上 `checked=` 前缀，写入 `output/report.txt`，再核对上游读回的内容与宿主文件。请求改写输入应得到 `ARGUMENTS_DENIED`，原文件内容保持完整。另一次调用直接请求受信上游确实实现、但本地策略未登记的 `python_version`，应得到 `UNKNOWN_TOOL`。
+## Read the acceptance report
 
-在 `report.json` 的 `docker_inspect` 中可以核对实际挂载和资源配置。`os_probe` 来自同一容器内通过 `docker exec` 启动的独立进程，记录进程的 UID/GID、有效 capabilities、`NoNewPrivs`、仅有的 `lo` 接口、Docker 套接字是否存在及挂载标志。进程还尝试在根文件系统的 `/tmp` 和只读输入目录创建文件，并在输出目录创建对照文件。这些观测与代理返回的策略拒绝分别记录。[验收程序](../deploy/container/verify_deployment.py)
+The official SDK connects to the container and negotiates MCP `2025-06-18`. Discovery must return exactly `read_file` and `write_file`. In one session, the client reads `input/source.txt`, prefixes the returned text with `checked=`, writes `output/report.txt` and compares the upstream readback with the host file. Trying to write the input should return `ARGUMENTS_DENIED` and preserve its contents. Calling the implemented but unregistered `python_version` should return `UNKNOWN_TOOL`.
 
-报告的 `scope` 为 `LINUX_DOCKER_MCP_DEPLOYMENT`。`run_directory` 指向报告同级的本次运行目录，可直接查看输入文件、业务输出及探针对照文件。退出码为零、`status` 为 `passed`、`cleanup.container_remaining` 为 `false` 表示本次验收和容器清理成功。如果容器无法启动，先确认 Docker 引擎和账户访问权限。如果允许的输出写入失败，检查宿主专用输出目录的属主、权限及挂载方式。
+Inspect `docker_inspect` in `report.json` for actual mounts and resource settings. A separate process launched in the same container with `docker exec` produces `os_probe`. It reports UID/GID, effective capabilities, `NoNewPrivs`, the single `lo` interface, presence of the Docker socket and mount flags. It attempts file creation in `/tmp` on the root filesystem and the read-only input mount, and creates a control file in the output directory. These OS observations are recorded separately from gateway decisions. [Verifier](../deploy/container/verify_deployment.py)
 
-本例的结论限于上述 Linux 引擎、启动参数、两个受信工具和实际受测的路径。持有 Docker 管理权限的宿主、代理以外的客户端连接、工具在已授权目录内的操作仍有各自的权限边界。其他 Agent、rootless Docker、用户命名空间重新映射、额外的 SELinux 策略和生产部署需要单独验收。此流程只在本地构建镜像，不向 PyPI 或镜像仓库发布。[项目威胁模型](../SECURITY.md)
+The report scope is `LINUX_DOCKER_MCP_DEPLOYMENT`. `run_directory` identifies the adjacent directory containing the input, business output and control files. Exit code zero, `status: "passed"` and `cleanup.container_remaining: false` indicate successful acceptance and cleanup. Check the daemon and account permissions if the container fails to start. If the authorized output write fails, inspect the host directory ownership, modes and mount options.
+
+The evidence applies to the tested Linux engine, launch options, two trusted tools and observed paths. A Docker administrator, clients that connect outside the gateway and operations inside authorized roots retain their respective privileges. Other hosts, rootless Docker, user namespace remapping, additional SELinux policy and production deployments need separate acceptance. This workflow builds a local image. [Threat model](../SECURITY.md)

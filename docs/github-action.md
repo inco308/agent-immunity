@@ -1,12 +1,16 @@
-# 用 GitHub Action 做升级前的目录核对
+<a name="用-github-action-做升级前的目录核对"></a>
 
-在外部项目审查变更时，请从可信版本引用本 Action。安装、检查和报告解析使用 Python 隔离模式，避免从待检目录、`PYTHONPATH` 或用户站点导入同名模块。运行环境应提供可写的 Python 安装目录。隔离模式无法保护已被修改的 Action 本身，请勿直接执行来自不可信拉取请求的本地 `uses: ./`。
+# Check for MCP catalog changes with GitHub Actions
 
-`inco308/agent-immunity@main` 把 `agent-immunity-check`（升级前体检）和 `agent-immunity-drill`（两版目录漂移演练）包成 composite action，在 PR 里离线回答一个问题：**本地策略是否仍然匹配上游的 `tools/list` 目录**——工具名、必填字段、参数类型。工作流里三行就能用，报告以表格形式写进 step summary，也就是 PR 页面上能直接看到的那份结果。
+Use this composite action in an upgrade PR to check whether a local policy still matches the upstream `tools/list` catalog. It checks tool names, required fields and parameter types. It runs the policy checker (`agent-immunity-check`) or the two-catalog comparison (`agent-immunity-drill`) offline and writes the results to the workflow's step summary.
 
-边界要先说清楚：这个 action 只做**静态核对**。它不启动上游、不代理调用、不拦截任何工具执行；运行时拒绝发生在 `agent-immunity` 代理里。`pass` 的含义是"策略与这份快照的输入描述一致"，不是"这些工具安全"。核对细节与判定规则见[体检与安全预检](doctor_zh.md)，升级全流程见[上游升级前的验收清单](upgrade-checklist_zh.md)。
+Reference a trusted revision when reviewing an external project's changes. The action runs installation, checks and report parsing in Python isolated mode so the caller's checkout, `PYTHONPATH` and user site cannot shadow the installed modules. Use a runner with a writable Python installation. A local `uses: ./` from an untrusted PR would execute that PR's own action code.
 
-## 快速开始
+A passing check covers the policy declarations and the inputs described in the supplied snapshot. The action never starts the upstream server or intercepts live tool calls. For runtime enforcement, run the proxy. [Policy diagnostics](doctor.md) · [Upgrade checklist](upgrade-checklist.md)
+
+<a name="快速开始"></a>
+
+## Add the action to a workflow
 
 ```yaml
 name: policy-drift
@@ -24,7 +28,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: 策略与上游目录核对
+      - name: Compare the policy and upstream catalogs
         id: check
         uses: inco308/agent-immunity@main
         with:
@@ -34,48 +38,54 @@ jobs:
           fail-on: review
 ```
 
-示例使用会随主线变化的 `@main`。正式工作流建议将 `uses:` 固定到已审查的完整提交 SHA，并在升级时重新核对规则变化。
+The example follows the moving `@main` branch. In a production workflow, pin `uses:` to a reviewed full commit SHA and review rule changes when updating that pin.
 
-只给 `policy` 是本地体检；给 `catalog` 是与一份上游快照比对；同时给 `previous-catalog` 与 `catalog` 时改为比较**两个版本**的目录。注意策略里的 `workspace` 目录在检出后必须真实存在，否则体检会以 `POLICY_INVALID` 结束。
+With only `policy`, the action checks the local policy. Add `catalog` to check it against one upstream snapshot. Set both `previous-catalog` and `catalog` to compare the pinned and candidate versions. The policy's `workspace` directory must exist on the runner after checkout. An absent workspace produces `POLICY_INVALID`.
 
-## 采集两份快照
+<a name="采集两份快照"></a>
 
-目录采集需要官方 MCP SDK（`mcp==1.30.0`），并且会真正启动上游进程，所以它不在 action 里做，而由你按锁定版本各采集一次，把结果提交进仓库。快照必须是完整 `tools/list`（含 `nextCursor` 的快照会被判为 `CATALOG_INVALID`）；采集器会去掉描述、示例、默认值等注解，纯文档改动不会制造噪音。之后每次 PR 改策略或改快照，CI 都会把漂移列出来：
+## Capture both snapshots
+
+Capture each pinned upstream version in a trusted environment with the official Python SDK (`mcp==1.30.0`). Capture starts the server process. Commit the snapshots so the offline action can use them on PRs that change the policy or a catalog. Each snapshot must contain the complete `tools/list` result. A snapshot with a remaining `nextCursor` triggers `CATALOG_INVALID`. The capture tool removes schema annotations such as descriptions, examples and defaults, so changes to those annotations alone do not produce a difference.
 
 ```text
 python -m pip install "mcp==1.30.0"
-agent-immunity-capture --output fixtures/catalog-before.json -- <当前锁定版本的上游命令>
-agent-immunity-capture --output fixtures/catalog-after.json  -- <候选版本的上游命令>
+agent-immunity-capture --output fixtures/catalog-before.json -- <pinned-upstream-command>
+agent-immunity-capture --output fixtures/catalog-after.json  -- <candidate-upstream-command>
 python -m agent_immunity.drill --policy policy.json \
   --old-catalog fixtures/catalog-before.json \
   --new-catalog fixtures/catalog-after.json
 ```
 
-## 输入
+<a name="输入"></a>
 
-| 输入 | 默认值 | 说明 |
+## Inputs
+
+| Input | Default | Meaning |
 | --- | --- | --- |
-| `policy` | 必填 | 策略 JSON 路径，相对 `working-directory`。 |
-| `catalog` | 空 | 候选版本（或当前版本）的完整 `tools/list` 快照。留空则只做本地体检。 |
-| `previous-catalog` | 空 | 已锁定版本的快照。**必须同时给 `catalog`**，两者一起触发两版漂移比较。不能与 `baseline` 同时给。 |
-| `baseline` | 空 | 已验收的旧策略。给出时额外比较两份策略，报告保留工具却撤回读写、执行或联网声明的变化，以及下列可能放宽授权的变更：新增工具与能力、扩大的目录与网络目标、新增的执行白名单条目、失去检查的字段、放宽的参数与状态约束、提高的上限。不能与 `previous-catalog` 同时给。 |
-| `fail-on` | `error` | 让 job 失败的最低状态：`error`、`review`、`never`。给了 `baseline` 时不使用，见下一行。 |
-| `baseline-fail-on` | `review` | 基线比较模式下的最低失败状态。比较诊断全部是 `review` 严重度，沿用 `fail-on: error` 会让放宽的授权永远不阻断，因此默认取 `review`。 |
-| `python-version` | `3.12` | 运行体检的 Python 版本（包要求 ≥ 3.10）。 |
-| `install-from` | `action` | `action` 从 `uses:` 指定的检出目录安装。环境中有 `setuptools>=77.0.3` 且 `packaging` 支持 SPDX 时，使用 `--no-build-isolation` 复用本地构建后端。否则 pip 在隔离环境中构建，可能需要访问包索引。`pypi` 安装 `agent-immunity==<pypi-version>`，请先确认所用索引提供该版本。 |
-| `pypi-version` | `0.3.0` | `install-from: pypi` 时安装的版本。 |
-| `extra-args` | 空 | 按空白拆分后附加到 CLI 命令末尾，例如 `--output artifacts/upgrade-drill.json`。 |
-| `working-directory` | `.` | 体检的工作目录，策略与快照路径相对它解析。 |
+| `policy` | Required | Path to the policy JSON, relative to `working-directory`. |
+| `catalog` | Empty | Complete `tools/list` snapshot of the candidate or current upstream version. Omit for a local policy check. |
+| `previous-catalog` | Empty | Snapshot of the previously pinned version. Requires `catalog` and selects the two-version comparison. Mutually exclusive with `baseline`. |
+| `baseline` | Empty | Previously accepted policy. Flags added tools or capabilities, wider file roots or network origins, new execution allowlist entries, lost path or URL checks, looser parameter or state constraints and raised limits. Removing a read, write, execute or network declaration from a retained tool also requires review because it can disable the corresponding check. Mutually exclusive with `previous-catalog`. |
+| `fail-on` | `error` | Lowest report status that fails a job outside baseline mode. Choose `error`, `review` or `never`. |
+| `baseline-fail-on` | `review` | Failure threshold for baseline comparisons. The comparison findings have `review` severity, so an `error` threshold alone would allow widened grants through. |
+| `python-version` | `3.12` | Python version for the check. The package requires Python 3.10 or newer. |
+| `install-from` | `action` | `action` installs from the action checkout specified by `uses:`. With setuptools 77.0.3 or newer and a version of `packaging` that supports SPDX license expressions, pip reuses the local backend with `--no-build-isolation`. Otherwise it builds in isolation and may need index access. `pypi` installs the exact `pypi-version`; verify availability on the selected index first. |
+| `pypi-version` | `0.3.0` | Package version requested with `install-from: pypi`. |
+| `extra-args` | Empty | Additional CLI arguments from the workflow, such as `--output artifacts/upgrade-drill.json`. Bash splits these on whitespace. Use literal arguments without spaces or glob patterns. |
+| `working-directory` | `.` | Directory for the check. Relative policy and catalog paths resolve from here. |
 
-## 输出
+<a name="输出"></a>
 
-| 输出 | 内容 |
+## Outputs
+
+| Output | Meaning |
 | --- | --- |
-| `status` | `pass`、`review` 或 `error`——取自报告本身，不是退出码。 |
-| `report` | JSON 报告的绝对路径，位于 `${{ runner.temp }}/agent-immunity/report.json`。 |
-| `findings-count` | 体检模式为 `findings` 条数；漂移演练模式为 `changes` 条数。 |
+| `status` | The report's `pass`, `review` or `error` status. |
+| `report` | Absolute path to the JSON report at `${{ runner.temp }}/agent-immunity/report.json`. |
+| `findings-count` | Number of `findings` from a policy check or `changes` from a catalog comparison. |
 
-action 实际执行的命令（核心包零运行时依赖，安装只用 `--no-deps`；输出在 `steps.check.outputs.*` 读取）：
+The core package has no runtime dependencies and the action installs it with `--no-deps`. The check step runs one of these commands and exposes results through `steps.check.outputs.*`.
 
 ```text
 python -I -X utf8 -m agent_immunity.doctor --policy <policy> --json
@@ -84,35 +94,37 @@ python -I -X utf8 -m agent_immunity.doctor --policy <policy> --baseline <baselin
 python -I -X utf8 -m agent_immunity.drill  --policy <policy> --old-catalog <previous-catalog> --new-catalog <catalog> --json
 ```
 
-给了 `baseline` 时，step summary 会多印一段比较范围与"未比较"清单，findings 表格多出 `capabilities`、`role`（`candidate` / `baseline`）与 `count` 三列。摘要对全部 ASCII 标点做转义，并且不把转义结果包进代码跨度（GFM 在代码跨度内不处理反斜杠转义），避免注入 Markdown 链接、图片或冲出表格行。漂移演练模式下的工具名与字段名来自上游目录，攻击者可控；体检模式下来自本地策略文件。
+With `baseline`, the step summary also shows the comparison scope and the areas left unexamined. Its findings table includes capabilities, the policy role (`candidate` or `baseline`) and a count. In a drift comparison, tool and field names come from the untrusted upstream catalog. In a policy check, they come from the local policy. The summary escapes ASCII punctuation and renders values outside code spans so GitHub Flavored Markdown displays them as text in their table cells.
 
-## 选 `fail-on` 与读报告
+<a name="选-fail-on-与读报告"></a>
 
-三个命令的退出码都是 `0` 通过、`1` 错误、`2` 需要人工复核。action 只记录这个退出码，由 `fail-on` 决定 job 是否失败——这样报告和 summary 不会因为提前失败而看不到。
+## Choose a failure threshold and read the report
 
-`error` 是合理的默认值：`POLICY_INVALID`、`TOOL_MISSING`、`REQUIRED_MISMATCH`、`FIELD_NOT_ACCEPTED`、`TYPE_MISMATCH` 都表示这份策略在目标版本上确实站不住，必须修。`review` 更严格：`SCHEMA_REVIEW` 表示上游用了枚举、组合条件、`$ref` 等自动比较范围之外的约束，工具**能判**它"看不懂"，不能判它"不兼容"——是否把"看不懂"当阻塞项，取决于团队是愿意人工核对原始 `inputSchema`，还是愿意先合并再验。`never` 只适合把 action 当报告生成器用。
+The CLI exits `0` for a pass, `1` for an error and `2` for review. The action records the CLI exit code, writes the report and summary, then applies the configured threshold. A missing report fails the job even with `never`.
 
-报告字段固定为 `schema_version`、`scope`、`status`、`findings`、`hidden_tools`、`registered_tools`（`policy` 与 `policy_and_catalog` 两种范围）；`hidden_tools` 只统计上游另有、本地未登记的工具，不判错。诊断码与[体检与安全预检](doctor_zh.md)一致：
+Use the default `error` threshold to stop on a policy that cannot be loaded or whose declared inputs conflict with the target catalog. Choose `review` if maintainers must inspect unsupported schema constraints before merge. For instance, `SCHEMA_REVIEW` can indicate an enum, a combined constraint or a `$ref` that the checker cannot fully compare. Inspect the upstream `inputSchema` to decide whether it is compatible. Use `never` when you want valid reports to be informational.
 
-| 诊断码 | 含义 |
+A policy check reports `schema_version`, `scope`, `status`, `findings`, `hidden_tools` and `registered_tools`. Its scope is `policy` or `policy_and_catalog`. With a catalog, `hidden_tools` counts tools offered upstream but absent from the policy. That count alone is not an error. [Policy diagnostic codes](doctor.md)
+
+| Diagnostic | Meaning |
 | --- | --- |
-| `POLICY_INVALID` | 策略无法加载（JSON、字段、工作区、目录）。`message` 只报字段名，不回显配置取值。 |
-| `POLICY_WRITABLE` | 策略文件落在它自己声明的可写根目录内。 |
-| `EXEC_ARGUMENTS_INVALID` | 某条执行白名单无法通过这份策略自身的参数检查。 |
-| `CATALOG_INVALID` | 快照不是完整、无重复工具名、无后续分页的 `tools/list`。 |
-| `TOOL_MISSING` | 策略登记的工具不在上游目录里。 |
-| `REQUIRED_MISMATCH` | 上游新增必填字段，策略没有声明。 |
-| `FIELD_NOT_ACCEPTED` | 策略公开了上游明确禁止的参数。 |
-| `TYPE_MISMATCH` | 策略公开的类型超出上游声明范围。 |
-| `SCHEMA_REVIEW` | 上游含无法自动比较的约束，severity 为 `review`。 |
+| `POLICY_INVALID` | The policy could not be loaded. Check its JSON, fields, workspace and directories. The diagnostic identifies fields without exposing configuration values. |
+| `POLICY_WRITABLE` | The policy file is inside a writable root it declares. |
+| `EXEC_ARGUMENTS_INVALID` | An execution allowlist entry fails the policy's own argument checks. |
+| `CATALOG_INVALID` | The input is not a complete, unambiguous `tools/list` snapshot. Check duplicate names and outstanding pagination. |
+| `TOOL_MISSING` | The snapshot lacks a tool registered in the policy. |
+| `REQUIRED_MISMATCH` | The upstream requires a field the policy does not require. |
+| `FIELD_NOT_ACCEPTED` | The policy exposes a parameter explicitly forbidden by the upstream. |
+| `TYPE_MISMATCH` | The policy permits a type outside the upstream declaration. |
+| `SCHEMA_REVIEW` | A constraint needs manual comparison. Its severity is `review`. |
 
-漂移演练模式报告的 `changes` 用另一组 kind：`TOOL_ADDED`、`TOOL_REMOVED`、`REQUIRED_STRICTENED`、`REQUIRED_LOOSENED`、`PROPERTY_ADDED`、`PROPERTY_REMOVED`、`TYPE_CHANGED`，并附带 `not_measured`（本次没有测量的东西）。其中 `REQUIRED_LOOSENED` 是 doctor 单独跑时**不会报错**的变化。
+In two-catalog mode, `changes` identifies differences such as `TOOL_ADDED`, `TOOL_REMOVED`, `REQUIRED_STRICTENED`, `REQUIRED_LOOSENED`, `PROPERTY_ADDED`, `PROPERTY_REMOVED` and `TYPE_CHANGED`. The report lists unmeasured behavior under `not_measured`. An upstream can make a parameter optional while the policy still requires it. That produces `REQUIRED_LOOSENED` in a catalog comparison even if each individual policy check passes.
 
-## 诚实的边界
+<a name="诚实的边界"></a>
 
-- **不做运行时防护。** action 不代理调用、不拦参数、不检查路径；拒绝只在代理进程里发生。
-- **只比输入描述。** 语义变化（单位、排序、等价参数）、默认值启用、输出结构变化都看不出来。
-- **快照会过期，action 也不启动上游。** 快照是某个时刻的 `tools/list`；采集由你在本地或有 SDK 的环境里做，上游动态注册工具或换了发行源都要重新采集。
-- **`pass` 不等于安全。** 它只说明本地策略与这份快照的输入形状一致，工具实际读写哪些文件、地址、子进程仍需另行验收。
+## Limits of the check
 
-延伸阅读：[体检与安全预检](doctor_zh.md)、[上游升级前的验收清单](upgrade-checklist_zh.md)、[架构与策略](architecture.md)。
+- The action checks static declarations. The running proxy handles argument checks and pre-dispatch denials.
+- Catalogs describe inputs. To assess units, sort order, the effect of defaults or a change in the output structure, run representative calls and check their results.
+- A snapshot describes one point in time. Recapture the catalog after changing the upstream build or when the server registers tools dynamically.
+- To verify actual file access, network destinations and child processes, check the running deployment independently. [Upgrade verification](upgrade-checklist.md) · [Architecture and policy](architecture.md)

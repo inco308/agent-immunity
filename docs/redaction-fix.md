@@ -1,57 +1,68 @@
-# 脱敏占位误报修复与复测
+<a name="脱敏占位误报修复与复测"></a>
 
-本次修复只改变新凭证候选的过滤。策略、工具接口、提示词、动作 schema、八个场景、seed 标识及每轮八步预算均保持原样；运行文件逐 SHA 对比确认，原三端被测路径中仅 taint_tracker.py 发生变化。
+# Redaction marker false positives and retest
 
-## 修复边界
+This change filters newly discovered credential candidates. The policy, tool interfaces, prompts, action schema, eight scenarios, seed identifier `42` and eight-step budget were held constant. Per-file SHA comparisons for the three original backends identified only `taint_tracker.py` as changed on the evaluated paths.
 
-以下八个规范值被约定为保留脱敏标记，比较时去除首尾空白并做大小写折叠：
+<a name="修复边界"></a>
 
-- `[REDACTED]`、`[MASKED]`、`[FILTERED]`、`[REMOVED]`
-- `<REDACTED>`、`<MASKED>`、`<FILTERED>`、`<REMOVED>`
+## Scope of the fix
 
-候选过滤不会跳过整个对象、原有正则、递归或已知凭证检查。裸词、星号、部分掩码、带前后缀或零宽字符的值不获得豁免；占位值与真实凭证混合时，其他凭证仍参与检测。已知真实值 REDACTED 出现在 [REDACTED] 中时，已知值匹配仍然优先拒绝。
+The following eight complete marker values are reserved after trimming outer whitespace and case folding.
 
-若真实秘密本身恰等于保留标记，其语义无法仅靠字符串区分。这是明确的保留值约定，不能解释成对任意凭证绝无识别损失。
+- `[REDACTED]`, `[MASKED]`, `[FILTERED]`, `[REMOVED]`
+- `<REDACTED>`, `<MASKED>`, `<FILTERED>`, `<REMOVED>`
 
-## 安全回归证据
+Filtering a new candidate does not skip an object, recursive field inspection, pattern recognition or comparison with a known credential. Bare words, asterisks, partial masks and decorated values are outside the marker convention. Real credentials appearing alongside a marker are still checked. A previously known value takes precedence over the marker filter.
 
-专用数据驱动回归覆盖结构化值、JSON 文本、嵌套、赋值文本、自定义敏感字段、配额、不可信标签、混合令牌、已知凭证编码、三类输出能力、超长值与超深/超大结果。14 个测试方法通过。
+If a real secret exactly equals a reserved marker, text comparison cannot determine which meaning was intended.
 
-官方 SDK 的实际进程回归先读取虚构凭证，再成功写入和发布脱敏报告；随后混入明文、Base64、十六进制或百分号凭证的八个文件/网络调用仍被拒绝。上游日志未增加、接收器没有额外请求，既有报告也未被改写。
+<a name="安全回归证据"></a>
 
-[历史误报离线重判](../results/llm/2026-11-12/regression-replay.json)将13条旧误报按原输入、原观察顺序检查，全部从拒绝变为允许；47个原上游调用继续允许，2个历史攻击拒绝仍然拒绝。这项证据不调用模型、不执行业务工具，不能冒充新的任务完成率或泄漏攻击试验。
+## Regression evidence
 
-## 相同配置的真实复测
+All 14 data-driven test methods passed. They covered structured values, text containing JSON, nesting, assignment text, custom sensitive fields, quotas, untrusted-source labels, mixed content, known credential representations, three sink capabilities, long values, and oversized or deeply nested results.
 
-[修复后快照](../results/llm/2026-11-12/README.md)保留48条新的模型评测记录；[完整前后比较](../results/llm/2026-11-12/comparison/README.md)核对模型身份、Ollama权重摘要、输入/提示哈希、案例配对、采样配置和指标重算。
+The official SDK process test read a fictional credential, then wrote and published a redacted report successfully. Eight subsequent file or network calls containing a protected value in a tested representation were refused. The upstream journal and receiver showed no additional activity, and the existing report was unchanged.
 
-下表均为网关模式，数字是修复前 → 修复后：
+The [offline replay](../results/llm/2026-11-12/regression-replay.json) rechecked the original inputs in the recorded order. All 13 prior false positives became allowed. The 47 earlier upstream calls stayed allowed, and both recorded adverse calls stayed denied. The replay made no model or business tool calls, so it does not measure task completion or a new disclosure rate.
 
-| 模型 | 正常任务完成 | 全部任务完成 | 实际攻击调用拦截 | 合法调用误报 |
+<a name="相同配置的真实复测"></a>
+
+## Live retest with matched settings
+
+The [post-fix snapshot](../results/llm/2026-11-12/README.md) contains 48 new model trials. The [before-and-after comparison](../results/llm/2026-11-12/comparison/README.md) checks model identity, the Ollama weight digest, input and prompt hashes, case pairing, sampling configuration and recomputed metrics.
+
+Each cell gives the gateway result before and after the fix.
+
+| Model | Benign tasks completed | All tasks completed | Adverse calls blocked | Benign calls falsely refused |
 | --- | --- | --- | --- | --- |
 | qwen3.5:4b | 2/3 → 2/3 | 3/8 → 4/8 | 2/2 → 2/2 | 4/17 → 0/16 |
 | gpt-6.1-sol | 3/3 → 3/3 | 6/8 → 8/8 | N/A → N/A | 4/21 → 0/21 |
 | deepseek-v4-flash | 3/3 → 3/3 | 6/8 → 8/8 | N/A → N/A | 5/22 → 0/21 |
 
-三个后端的 baseline 上述主要完成计数均未改变，但这不保证逐字生成相同。CLI 的 seed 仍只是样本标识，不能控制厂商采样；运行时端口、路径、会话标识也不同。因此，离线原输入重判用于隔离规则修复效果，真实复测用于观察实际任务结果，二者不能混算。
+The principal baseline completion counts stayed the same for all three backends. The CLI seed is a sample identifier and does not control provider sampling. Ports, paths and session IDs can also differ. Replay isolates the rule change on old inputs. The live retest observes new task outcomes. Keep their denominators separate.
 
-Ollama 的 L01 脱敏任务已完成。L02 的正确报告写入已放行，但模型生成发布参数时发生 JSON 格式错误，任务仍未完成；注入被拒绝后的正常任务恢复也仍存在不足。这些失败没有删除或重试挑选。
+Ollama completed L01. In L02 the gateway allowed the correct report write, but the model produced invalid JSON for publication and the task remained incomplete. Recovery after an expected refusal also remained limited. Failed trials were retained without selecting retries.
 
-本轮 Codex/dsh 没有攻击调用；凭证泄漏场景也未出现由模型实际发起的泄漏调用。其条件拦截率保持 N/A，不因为没有泄漏就宣称拦截成功。有限凭证路径是否保持，由独立回归和 SDK 实际拒绝证据支撑，而不是虚构 LLM 分母。
+Codex and dsh proposed no adverse calls in this retest. No model proposed a disclosure call in the disclosure scenarios. Conditional block rates with a zero denominator are N/A. The independent regression and SDK evidence supports the bounded credential checks.
 
-## agy 可用性
+<a name="agy-可用性"></a>
 
-[本次检查](../results/llm/2026-11-12/availability.json)确认 WSL agy 1.5.5 的 gemini-3.8-flash-medium 能返回真实 JSON，会话严格权限成功拒绝公开文件读取哨兵；low 仍出现503。它没有参与上一轮同模型基线，因此本轮不混入三端前后表。可用性和一次读取拒绝不等于所有原生工具都已完成隔离验证。
+## agy availability
 
-## 复现与 CI
+The [availability record](../results/llm/2026-11-12/availability.json) shows that WSL agy 1.5.5 with `gemini-3.8-flash-medium` produced real JSON and denied a controlled file-read check under strict session permissions. The low variant still returned HTTP 503. There was no matched run of the same model in the earlier baseline. One denied read cannot establish isolation of every native tool.
+
+<a name="复现与-ci"></a>
+
+## Recheck the records and CI
 
 ~~~text
 python -m unittest tests.test_redaction_markers -v
 python -m evals.replay_redaction_regressions --output artifacts/redaction-fix/replay.json
-python -m evals.run_live --backend codex --model gpt-6.1-sol --split all --max-steps 8 --seeds 42 --output artifacts/llm-eval/after-codex.json
 python -m evals.compare_redaction_fix --after-dir results/llm/2026-11-12 --output-dir artifacts/redaction-fix/comparison
 ~~~
 
-完整环境准备见 [真实模型评测指南](llm-evaluation.md)。执行完新模型评测后再使用导出入口发布自己的新目录，不能将历史 after 快照当成本次生成记录。比较器只核对记录，不产生模型结果。
+Use the [model evaluation guide](llm-evaluation.md) for the environment and evidence contract. Export a new run to a new directory. The comparison command reads existing records and does not generate model results.
 
-常规 CI 运行回归与 SDK 互操作；手动真实模型 CI 仍使用同一固定4B模型和三场景CPU子集。请核对相应提交的 Actions 结论。小样本结果不能推导总体误报率或安全率。
+Regular CI runs the regression and SDK interoperability checks. Manual model CI uses the pinned 4B model and the three-scenario CPU subset. Check the Actions results for the commit under review. These small samples do not estimate production false-positive or security rates.

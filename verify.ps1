@@ -1,4 +1,4 @@
-# 在脚本所在仓库执行；测试失败时立即返回非零退出码。
+# Run from the script's repository and propagate the first failing exit code.
 $ErrorActionPreference = "Stop"
 Push-Location $PSScriptRoot
 try {

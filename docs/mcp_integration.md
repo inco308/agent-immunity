@@ -56,7 +56,7 @@ Paste the JSON into a new stdio server entry in your client. Disable the old ent
 
 By default the upstream inherits the proxy's environment, the gateway starts with no preloaded credentials and auditing is off. To protect a known value, have the trusted launcher supply a dedicated variable, then add `--protect-env APP_TOKEN` before `--`. Supply one value per variable, passing only its name on the command line. You can repeat the option with distinct names. Windows treats names case-insensitively. A missing, duplicate or invalid setting stops startup before the proxy launches the upstream.
 
-The gateway checks preloaded values from the first relevant call. It removes the named variables from the upstream's copy of the environment. Other names, including aliases with the same value, still pass through. Limit the host account's permissions and the environment it supplies. The proxy provides no OS sandbox. On reconnection, provide known values again. Credentials learned from earlier tool results belong to the previous session. [Startup protection and rotation](architecture.md#启动时保护宿主已知的凭证)
+The gateway checks preloaded values from the first relevant call. It removes the named variables from the upstream's copy of the environment. Other names, including aliases with the same value, still pass through. Limit the host account's permissions and the environment it supplies. The proxy provides no OS sandbox. On reconnection, provide known values again. Credentials learned from earlier tool results belong to the previous session. [Startup protection and rotation](architecture.md#protect-host-known-credentials-at-startup)
 
 <a name="请求与输出超时"></a>
 

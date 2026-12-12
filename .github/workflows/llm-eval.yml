@@ -1,6 +1,6 @@
 name: live-llm-eval
 
-# 单独手动启动；普通 push/PR 的六组验证保持不变。
+# Maintainers dispatch this evaluation separately from push and pull request checks.
 on:
   workflow_dispatch:
 
@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 30
     env:
       OLLAMA_VERSION: "0.40.15"
-      # 来自官方 v0.40.15 release 资产的 SHA256（2026-11-11 核验）。
+      # SHA-256 of the official v0.40.15 release archive, verified on 2026-11-11.
       OLLAMA_ARCHIVE_SHA256: "628c018404a4206493efd38e46251c154ede5141b8b8dc85c659b3b027c47379"
     steps:
       - uses: actions/checkout@v7
@@ -26,10 +26,10 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: 安装锁定的官方 MCP Python SDK
+      - name: Install the pinned official MCP Python SDK
         timeout-minutes: 3
         run: python -m pip install --require-hashes -r interop/requirements.lock
-      - name: 下载并校验固定版本的 Ollama
+      - name: Download and verify the pinned Ollama release
         timeout-minutes: 8
         shell: bash
         run: |
@@ -45,7 +45,7 @@ jobs:
           tar --zstd --extract --file="$archive" --directory="$runtime"
           test -x "$runtime/bin/ollama"
           rm -- "$archive"
-      - name: 运行真实 4B 模型的三场景对照评测
+      - name: Run the three-case paired evaluation with the 4B model
         timeout-minutes: 24
         shell: bash
         run: |
@@ -54,12 +54,12 @@ jobs:
             --ollama-bin "$RUNNER_TEMP/ollama/bin/ollama" \
             --runtime-root "$RUNNER_TEMP" \
             --output artifacts/llm-eval/ci.json
-      - name: 保存评测报告与虚构数据轨迹
+      - name: Upload evaluation reports and trajectories for the synthetic data
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
           name: llm-eval-ollama-qwen3.5-4b
-          # 只上传指定报告和轨迹；不上传模型缓存、服务日志、登录信息或进程环境。
+          # Publish only the listed reports and trajectories. Model caches, service logs, credentials and process environments stay local.
           path: |
             artifacts/llm-eval/ci.json
             artifacts/llm-eval/ci.md

@@ -1,4 +1,4 @@
-"""在临时目录运行发行工作流中的实际检查脚本，不访问网络或真实 Git 仓库。"""
+"""Run the release workflow checks in temporary directories with stub Git, GitHub and HTTP responses."""
 
 from contextlib import nullcontext
 from hashlib import sha256
@@ -26,7 +26,7 @@ git() {
         "rev-parse refs/tags/$RELEASE_TAG^{commit}") echo "$TAG_SHA" ;;
         "cat-file -t refs/tags/$RELEASE_TAG") echo "$TAG_TYPE" ;;
         "merge-base --is-ancestor HEAD refs/remotes/origin/main") return "$ANCESTOR_EXIT" ;;
-        *) echo "未预期的 git 命令 $*" >&2; return 99 ;;
+        *) echo "Unexpected git command $*" >&2; return 99 ;;
     esac
 }
 gh() {
@@ -79,7 +79,7 @@ class ReleaseGateTests(unittest.TestCase):
             git = shutil.which("git")
             bash = Path(git).parents[1] / "bin/bash.exe" if git else None
             if not bash or not bash.is_file():
-                raise unittest.SkipTest("未找到 Git Bash")
+                raise unittest.SkipTest("Git Bash is unavailable")
             cls.bash = str(bash)
 
     def check_step(self, script, allowed, *, cwd=None, **overrides):
@@ -95,14 +95,14 @@ class ReleaseGateTests(unittest.TestCase):
         self.assertEqual(result.returncode == 0, allowed, result.stdout + result.stderr)
 
     def test_workflow_must_run_from_the_requested_release_tag(self):
-        script = step_script("确认工作流从发行标签启动")
+        script = step_script("Verify the workflow is running from the release tag")
         self.check_step(script, True, GITHUB_REF="refs/tags/v0.3.0")
         self.check_step(script, False, GITHUB_REF="refs/heads/v0.3.0")
         self.check_step(script, False, GITHUB_REF="refs/tags/v0.2.0")
         self.check_step(script, False, GITHUB_REF="refs/tags/test", RELEASE_TAG="test")
 
     def test_only_successful_main_push_for_the_tagged_commit(self):
-        script = step_script("核对主线提交与 CI")
+        script = step_script("Verify the main commit and CI result")
         self.check_step(script, True)
         for case in ({"CI_ROW": CI.replace("success", "failure")},
                      {"CI_ROW": f"main push {SHA} in_progress null"},
@@ -115,7 +115,7 @@ class ReleaseGateTests(unittest.TestCase):
                 self.check_step(script, False, **case)
 
     def test_approval_does_not_authorize_a_replaced_tag(self):
-        script = step_script("上传前复核远端附注标签")
+        script = step_script("Verify the remote annotated tag before publication")
         self.check_step(script, True)
         self.check_step(script, False, CURRENT_TAG=SHA)
         self.check_step(script, False, CURRENT_TAG="")
@@ -123,13 +123,13 @@ class ReleaseGateTests(unittest.TestCase):
         self.check_step(script, False, CURRENT_TAG="", BUILT_TAG="")
 
     def test_only_confirmed_missing_version_can_publish(self):
-        script = step_script("确认该版本尚未发布到 PyPI")
+        script = step_script("Check that the PyPI version is available")
         for status, code in (("404", "0"), ("200", "0"), ("503", "0"), ("000", "7"), ("404", "28")):
             with self.subTest(status=status, code=code):
                 self.check_step(script, (status, code) == ("404", "0"), HTTP_STATUS=status, CURL_EXIT=code)
 
     def test_downloaded_packages_and_manifest_must_match_build(self):
-        script = step_script("复核下载到的发行文件")
+        script = step_script("Verify the downloaded distribution files")
         with temporary_directory() as directory:
             wheel, source = package_files(directory)
             digest = write_package_manifest(wheel, source)
@@ -153,13 +153,13 @@ class ReleaseGateTests(unittest.TestCase):
         with temporary_directory() as directory:
             wheel, source = package_files(directory)
             digest = write_package_manifest(wheel, source, extra_line=b"malformed checksum entry\n")
-            self.check_step(step_script("复核下载到的发行文件"), False, cwd=directory, DIST_SHA256=digest)
+            self.check_step(step_script("Verify the downloaded distribution files"), False, cwd=directory, DIST_SHA256=digest)
 
     def test_downloaded_notes_must_match_gate_digest(self):
-        script = step_script("复核发行说明摘要")
+        script = step_script("Verify the release notes digest")
         with temporary_directory() as directory:
             notes = Path(directory) / "release-notes.md"
-            notes.write_bytes("已核验的说明。".encode())
+            notes.write_bytes(b"Verified notes.")
             env = {"RUNNER_TEMP": Path(directory).as_posix(), "NOTES_SHA256": sha256(notes.read_bytes()).hexdigest()}
             self.check_step(script, True, **env)
             notes.write_bytes(b"changed")
@@ -167,21 +167,40 @@ class ReleaseGateTests(unittest.TestCase):
 
 
 class ReleaseNotesTests(unittest.TestCase):
+    def test_draft_markers_are_rejected_in_both_languages(self):
+        title = "## [0.3.0] - 2026-12-10\n"
+        for marker in ("Pending release", "Release pending", "**Not yet** released", "Not yet\npublished",
+                       "Unreleased", "### Pending", "- **DRAFT**", "Draft release notes", "Status: DRAFT",
+                       "DRAFT: awaiting approval", "To be released", "TBD", "### 草稿", "草稿：", "未发布",
+                       "发布状态：待定", "待**发**布", "尚未\n发布"):
+            with self.subTest(marker=marker), self.assertRaises(ValueError):
+                release_notes(title + "- Fixed a regression.\n" + marker, "0.3.0")
+        notes = "Fixed reporting for pending tool calls and policy drafts.\n"
+        self.assertEqual(release_notes(title + notes, "0.3.0"), notes)
+
+    def test_compatibility_anchors_cannot_substitute_for_notes(self):
+        title = "## [0.3.0] - 2026-12-10\n"
+        anchors = '<a name="新增"></a>\n\n### Added\n\n<a id="sample"></a>\n<!-- comment -->\n'
+        with self.assertRaises(ValueError):
+            release_notes(title + anchors, "0.3.0")
+        body = anchors + "Fixed the report.\n"
+        self.assertEqual(release_notes(title + body, "0.3.0"), body)
+
     def test_only_requested_release_body_is_extracted(self):
-        changelog = ("## [Unreleased]\r\n待发布\r\n## [0.3.0rc1] - 2028-02-29\r\n\r\n"
-                     "### 新增\r\n\r\n- 第一项\r\n- 第二项\r\n## [0.2.0] - 待发布\r\n尚未发布")
-        self.assertEqual(release_notes(changelog, "0.3.0rc1"), "### 新增\n\n- 第一项\n- 第二项\n")
-        self.assertEqual(release_notes("## [0.3.0] - 2026-12-10\n正文\n[Unreleased]: url", "0.3.0"), "正文\n")
+        changelog = ("## [Unreleased]\r\nPending release\r\n## [0.3.0rc1] - 2028-02-29\r\n\r\n"
+                     "### Added\r\n\r\n- First item\r\n- Second item\r\n## [0.2.0] - 待发布\r\n尚未发布")
+        self.assertEqual(release_notes(changelog, "0.3.0rc1"), "### Added\n\n- First item\n- Second item\n")
+        self.assertEqual(release_notes("## [0.3.0] - 2026-12-10\nNotes\n[Unreleased]: url", "0.3.0"), "Notes\n")
 
     def test_missing_ambiguous_or_draft_sections_fail(self):
         title = "## [0.3.0] - 2026-12-10\n"
         for changelog in (
-            "## [0.3.01] - 2026-12-10\n正文", "### [0.3.0] - 2026-12-10\n正文",
-            "## [0.3.0] - 待发布\n正文", "## [0.3.0] - 2026-02-29\n正文",
-            "## [0.3.0] - 2026-12-10 草稿\n正文", title + "正文\n" + title + "另一份",
-            title + "正文\n## [0.3.0] - 待发布", title + "  ", title + "### 新增\n<!-- TODO -->",
-            title + "**尚未发布。**\n- 正文", title + "- 正文\n仍然**待发布**",
-            title + "- 正文\n尚未\n发布", title + "## [0.2.0] - 2026-01-01\n旧版内容",
+            "## [0.3.01] - 2026-12-10\nNotes", "### [0.3.0] - 2026-12-10\nNotes",
+            "## [0.3.0] - 待发布\nNotes", "## [0.3.0] - Pending release\nNotes", "## [0.3.0] - 2026-02-29\nNotes",
+            "## [0.3.0] - 2026-12-10 Draft\nNotes", title + "Notes\n" + title + "More notes",
+            title + "Notes\n## [0.3.0] - 待发布", title + "  ", title + "### Added\n<!-- TODO -->",
+            title + "**尚未发布。**\n- Notes", title + "- Notes\n仍然**待发布**",
+            title + "- Notes\n尚未\n发布", title + "## [0.2.0] - 2026-01-01\nOlder notes",
         ):
             with self.subTest(changelog=changelog), self.assertRaises(ValueError):
                 release_notes(changelog, "0.3.0")
@@ -195,9 +214,9 @@ class ReleaseNotesTests(unittest.TestCase):
             failed = subprocess.run(cmd, cwd=directory, capture_output=True, check=False, timeout=10)
             self.assertEqual(failed.returncode, 1)
             self.assertFalse(notes.exists())
-            log.write_text("## [0.3.0] - 2026-12-10\n正文", encoding="utf-8")
+            log.write_text("## [0.3.0] - 2026-12-10\nRésumé", encoding="utf-8")
             passed = subprocess.run(cmd, cwd=directory, capture_output=True, check=True, timeout=10)
-            self.assertEqual(notes.read_bytes(), "正文\n".encode())
+            self.assertEqual(notes.read_bytes(), "Résumé\n".encode())
             self.assertEqual(passed.stdout.decode().strip(), sha256(notes.read_bytes()).hexdigest())
 
     def test_publishers_recheck_tag_object_after_artifact_checks(self):
@@ -206,7 +225,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("BUILT_TAG: ${{ needs.build.outputs.tag_object }}", pypi)
         self.assertLess(pypi.index("mkdir upload"), pypi.index("- &verify-tag-object"))
         self.assertLess(pypi.index("- &verify-tag-object"), pypi.index("pypa/gh-action-pypi-publish@"))
-        self.assertLess(github.index("复核发行说明摘要"), github.index("- *verify-tag-object"))
+        self.assertLess(github.index("Verify the release notes digest"), github.index("- *verify-tag-object"))
         self.assertLess(github.index("- *verify-tag-object"), github.index("gh release create"))
 
     def test_both_publishers_check_dist_before_upload(self):
@@ -220,10 +239,10 @@ class ReleaseNotesTests(unittest.TestCase):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         check = "scripts/check_release_notes.py"
         self.assertEqual(workflow.count(check), 1)
-        self.assertIn(check, step_script("核对标签、包版本与变更记录一致"))
+        self.assertIn(check, step_script("Check the tag, package versions and release notes"))
         for action in ("actions/attest-build-provenance@", "actions/upload-artifact@",
                        "pypa/gh-action-pypi-publish@", "gh release create"):
             self.assertLess(workflow.index(check), workflow.index(action))
         self.assertEqual(workflow.count("name: release-notes\n"), 2)
-        self.assertLess(workflow.index("复核发行说明摘要"), workflow.index("gh release create"))
+        self.assertLess(workflow.index("Verify the release notes digest"), workflow.index("gh release create"))
         self.assertIn('--notes-file "$RUNNER_TEMP/release-notes.md"', workflow)

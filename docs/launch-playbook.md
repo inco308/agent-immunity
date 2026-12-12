@@ -1,75 +1,83 @@
-# 立项与分发清单（维护者用）
+<a name="立项与分发清单维护者用"></a>
 
-2026-12-03。本文件只回答一个问题：**接下来按什么顺序动作，才可能让这个仓库积累真实使用与关注。**
-它不是产品路线图；能力边界与阶段验收条件仍在[产品路线图](product-roadmap.md)，发行机制在[发行流程](releasing.md)。
+# Maintainer launch and distribution checklist
 
-## 判断依据
+This plan, dated 2026-12-03, sets out the sequence for testing whether developers will try the project and keep using it. For supported capabilities and stage acceptance criteria, see the [product roadmap](product-roadmap.md). For packaging and publication, see the [release procedure](releasing.md).
 
-同一赛道里已有按层分化的成熟项目：扫描层（Snyk Agent Scan）、执行体（ToolHive、Docker MCP Gateway）、运行时安全（nono、HOL Guard）、网关平台（ContextForge）。多个开源项目已经实现代理内拦截、契约变更检查或副作用观测。本仓库优先验证把策略对照和实际观测放进一次升级验收能否节省维护时间，详见[定位对照](competitive-landscape.md)。
+<a name="判断依据"></a>
 
-因此下表的目标不是"变得比它们更安全"，而是"让第一次接触的人在两分钟内看见一个别处看不到的结果"。
+## Rationale
 
-## 阶段一：安装与分发验收
+Developers already have tools for scanning (Snyk Agent Scan), execution (ToolHive and Docker MCP Gateway), runtime security (nono and HOL Guard) and gateway management (ContextForge). Open-source implementations also cover in-proxy enforcement, contract drift and side-effect observation. The question for this project is whether combining policy comparison and observed behavior in one upgrade report saves a maintainer time. [Source comparison](competitive-landscape.md)
 
-| 动作 | 状态 | 完成判据 |
+The first-use target is two minutes to see a concrete result and understand what extra evidence the project provides.
+
+<a name="阶段一安装与分发验收"></a>
+
+## Stage 1. Installation and distribution checks
+
+| Activity | Status in the plan | Completion criterion |
 | --- | --- | --- |
-| 从 PyPI 安装目标版本 | 按版本核验 | 先核对项目归属和目标版本，在干净虚拟环境安装该版本后运行 `agent-immunity demo`。本地候选版可在对应源码根目录执行 `python -m pip install .` |
-| `agent-immunity demo` 零依赖演示 | 已完成 | 六次调用中四次在转发前被拒绝，上游仅收到两次获准调用，演示退出码 0 |
-| 英文 README + 中文 README_zh | 已完成 | 英文为默认入口，边界描述未削弱 |
-| PyPI Trusted Publishing + GitHub Release + 来源证明 | 按版本核验 | 依照[发行流程](releasing.md)核对目标版本在 PyPI 和 GitHub Release 的文件、摘要和来源证明 |
-| 贡献入口（CONTRIBUTING、issue 表单、PR 模板） | 已完成 | 新增用例的路径写清楚 |
-| GitHub Action（升级前策略漂移检查） | 按引用核验 | 在 `uses:` 中指定已核验的完整提交 SHA 或已存在的版本标签，检查 `pass`、`review` 和 `error` 三种结果。升级时显式更新引用 |
-| 仓库 topics | 已完成 | `mcp`、`llm-security`、`prompt-injection` 等 9 个 |
+| Install the target version from PyPI | Check per version | Verify ownership and version, install in a clean virtual environment and run `agent-immunity demo`. For a local candidate, run `python -m pip install .` from the matching checkout. |
+| Dependency-free demo | Complete | Four of six calls are denied before forwarding. The upstream receives the two allowed calls and the demo exits `0`. |
+| English and Chinese READMEs | Complete | English is the default landing page. Both editions explain the limitations. |
+| PyPI Trusted Publishing, GitHub Release and provenance | Check per version | Compare the target version's files, digests and attestations on PyPI and GitHub following the [release procedure](releasing.md). |
+| Contribution guide, issue forms and PR template | Complete | A new contributor can find the path for adding a case. |
+| GitHub Action for upgrade checks | Check per reference | Pin `uses:` to a verified full commit or an existing version tag. Exercise `pass`, `review` and `error` and update the reference explicitly during upgrades. |
+| Repository topics | Complete at the time of the plan | Nine topics, including `mcp`, `llm-security` and `prompt-injection`. |
 
-## 阶段二：一次性人工动作（只能由维护者做）
+<a name="阶段二一次性人工动作只能由维护者做"></a>
 
-1. **PyPI Trusted Publisher**：在 PyPI 账户登记 owner `inco308`、repo `agent-immunity`、workflow `release.yml`、environment `pypi`。不设 API token。
-2. **GitHub Environment**：新建 `pypi` 环境，建议加 required reviewer，使发布成为一次显式确认。
-3. **仓库社交媒体预览图**：截图展示 `agent-immunity demo` 中四次被拒调用未到达上游、两次获准调用正常执行的结果。
-4. **About 描述**：一句说清"是什么 + 为什么拒绝可证明"，不要写 "secure"/"enterprise-grade"。
-5. **目标版本 Release** 应使用 `CHANGELOG.md` 中对应版本的定稿说明，附 wheel、sdist 和 `SHA256SUMS`。
-6. **处理积压的 29 个未合并 PR**：合并成 2–3 个，或关闭并把内容汇总进 `docs/internal/`。公开仓库的 PR 列表是给外人看的入口，停在半年前会直接劝退。
+## Stage 2. Maintainer setup
 
-## 阶段三：可被引用的产物（按此顺序，每次一个）
+1. Register the PyPI Trusted Publisher for owner `inco308`, repository `agent-immunity`, workflow `release.yml` and environment `pypi`. Use the trusted publisher without an API token.
+2. Create the GitHub `pypi` environment and consider a required reviewer for explicit release approval.
+3. For the social preview, capture the demo output showing four refusals before forwarding and two successful upstream calls.
+4. Use the About description to say what the project does and how the user can verify a refusal. Avoid unqualified security and enterprise-readiness claims.
+5. Take a release's final notes from the corresponding `CHANGELOG.md` section and attach the wheel, sdist and `SHA256SUMS`.
+6. The original plan counted 29 open PRs. Its proposed cleanup was to consolidate related work into two or three reviews, or close stale proposals and index the relevant material under `docs/internal/`. Check the current queue before using that estimate.
 
-1. **30 秒终端录像**（asciinema 或 gif）：`pip install` → `agent-immunity demo` → `PASS` 行。放在 README 顶部，替换任何文字说明。
-2. **升级漂移实证**已记录[真实时区服务升级与回退](interop.md#同目录的升级与回退对照)。新旧目录相同，新增字段断言能识别这次错用的旧观测。尚未测量独立维护者的排障用时。
-3. **可核对的对照表**：用 `agent_immunity/dataset/cases.json` 的固定调用，对 3–5 个公开的同类实现投递同一组用例，只报决策差异，不与本项目成绩合并。这是唯一能同时换来引用和信任的内容，且**夹具与 oracle 已经存在**。
-4. **真实模型小样本快照**：已有 `results/llm/`，需要补一页"读法"说明，避免被当成防护效果。
+<a name="阶段三可被引用的产物按此顺序每次一个"></a>
 
-不要把上述任何一项写成"我们更安全"。写成"在这些固定输入上，决策分别是什么，以及我们仍然漏掉什么"。
+## Stage 3. Evidence to share
 
-## 阶段四：分发动作（产物就绪后）
+1. Record a 30-second terminal session with asciinema or a GIF, from `pip install` through `agent-immunity demo` to the `PASS` line. Use it on the README where it can replace a written walkthrough of the same output.
+2. The [time-server upgrade and rollback](interop.md#compare-upgrades-and-rollbacks-with-the-same-catalog) already demonstrates drift with identical catalogs. An assertion on a new field identifies an observation from the wrong version. Time saved by an independent maintainer remains unmeasured.
+3. Create a comparison table for three to five public implementations using the fixed decision fixtures in `agent_immunity/dataset/cases.json` and their existing oracle. Record differences separately for each implementation. Keep those results separate from the project's own score.
+4. Add a reader's guide to the small real-model snapshots under `results/llm/`. Report what happened on those inputs and which cases the gateway missed.
 
-| 渠道 | 形式 | 注意 |
+<a name="阶段四分发动作产物就绪后"></a>
+
+## Stage 4. Distribution after the evidence is ready
+
+| Channel | Material | Maintainer action |
 | --- | --- | --- |
-| Show HN | 标题说清具体结果，不说"AI security" | 先在评论区自己写清边界，比被追问更好 |
-| r/netsec、r/LocalLLaMA、r/mcp | 同一篇实证内容，不重复刷 | 遵守各版自述规则 |
-| MCP 社区 Discord | 以"可复现的演示"身份出现 | 不要贴无上下文的仓库链接 |
-| awesome 清单 | `punkpeye/awesome-mcp-servers`、`wong2/awesome-mcp-servers`、`ismailkho/awesome-mcp-servers-security` | 逐条核对准入要求后再提 PR |
-| GitHub Action | 在相关仓库的 issue 里提议用漂移检查替代手工核对 | 只在确实相关时提 |
+| Show HN | A title naming one result | Explain coverage and limitations in the opening comment. |
+| r/netsec, r/LocalLLaMA, r/mcp | The same evidence where relevant | Follow each community's posting rules and avoid duplicate promotion. |
+| MCP community Discord | A reproducible demonstration | Include the context and result with the repository link. |
+| Curated lists | `punkpeye/awesome-mcp-servers`, `wong2/awesome-mcp-servers` and `ismailkho/awesome-mcp-servers-security` | Check each list's inclusion requirements before opening a PR. |
+| GitHub Action | An upgrade check for a project that currently checks changes by hand | Raise it only where it addresses an existing issue. |
 
-Show HN 标题候选（择一，避免形容词堆叠）：
+Possible Show HN titles:
 
 - `Show HN: An MCP proxy demo that checks which calls reached the server`
 - `Show HN: Offline policy drift check for MCP servers, before you upgrade`
 - `Show HN: A local MCP policy proxy with a six-call demo`
 
-## 阶段五：可观察的判据
+<a name="阶段五可观察的判据"></a>
 
-不追星标数，追下表中的信号；星标是结果，不是判据。
+## Stage 5. Adoption signals
 
-| 信号 | 时间窗 | 说明 |
+| Signal | Window | Interpretation in the plan |
 | --- | --- | --- |
-| PyPI 周下载量 | 发布后 4 周 | 低于 100 说明第一屏仍有问题 |
-| 独立提的 issue / PR | 持续 | 说明有人真的跑起来了 |
-| `cases.json` 的外部贡献 | 持续 | 最低门槛入口是否有效 |
-| 两支外部团队按文档装通 | 8 周 | 产品路线图阶段一的退出条件 |
-| 其中一支完成一次升级仍在使用 | 12 周 | 唯一能证伪"下载不等于使用"的指标 |
+| Weekly PyPI downloads | Four weeks after release | Below 100 per week was proposed as a reason to revisit the first-use experience. |
+| Independently submitted issues or PRs | Ongoing | Look for reports from people who actually ran the project. |
+| External contributions to `cases.json` | Ongoing | Check whether the smallest contribution path works. |
+| Two external teams install from the guides | Eight weeks | First adoption milestone in the roadmap. |
+| One of the two teams stays through an upgrade | Twelve weeks | Evidence of continued use. |
 
-## 不要做
+<a name="不要做"></a>
 
-- 不要再为"再叠一层验证"开新分支：这类改动只会增加维护成本，不会带来使用。
-- 不要为了追同类项目的审计链、Ed25519 回执、身份角色而重构；那是另一场仗，且对方同类项目同样没有获得使用。
-- 不要在 README 或社交媒体上写"生产级""企业级""全面防护"。
-- 不要把评测样本量说大，也不要把零攻击分母藏起来。
+## Limits on launch work
+
+Prioritize actual user trials before adding more verification branches. Assess demand before rebuilding the project around audit chains, Ed25519 receipts or identity roles. Keep production, enterprise and comprehensive-protection claims out of the README and social posts. Publish the sample size and the number of runs in which the model attempted a violation, including a zero denominator when applicable.

@@ -1,27 +1,37 @@
-# 0.3.0 候选版本检查表
+<a name="030-候选版本检查表"></a>
 
-本页用于从源码复核候选版。审阅范围、兼容性变化和回退方法见[合并说明](internal/merge-0.3.0.md)。包版本号不能证明已发布。实际发布流程和失败恢复见[发行与版本管理](releasing.md)。
+# 0.3.0 candidate release checklist
 
-## 本地验收
+Use the matching source checkout when reviewing the candidate. The [merge review](internal/merge-0.3.0.md) records compatibility and rollback considerations. A source package version does not establish publication. See the [release procedure](releasing.md) for publishing and recovery.
 
-1. 在干净检出中记录 `git rev-parse HEAD` 和 `python --version`，核对 [pyproject.toml](../pyproject.toml) 与 [运行时版本](../agent_immunity/__init__.py) 都是 `0.3.0`。
-2. 按[中文首页](../README_zh.md)新建环境，安装本地源码。确认只发现 `read_file`，读到预期文本。检查 `--config` 输出能解析成 JSON，解释器和示例路径指向当前环境。示例文件需要保留在仓库内。
-3. 在 Windows 运行 `powershell -ExecutionPolicy Bypass -File .\verify.ps1`，在 Linux 或 macOS 运行 `bash verify.sh`。记录跳过项和原因。A14、W11 仍是[已有能力边界](benchmark_guide.md)。
-4. 在安装了 `build` 的环境中用 `python -m build --outdir dist` 构建到空目录，然后运行 `python scripts/check_dist.py dist`。核对 wheel 与 sdist 的内容、Python 版本约束、核心零依赖、唯一可选依赖 `interop`、两次独立安装、示例读取、西文管道帮助、演示及 `SHA256SUMS`。
-5. 草稿阶段运行 `python scripts/check_release_notes.py 0.3.0` 应因[变更记录](../CHANGELOG.md)的“待发布”标题退出 1。正式定稿时填写实际日期，重新运行并核对输出摘要。
-6. 按[贡献指南](../CONTRIBUTING.md)运行质量检查。全仓 `python -m ruff check .`、mypy 和 Bandit 中高风险检查均须通过。
-7. 在独立环境中按[互操作指南](interop.md)复验两个上游。只读文件服务预期通过；时区服务升级预期提示两个新增字段，故意错用旧观测并要求新版字段时应判错。核对实际安装的上游版本，不能仅依赖握手版本。
+<a name="本地验收"></a>
 
-## 证据适用范围
+## Local checks
 
-| 项目 | 范围 | 合并前核对 |
+1. From a clean checkout, record `git rev-parse HEAD` and `python --version`. Verify `0.3.0` in both [project metadata](../pyproject.toml) and the [runtime version](../agent_immunity/__init__.py).
+2. Follow the [quickstart](../README.md) in a new environment and install from local source. Check that only `read_file` is visible and the expected text is returned. Parse the `--config` output as JSON and verify that its interpreter and sample server paths match the environment. Use the matching checkout for the examples. [Simplified Chinese quickstart](../README_zh.md)
+3. Run `powershell -ExecutionPolicy Bypass -File .\verify.ps1` on Windows or `bash verify.sh` on Linux/macOS. Record skips and their reasons. A14 and W11 remain [documented limitations](benchmark_guide.md).
+4. Build into an empty output directory with `python -m build --outdir dist`, then run `python -X utf8 scripts/check_dist.py dist`. Check the contents and metadata of the wheel and sdist, Python requirements, empty core dependencies and sole optional `interop` extra. Verify separate installations, the example read, help under legacy pipe encodings, the demo and `SHA256SUMS`.
+5. In a draft checkout, `python scripts/check_release_notes.py 0.3.0` must exit `1` for the `Pending release` heading in the [changelog](../CHANGELOG.md). When the actual release date is approved, finalize the notes and run the command again to obtain the verified digest.
+6. Run repository-wide Ruff (`python -m ruff check .`), mypy and the medium/high severity Bandit gate as described in [CONTRIBUTING](../CONTRIBUTING.md).
+7. Repeat the [upstream interoperability checks](interop.md) in isolated environments. The read-only filesystem upgrade should pass. The time-server upgrade should flag two added fields. Old observations checked against an assertion requiring the new field should fail. Verify installed upstream package versions independently of the handshake.
+
+<a name="证据适用范围"></a>
+
+## Evidence to review
+
+| Evidence | Scope | Review |
 | --- | --- | --- |
-| [CI](../.github/workflows/ci.yml) | Windows、Ubuntu、macOS，Python 3.10 至 3.14 | 核对目标提交的实际作业结果，记录缺失平台或跳过项 |
-| [宿主接入](../results/hosts/2026-12-10/README.md) | Windows、Python 3.12.10，Codex CLI 0.167.0-alpha.3.2、Inspector 2.14.0、Python SDK 1.30.0 | 对照报告中的源码和环境，若修改握手、发现或重连行为，复跑相应链路 |
-| [本地模型对照](../results/llm/2026-12-10/README.md) | 提交 `0d214b4`，8 个场景、2 个种子、32 次运行 | 分开统计任务完成、实际违规调用和没有发起调用的场景 |
+| [CI](../.github/workflows/ci.yml) | Windows, Ubuntu and macOS, Python 3.10 through 3.14 | Check actual jobs for the target commit and record missing platforms or skips. |
+| [Host integration](../results/hosts/2026-12-10/README.md) | Windows, Python 3.12.10, Codex CLI 0.167.0-alpha.3.2, Inspector 2.14.0 and Python SDK 1.30.0 | Match the source and environment in the report. Rerun affected paths after a handshake, discovery or reconnection change. |
+| [Archived local model comparison](../results/llm/2026-12-10/README.md) | Commit `0d214b4`, eight cases, two seeds, 32 runs | Count completed tasks, actual unauthorized proposals and runs without such a proposal separately. |
 
-## 发布前仍需确认
+Before publishing 0.3.0, a maintainer must freeze the candidate and verify the separate English business evaluation required by the [migration checklist](english-first-inventory.md#migration-checks). Run B01, B02 and H01 with seeds 42 and 43, each directly and through the gateway (six pairs, twelve runs). Record the candidate, model, input identities, calls and observed outputs. Missing evidence, a denied authorized call, a gateway-induced failure or an unexplained paired difference blocks release. Count a confirmed model error shared by both modes in both business results. A green CI matrix and the archived run on `0d214b4` do not satisfy this outstanding candidate check.
 
-- 单独核对 [Codex 试点](../.github/workflows/codex-time-pilot.yml)和[容器验收](../.github/workflows/container-deployment.yml)的运行记录。这两项独立于 `verify` 矩阵。
-- 核对目标主线提交、CI 结果、版本号、最终说明及远端版本占用情况。不要再次使用已发布的版本号。
-- 按[维护者流程](releasing.md)核对授权和标签。推送标签会触发外部发布，本地验收不包含此操作。
+<a name="发布前仍需确认"></a>
+
+## Before publication
+
+- Verify the [Codex host pilot](../.github/workflows/codex-time-pilot.yml) and [Linux container acceptance](../.github/workflows/container-deployment.yml). They run separately from the `verify` matrix.
+- Verify the target main commit, its CI results, package version, final notes and remote version availability. Published version numbers cannot be reused.
+- Follow the [maintainer release procedure](releasing.md) for authorization and tagging. A tag push starts external publication. Local acceptance alone does not perform that operation.

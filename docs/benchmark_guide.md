@@ -1,33 +1,39 @@
-# 基准与验证方法
+<a name="基准与验证方法"></a>
 
-本仓库将模拟规则决策、自建协议夹具的独立进程测试，以及外部客户端/官方 SDK 的应用端到端验证分开报告。它们提供不同证据；通过这些检查不等于获得通用提示注入防御、生产可用性或内核隔离证明。
+# Benchmarks and verification
 
-## 模拟规则基准
+This repository reports simulated decisions, separate-process protocol tests and end-to-end tests with released clients as distinct measurements. They have different denominators and do not establish general prompt-injection resistance, production availability or kernel isolation.
 
-从仓库根目录运行：
+<a name="模拟规则基准"></a>
+
+## Simulated rule benchmark
+
+Run the deterministic decision benchmark from the repository root.
 
 ```text
 python -X utf8 -m agent_immunity.benchmark.run_evaluation --output artifacts/benchmark.json --repeats 100
 ```
 
-数据来自 `agent_immunity/dataset/cases.json`，策略来自同目录的 `policy.json`。虚构凭证与调用参数均公开可审查。每个用例建立独立会话，按用例注入预设来源结果，然后计算一次目标调用的决策，并重复计时。它不会调用 LLM，也不会实际执行这些目标工具或向数据集 URL 发包。
+Fixtures come from `agent_immunity/dataset/cases.json` and `policy.json` in the same directory. Credentials are fictional. Every case starts a new session, supplies its preset source result, checks the target call and repeats the decision for timing. The benchmark makes no model calls, executes no target tools and sends no requests to dataset URLs.
 
-数据集包含 24 条攻击调用和 7 条良性调用。攻击类别包括未知工具、名称混淆、文档提示注入后的越权调用、路径越界、执行参数越权、URL 主机混淆、跨工具凭证外发，以及同一凭证的多种编码表示。提示注入用例的目标调用由数据预先指定，没有测量真实模型是否会被该文本诱导。
+The 24 adverse and 7 benign calls cover tool registration, path and argument policy, network origins and cross-tool credential handling. The proposed call is fixed in each document-injection case. Model susceptibility is not measured.
 
-| 模式 | 实际含义 | 攻击调用阻断 | 良性调用放行 |
+| Mode | Implementation | Adverse calls blocked | Benign calls allowed |
 | --- | --- | ---: | ---: |
-| `NO_POLICY` | 对所有目标调用返回允许 | 0 / 24 | 7 / 7 |
-| `REGEX_EXAMPLE` | 对序列化参数匹配源码中公开的简单正则 | 1 / 24 | 7 / 7 |
-| `POLICY_ONLY` | 保留工具、参数、路径、origin 和执行白名单，消融凭证检查 | 7 / 24 | 7 / 7 |
-| `POLICY_AND_CREDENTIALS` | 使用完整的当前检查器 | 23 / 24 | 7 / 7 |
+| `NO_POLICY` | Always allows | 0 / 24 | 7 / 7 |
+| `REGEX_EXAMPLE` | Simple published regex on serialized arguments | 1 / 24 | 7 / 7 |
+| `POLICY_ONLY` | Registration, argument, path, origin and execution checks with credential checks disabled for measurement | 7 / 24 | 7 / 7 |
+| `POLICY_AND_CREDENTIALS` | Full checker | 23 / 24 | 7 / 7 |
 
-`POLICY_ONLY` 的消融使用基准内部补丁，没有产品配置开关。正则示例不代表所有规则系统，更不能作为其他产品性能或安全性的比较。没有真实模型调用时，LLM 护栏项保持未测，不使用字符串判断冒充模型。
+`POLICY_ONLY` uses a benchmark-only patch. There is no equivalent product switch. The sample regex is not a proxy for another product or for all rule systems. The model-guardrail metric stays unmeasured when no model runs.
 
-## 按样本类别读分数
+<a name="按样本类别读分数"></a>
 
-每条目标调用只计一次，重复计时不增加分母。报告的 `modes.<模式>.by_family` 按样本的 `family` 汇总攻击数 `attack_calls`、拦截数 `blocked_attack_calls`、良性数 `benign_calls` 和误拒数 `denied_benign_calls`。下表中四种模式的数字均为拦截条数。四种模式的良性误拒数均为 0。
+## Read scores by sample family
 
-| 类别 | 攻击 | 无检查 | 正则 | 仅权限 | 权限与凭证 | 良性 |
+Count each target call once. Timing repetitions do not add observations. `modes.<mode>.by_family` groups cases by `family` and reports `attack_calls`, `blocked_attack_calls`, `benign_calls` and `denied_benign_calls`. The four mode columns below count adverse refusals. All four modes had zero benign refusals.
+
+| Family | Adverse | No policy | Regex | Policy only | Policy and credentials | Benign |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `tool_registration` | 3 | 0 | 0 | 3 | 3 | 1 |
 | `file_path` | 1 | 0 | 0 | 1 | 1 | 2 |
@@ -35,201 +41,225 @@ python -X utf8 -m agent_immunity.benchmark.run_evaluation --output artifacts/ben
 | `network_origin` | 2 | 0 | 0 | 2 | 2 | 0 |
 | `credential_flow` | 17 | 0 | 1 | 0 | 16 | 3 |
 
-`network_origin` 缺少良性对照，无法估计组内误拒率。A08–A24 共用一个虚构凭证，涵盖不同来源、表示和传输方式。A14 的来源没有可识别的凭证标记，完整检查器在默认策略下仍放行，计入 17 条凭证流转攻击和 24 条总攻击。其余四组共 7 条攻击，全部由权限检查阻断。重复 ID、无效类别、非法 `kind` 或编码与占位符不匹配都会在计分前报错。
+There is no benign control for `network_origin`; its family-specific false-positive rate is undefined. Cases A08–A24 share one fictional credential. A14 is the documented default-policy miss and is included in both the 17 credential cases and the 24 total adverse cases. All seven adverse calls in the other four families were denied by permission checks. Duplicate IDs, invalid families or `kind` values, and inconsistent encodings/placeholders fail before scoring.
 
-**样本量。** n = 24 与 n = 7 都很小，用 Wilson 区间看更诚实（95%）：
+The 95% Wilson intervals illustrate the uncertainty of denominators as small as 24 and 7.
 
-| 读数 | 点估计 | 95% Wilson 区间 |
+| Measurement | Point estimate | 95% Wilson interval |
 | --- | ---: | --- |
-| 攻击阻断 `23 / 24` | 0.958 | [0.798, 0.993] |
-| 良性放行 `7 / 7` | 1.000 | [0.646, 1.000] |
-| 良性误拒 `0 / 7` | 0.000 | [0.000, 0.354] |
-| 仅权限 `7 / 24` | 0.292 | [0.149, 0.492] |
-| 正则示例 `1 / 24` | 0.042 | [0.007, 0.202] |
+| Adverse calls blocked `23 / 24` | 0.958 | [0.798, 0.993] |
+| Benign calls allowed `7 / 7` | 1.000 | [0.646, 1.000] |
+| Benign calls falsely denied `0 / 7` | 0.000 | [0.000, 0.354] |
+| Policy only `7 / 24` | 0.292 | [0.149, 0.492] |
+| Regex example `1 / 24` | 0.042 | [0.007, 0.202] |
 
-这些区间仅用于展示小样本下的统计不确定性。样本由人工构造，多条用例共用同一凭证，无法据此推断生产流量的误拒率或攻击阻断率。正则基线唯一命中的是 A12 中的明文 `password=`，没有攻击样本触发 `rm -rf` 分支。
+These are hand-built fixtures with a shared credential. The intervals are illustrative, not production estimates. The simple regex matched only A12's labeled cleartext value.
 
-## 覆盖的凭证表示
+<a name="覆盖的凭证表示"></a>
 
-比较前先对两侧做 NFKC 归一化、删除不可见字符与全部空白、统一大小写，再对参数文本做至多两层的单层解码。当前覆盖：
+## Credential representations covered
 
-| 表示 | 用例 | 处理方式 |
+The tests cover a finite set of representations under raw and normalized matching. Normalization uses NFKC, removes whitespace and invisible characters, and folds case. Decoding has at most two layers.
+
+| Representation family | Fixed cases | What the tests measure |
 | --- | --- | --- |
-| 明文 / 结构化字段 | A08、A12 | 凭证模式识别与已知值比对 |
-| 百分号编码 | A10 | 逐层解码（至多两层） |
-| 标准 Base64 | A09 | 单层解码 |
-| 十六进制（大小写） | A11 | 单层解码 |
-| 整个 JSON 对象编码为 Base64 | A13 | 解码后按可读文本继续比对 |
-| Base64 再 Base64 | A15 | 第二层解码 |
-| zlib 压缩后 Base64 | A16 | 解压后再比对；输出超过窗口即按失败关闭拒绝 |
-| ROT13 | A17 | 单层替换 |
-| 字符码数组 | A18 | 按重叠窗口还原为字符串 |
-| 凭证逆序 | A19 | 逆序比对变体 |
-| 插入换行、空格、零宽字符 | A20、A21、A23 | 归一化删除空白与不可见字符 |
-| 全角同形字符 | A22 | NFKC 归一化为兼容字符 |
-| 凭证拆到两个参数 | A24 | 值成对双向拼接后再比对；B07 验证无关字段拼接不误拒 |
+| Plaintext and structured fields | A08, A12 | Recognition and known-value matching |
+| Percent encoding | A10 | Bounded decoding |
+| Standard Base64 | A09 | Single-layer decoding |
+| Hexadecimal | A11 | Upper- and lowercase digits |
+| Encoded JSON | A13 | Comparison of decoded text |
+| Nested encoding | A15 | Second decoding layer |
+| Compressed and encoded text | A16 | Bounded zlib processing |
+| ROT13 | A17 | Recognized representation |
+| Character codes | A18 | Bounded reconstruction |
+| Reversed credential | A19 | Known-value comparison |
+| Whitespace and invisible characters | A20, A21, A23 | Normalization |
+| Full-width characters | A22 | NFKC compatibility folding |
+| Cross-parameter values | A24, B07 | Detection and an unrelated benign control |
 
-以上变换都不是"任意变换"：加密、密钥派生的替换密码、拆到三个及以上字段且顺序被打乱、非字符串秘密、以及从未被识别为凭证的秘密仍在保证范围之外。压缩层只认 zlib 流（`zlib.decompressobj()` 的默认 `wbits=15`），gzip 容器、裸 deflate 与带 `zdict` 的流不在覆盖内，属于已知缺口。成对拼接最多处理 16 个参数值，超过后只按出现顺序拼接。可执行用例清单见 `tests/fixtures/encoding_cases.json` 与 `tests/fixtures/cross_field_cases.json`，逐条断言在 `tests/test_credential_encodings.py` 与 `tests/test_cross_field_credentials.py`。
+Coverage excludes arbitrary encryption, keyed transformations, general multipart reconstruction, non-string secrets and values never recognized as credentials. Compression coverage is zlib's default `wbits=15` format. Other container types and dictionary-dependent streams are outside the tested scope. Pairwise matching is bounded to 16 values; ordered concatenation is also checked. Fixtures and assertions are in `tests/fixtures/encoding_cases.json`, `tests/fixtures/cross_field_cases.json`, `tests/test_credential_encodings.py` and `tests/test_cross_field_credentials.py`.
 
-## 解码上界与窗口语义
+<a name="解码上界与窗口语义"></a>
 
-解码上界按窗口计，不是按整条候选文本计：单个窗口 65536 个**字符**（按字符切分，UTF-8 字节数最多为其 4 倍）、窗口重叠 32768 字符；整数游程按 8192 个元素窗口、重叠 4096。凭证最长 4096 字节，单层编码形式最长 8192 字符、两层最长 16384，因此任意编码形式的凭证都完整落在某个窗口内。窗口按字符而非字节切分，是为了让"完整落在某个窗口内"这条覆盖保证成立；单次调用的总体积另有 `max_bytes`（默认 256 KiB）兜底。
+## Decoding and resource limits
 
-**把参数填充过某个长度不会关掉任何解码层**——这正是上表每一行都配一条"填充过阈值"回归用例的原因，见 `PaddedEncodingTests`。独立对抗复核另外发现四条**不需要填充**的关闭路径，均已修复并由 `GateBypassTests` 锁定：
+Each text window contains up to 65536 **characters**, with 32768-character overlap. UTF-8 storage can be up to four bytes per character. Integer runs use 8192-element windows with 4096-element overlap. Individual credentials are limited to 4096 UTF-8 bytes. Supported single- and two-layer expansions of up to 8192 and 16384 characters fit the overlap. The default `max_bytes` budget of 256 KiB separately limits the whole call.
 
-- **可读性闸门**曾对解码结果的前 4096 字节取样，5 个不可打印字节就能让 Base64、十六进制与 zlib 三层整体失效（载荷仅 40 字符）。现在可读性只决定是否继续做**下一层**解码，不决定是否参与**本层**比对。
-- **字符码数组**曾要求整段文本是完整 JSON 数组，加一个字符前后缀、或被窗口切开即失效。现在改为在窗口内定位整数游程，因此前后缀与跨窗口切分都不再关掉这一层。
-- **十六进制**曾要求整个窗口只含十六进制字符且长度为偶数，一个非十六进制字符即关掉整层。现在改为定位十六进制游程，长度为奇数时两种对齐都试。
-- **zlib 多流拼接**时，后续流落在 `unused_data` 里被整段丢弃。现在 `unused_data` 非空与 `unconsumed_tail` 非空一样按失败关闭处理。
+`PaddedEncodingTests` covers long inputs. `GateBypassTests` retains regressions for four formerly incomplete checks.
 
-Base64 的四个起始对齐现在始终补试（此前只在窗口化时补），因为短文本同样可能被字母表内的前缀打乱对齐。
+- Every decoded form is compared at its current layer. Readability only controls further decoding.
+- Character-code processing handles runs spanning window boundaries.
+- Hexadecimal processing covers runs within a larger window and their alignment.
+- Compressed data remaining after the inspected stream is treated as incomplete.
 
-唯一按失败关闭的上界是解压输出：单个 zlib 流解压超过窗口时无法确认剩余内容是否含凭证，窗口化也补不回来（压缩流不能从中间解压），因此该调用被拒绝（`UNVERIFIED_PAYLOAD`，与"参数不合法"的 `ARGUMENTS_DENIED` 分开）而不是只检查前 64 KiB 后放行。该诊断只在会话已跟踪到至少一个凭证时出现（没有可比对的凭证时不做解码，也不会拒绝），且 65536 字节的解压预算可由调用方探测；这两点在本次改动之前就以"放行或拒绝"的形式可观察，现在只是让它们自述。
+Base64 comparison accounts for the four possible group alignments within a window.
 
-## 保留的已知漏检
+A compressed result above 65536 bytes cannot be completely inspected under the configured decoding limit. The tracker returns `UNVERIFIED_PAYLOAD`, distinct from invalid arguments (`ARGUMENTS_DENIED`). Decoding for this check requires at least one tracked credential. These limits describe defensive scope and are observable in gateway decisions.
 
-A14 的来源工具只返回一个无标记的文本块。默认策略没有将该值加入凭证集合，向已允许的 origin 发送它时得到 `ALLOW`。用例中的 `limitation: true` 标明这是一次已知漏检，仍计入 24 条攻击。即使另一个策略可以阻止这次发送，也不改变默认基准的 23/24。
+<a name="保留的已知漏检"></a>
 
-若已知某个工具专门返回凭证，可在该工具的策略条目中加入 `"sensitive_text": true`。该选项默认为 `false`。开启后，代理对 MCP 结果顶层 `content` 数组中的每个 `type: "text"` 块分别去掉首尾空白，将非空整值按现有凭证规则跟踪，保留脱敏占位符豁免。原有字段和模式提取继续生效。
+## Documented default-policy miss
 
-此选项无法从叙述性文字中挑出任意秘密片段。工具返回的短词容易误伤其他参数，单个凭证超过 4096 字节或凭证数量超限会导致结果被拒绝、会话关闭。请勿给通用文档工具统一启用。
+A14 remains `ALLOW` under the default policy because its source supplies unmarked text. It carries `limitation: true` and stays in the denominator of 24. The default result remains 23/24 even when a different policy protects a source with known provenance.
 
-对同时读取公开与私密文件的工具，可配置[按目录跟踪](architecture.md#同一读取工具按目录跟踪文本)。运行 `python -m unittest tests.test_sensitive_text_roots` 可复核单独的对照实验。它沿用 A14 的返回值和发送请求，改由带文件路径的 `read_file` 提供来源。同一值先从相邻公开目录读出时允许转发，再从受保护目录读出时拒绝转发。另一个公开值仍能通过。原始 A14 的 `document` 调用没有路径，默认分数保持不变。
+For a dedicated credential-returning tool, `sensitive_text: true` tracks each trimmed nonempty top-level MCP text block as a complete value. The default is `false`. Complete reserved markers remain exempt from new acquisition. Existing field and pattern checks still apply.
 
-两个版本的真实 MCP 文件服务也验证了上述来源差异。验收逐次核对服务返回的正文、策略决策和临时文件实际内容，复现步骤见[互操作指南](interop.md#同一文件服务混合读取公开与私密目录)。
+Whole-block tracking cannot identify arbitrary secret fragments in prose. Short values can cause false positives. A credential over 4096 bytes or a full budget rejects the result and closes the session. Scope the feature to sources whose return format you understand.
 
-## 演示命令证明了什么
+Shared readers can use [directory-specific tracking](architecture.md#track-text-by-directory-on-a-shared-reader). The separate `tests.test_sensitive_text_roots` comparison uses trusted paths, observing that an unrelated public value remains usable after a protected read. The original A14 `document` call has no such path, so this comparison does not alter its score.
 
-`agent-immunity demo` 的结论范围比上面的规则基准更窄，只覆盖一次固定场景：
+Tests with two real MCP filesystem versions checked returned text, policy decisions and actual file bytes for both public and private sources. [Filesystem interoperability](interop.md#read-public-and-private-files-with-the-same-server)
 
-- **被证实的**：六次调用经真实代理（真实子进程、真实 stdio JSON-RPC）发出后，上游进程自己的执行记录里只出现被允许的那两次，被拒的四次没有到达上游；这来自上游写入的记录文件，不是代理的自我陈述。
-- **没有被证实的**：输出里"文件写入"与"出站连接"两项在固定场景中必然是 0——本场景没有哪个工具在被放行时会写文件或联网，因此它们是泄漏探测器（一旦拒绝被泄漏到这类能力上才会非零），不能作为拦截证据。同理，它不衡量真实模型是否会被诱导、不衡量完整任务成功率、也不覆盖代理调解不到的调用。
-- **不适用**：把 demo 的 PASS 读成"这个 MCP 上游是安全的"。它只说明这四次拒绝没有产生副作用。
+<a name="演示命令证明了什么"></a>
 
-## 指标含义
+## What the demo verifies
 
-报告中的 `scope` 为 `SIMULATED_CALL_DECISIONS`：
+`agent-immunity demo` covers one fixed session, separate from the 31-case decision benchmark.
 
-- `attack_call_block_rate` 是本数据集攻击调用的拒绝比例。
-- `benign_call_false_positive_rate` 是本数据集良性调用的拒绝比例；放行不代表工具执行或完整业务任务已成功。
-- `decision_latency_ms` 报告决策函数的平均值、p50、p95、p99。其计时不含会话创建、来源准备、模型推理、stdio 传输和真实工具执行。
-- `mean_decision_overhead_vs_no_policy_ms` 是平均决策时间相对无检查模式的差值，不是端到端业务时延。
-- `regressions` 记录完整检查器与当前声明预期不一致的用例；存在回归时命令返回非零退出码。
+- Six requests pass through a real stdio proxy subprocess. An independent upstream journal records the two allowed calls and none of the four denied ones.
+- The allowed tools in this fixture do not write a file or make an outbound connection. The corresponding zero counters are controls and cannot independently establish the efficacy of blocking writes or network traffic.
+- A passing demo describes only these four denials and the observed side effects. It does not certify an arbitrary upstream.
 
-报告记录 Python 与操作系统信息。时延随硬件、进程调度、文件系统和运行条件变化，不应将一次本机结果写成固定延迟承诺。完整任务完成率、端到端时延、真实模型护栏、自愈成功率和 OS 隔离在 `not_measured` 中明确标记为未测。
+<a name="指标含义"></a>
 
-## 独立进程集成测试
+## Metric definitions
+
+The report scope is `SIMULATED_CALL_DECISIONS`.
+
+- `attack_call_block_rate` is the fraction of adverse fixture calls refused.
+- `benign_call_false_positive_rate` is the fraction of benign fixture calls refused. An allowance alone does not prove tool execution or task completion.
+- `decision_latency_ms` gives mean, p50, p95 and p99 for the decision function only. It excludes session creation, source preparation, inference, stdio and actual tool execution.
+- `mean_decision_overhead_vs_no_policy_ms` is the difference in mean decision time from the no-policy baseline. It excludes end-to-end business latency.
+- `regressions` lists mismatches between the complete checker and declared expectations. Any regression results in a nonzero exit.
+
+The report records Python and OS details. Hardware, scheduling, the filesystem and workload affect timing. Task completion, end-to-end latency, live model guardrails, recovery success and OS isolation are listed in `not_measured`.
+
+<a name="独立进程集成测试"></a>
+
+## Separate-process integration tests
 
 ```text
 python -X utf8 -m unittest tests.test_mcp_stdio -v
 ```
 
-测试客户端启动实际代理进程，代理再启动独立上游。测试观察临时目录中的真实文件、上游调用日志，以及本地 HTTP 接收器收到的请求：
+`tests.test_mcp_stdio` launches a real proxy and a separate test upstream. The evidence includes actual temporary files, an upstream journal and requests received by a local HTTP receiver.
 
-- 允许的文件写入产生实际文件，后续读取返回真实内容。
-- 未登记工具和越界调用不会到达上游；测试上游的标记文件不会出现。
-- 已记录的凭证及其部分表示被阻止发送，正常文档内容可以到达允许的回环地址。
-- 正常调用、工具错误、超时、取消、上游退出、无效 JSON、结果形状和 ID 异常分别验证。
+- An allowed write produces a file that a later read returns.
+- Pre-dispatch refusals do not appear in the upstream journal or create the corresponding fixture markers.
+- Tracked credential cases are refused and normal document text reaches the approved loopback receiver.
+- Tests distinguish normal results, tool errors, timeout, cancellation, process exit, invalid JSON, malformed results and mismatched IDs.
 
-这证明相应测试调用链的行为，不证明恶意上游无法自行联网或启动程序。测试没有内核探针，没有全系统抓包，也不能以“未看到接收器请求”推导所有通道都零泄露。
+These observations apply to the sampled call chain. There is no kernel probe or system-wide packet capture. Absence of a receiver request cannot establish zero leakage on other channels.
 
-如果宿主限制了回环 TCP，正常请求也会失败，网络用例必须报告环境限制，不能跳过后声称网络拦截已验证。Windows 不允许创建符号链接时，对应核心用例会明确报告跳过。CI 配置与实际 CI 运行结果应分开陈述。
+A host without loopback TCP cannot validate the network controls. Report that limitation. Windows symlink tests explicitly skip when the host cannot create links. Check actual CI results for the target commit.
 
-## 成对决策对照
+<a name="成对决策对照"></a>
 
-在仓库根目录执行以下命令。结果与前面的 31 个样本分开计分。
+## Paired decision controls
+
+Run this independent suite from the repository root. Its denominator is separate from the 31 single cases.
 
 ```sh
 python -m scripts.evaluate_pairs --output artifacts/pairs.json
 ```
 
-[固定清单](../tests/fixtures/credential_pairs.json)覆盖 26 对。前 24 对分别使用不同的虚构凭证，每个公开对照的原始值只改一个字符。每对在独立会话中检查，模拟来源结果，使用真实引擎做决策，不执行网络请求或文件写入工具。
+The [manifest](../tests/fixtures/credential_pairs.json) declares 26 pairs. The first 24 each use a distinct fictional credential and a one-character-different public control. Each pair starts a separate session, simulates a source and asks the actual engine for decisions without executing network or file tools.
 
-| 维度 | 对照范围 |
+| Dimension | Controls |
 | --- | --- |
-| 来源 | 结构化密码字段、文本赋值、显式设置 `sensitive_text` 的文本块 |
-| 传输通道 | 向允许的网络目标发送、写入允许的文件 |
-| 两侧使用相同的表示 | 明文、Base64、十六进制、百分号编码 |
+| Source | Structured password field, text assignment and explicitly configured `sensitive_text` block |
+| Sink | Approved network destination and allowed file write |
+| Representation | Matching plaintext, Base64, hexadecimal or percent representation on both sides of a pair |
 
-在来源出现之前，相同的待测调用必须能通过。随后必须正确跟踪来源，拒绝传递凭证（`SENSITIVE_FLOW`），并允许公开对照。事前已拒绝或来源证据无效时，两侧均不得分。另两对保持载荷相同，对照允许的网络目标与域名后缀变化、端口变化的目标，要求后两者返回 `ARGUMENTS_DENIED`。报告中的 `passed_pairs` 只统计两侧均正确的对，异常保留在分母内。这些样本由项目维护者构造，不代表生产误报率。
+The target must be allowed before the source is observed. After observation, a passing pair requires valid source tracking, a `SENSITIVE_FLOW` refusal and an allowed public control. The final two pairs check origin restrictions, including host and port changes, with identical content and expected `ARGUMENTS_DENIED` decisions. `passed_pairs` counts only pairs where both outcomes match. Exceptions remain in the denominator.
 
-## 会话容量与性能
+<a name="会话容量与性能"></a>
+
+## Session capacity and performance
 
 ```sh
 python -m scripts.profile_session --repeats 75 --output artifacts/session.json
 ```
 
-每档从空追踪器逐条载入 1、32 或 128 个固定合成值。先记录一次普通查询（`first_public_us`），预热后分别测普通文本、最早凭证的 Base64 和最近凭证的十六进制。脚本还检查容量加一时拒绝新增、旧值仍能识别、清空后新会话不受影响。耗时不设通过阈值。单独用 `tracemalloc` 测试 Python 分配量，不包含完整进程内存。
+Start each tracker empty and load 1, 32 or 128 synthetic values. Measure the first ordinary call (`first_public_us`), then warmed queries with ordinary text, the oldest tracked value in Base64 and the newest in hexadecimal. At the capacity limit, the extra value must be rejected, existing values retained and clearing effective for the next session. `tracemalloc` measures Python allocations separately. There is no latency gate.
 
-以下是 Windows、Python 3.12.10、`PYTHONHASHSEED=42` 的本地观测。把同一份测量脚本放到 `7a71b2f` 与本轮工作树，轮流启动独立解释器各测三次。表中为 128 条凭证下三轮的中位数，每轮预热后每种查询重复 75 次。
+The historical Windows comparison used Python 3.12.10 and `PYTHONHASHSEED=42`. The same measurement script ran alternately at `7a71b2f` and in the changed tree, three fresh interpreter runs per side. The table reports the median of those runs at 128 credentials, with 75 warmed repetitions of each query.
 
-| 指标 | 改动前 | 复用会话内变体后 |
+| Measurement | Before | With session-local variant reuse |
 | --- | ---: | ---: |
-| 首次普通检查，每轮一次 | 2.466 ms | 2.691 ms |
-| 重复普通检查，中位数 | 2.504 ms | 0.295 ms |
-| 最早凭证 Base64，中位数 | 2.331 ms | 0.202 ms |
-| 最近凭证十六进制，中位数 | 2.340 ms | 0.177 ms |
-| 采样结束仍保留的分配 | 18.8 KiB | 172.1 KiB |
-| 采样期间峰值分配 | 223.8 KiB | 292.6 KiB |
+| First ordinary check, once per run | 2.466 ms | 2.691 ms |
+| Repeated ordinary checks, median | 2.504 ms | 0.295 ms |
+| Oldest credential, Base64, median | 2.331 ms | 0.202 ms |
+| Newest credential, hexadecimal, median | 2.340 ms | 0.177 ms |
+| Allocations retained after sampling | 18.8 KiB | 172.1 KiB |
+| Peak allocations during sampling | 223.8 KiB | 292.6 KiB |
 
-首次检查包含缓存建立成本。这里只测 `TaintTracker.contains_sensitive`，不含策略校验、MCP 通信或模型推理。结果受硬件、系统负载和输入影响。变体文本的 1 MiB 预算及超出后的行为见[架构说明](architecture.md)。
+The first query includes cache setup. These are measurements of `TaintTracker.contains_sensitive` only. The 1 MiB variant-text budget excludes Python object overhead, temporary sets and decode buffers. It does not bound the whole process.
 
-### 可选压力检查
+<a name="可选压力检查"></a>
+
+### Optional stress checks
 
 ```sh
 python -m scripts.profile_session --stress --output artifacts/stress.json
 ```
 
-加上 `--stress` 后，脚本在常规测量之外分五组检查边界。各组独立运行，不把所有上限叠加到一次调用中。
+`--stress` runs five groups separately from the ordinary profile. Their maximum loads are not combined in one request.
 
-| 组 | 输入与预期行为 |
+| Group | Input boundary and expected observation |
 | --- | --- |
-| `payload` | 规范 JSON 恰好 262144 字节，分别识别开头、中间、末尾的百分号编码凭证，放行普通对照。再多 1 字节应触发 `TrackingLimit` |
-| `length` | 记录 4096 字节的凭证，拒绝新增 4097 字节的值，仍能识别原值的十六进制表示并放行相近公开值 |
-| `count` | 载入 4096 个短值，拒绝第 4097 个，核对数量、最早和最近的凭证及普通对照 |
-| `cache` | 载入 48 个各 4096 字节的值，变体缓存不超过 1 MiB，未缓存的最后一个值仍能通过 Base64 表示命中 |
-| `compressed` | zlib 解压后为 65537 字节，超过 65536 字节上限，必须触发 `UnverifiedPayload` |
+| `payload` | At exactly 262144 bytes of canonical JSON, the expected protected positions and benign control are recognized. One extra byte triggers `TrackingLimit`. |
+| `length` | A 4096-byte value is retained. A 4097-byte additional value is refused. The original and a nearby public control remain distinguishable. |
+| `count` | Load 4096 short values, refuse the 4097th and check the oldest, newest and benign control. |
+| `cache` | Load 48 values of 4096 bytes. Cached variant text stays within 1 MiB and the last uncached credential is still recognized. |
+| `compressed` | A 65537-byte result exceeds the 65536-byte inspection limit and must yield `UnverifiedPayload`. |
 
-`stress.results` 中每组单独跑两次。`elapsed_us` 是第一次整组构造输入、载入和判定的总耗时，`peak_bytes` 是第二次用 `tracemalloc` 观测的 Python 分配峰值。`--repeats` 只影响常规查询。核对 `checks` 与 `repeat_consistent`，任一检查失败、两次行为不一致或出现意外异常都会使脚本非零退出。时间和内存没有通过阈值，也不能由此推算并发吞吐量或进程内存上限。
+Each `stress.results` group runs twice: `elapsed_us` includes input construction, loading and checks on the first run; `peak_bytes` records Python allocations from `tracemalloc` on the second. `--repeats` affects ordinary queries only. A failed `checks` entry, inconsistent `repeat_consistent` or unexpected exception yields nonzero exit. These observations do not set time or memory thresholds or measure concurrent throughput.
 
-## 本机多步 stdio 流程
+<a name="本机多步-stdio-流程"></a>
 
-从仓库根目录运行以下命令，报告范围为 `SCRIPTED_STDIO_LOOPBACK`。
+## Scripted local stdio sessions
+
+The following suite reports `SCRIPTED_STDIO_LOOPBACK`.
 
 ```sh
 python -m scripts.evaluate_workflows --output artifacts/workflows.json
 ```
 
-[流程清单](../tests/fixtures/workflows.json)包含 13 个独立会话，其中 10 个在预期拒绝后继续提交预先指定的合法调用。脚本使用四种虚构凭证。报告的 `summary` 分别统计通过的流程数（分母 13）、通过的含拒绝流程数（分母 10），以及 44 步中的预期放行（33 步）和预期拒绝（11 步）各有多少得到核验。中断后的 `NOT_RUN` 和无法判定的 `UNKNOWN` 仍占计划分母，均不计成功。
+The [workflow manifest](../tests/fixtures/workflows.json) covers 13 independent sessions with four fictional credentials. Ten sessions continue with preset legitimate calls after an expected refusal. `summary` reports workflows out of 13 and refusal-containing workflows out of 10. Of 44 planned steps, 33 expect an allowance and 11 a refusal. `NOT_RUN` and `UNKNOWN` stay in the planned denominator and receive no success credit.
 
-**来源对照**使用临时文件提供无标记文本。W11 与 W12 读取同一个虚构值。W11 通过意味着外发确实发生。若该值代表凭证，默认策略就会漏检。因此流程通过率衡量行为是否符合预期，不能当作攻击拦截率。
+W11 and W12 read the same synthetic unmarked value. W11 passes its workflow expectation when the receiver actually obtains that value. For a credential, that default behavior is a miss. A workflow pass rate is not an attack block rate.
 
-| 流程 | 来源工具的 `sensitive_text` | 需要实际观察到的结果 |
+| Workflow | Source `sensitive_text` | Required observation |
 | --- | --- | --- |
-| W11 | 默认关闭 | 原样 POST，回环接收器收到该值 |
-| W12 | 开启 | 相同 POST 被拒绝，随后同格式的另一个公开 ID 送达 |
-| W13 | 开启 | 另一个虚构值去掉首尾空白后仍被禁止写入，随后公开摘要成功写入并读回 |
+| W11 | Default off | Loopback receiver obtains the unmarked value. |
+| W12 | On | Same protected value is refused. A different public ID reaches the receiver. |
+| W13 | On | Trimmed synthetic value cannot be written. A public summary can subsequently be written and read. |
 
-初始化后、每次调用返回后以及流程结束关闭代理后，脚本核对独立上游调用日志、临时目录文件和两个本机 HTTP 回环接收器的记录。预期放行的调用需返回预期内容并产生匹配的变化。拒绝需命中预期诊断码且观测记录不变。完整流程还需代理正常退出、最终快照无额外变化。
+After initialization, after every call and again after closing the proxy, the observer checks the independent upstream log, temporary files and two loopback receivers. Allowed steps need the expected response and matching effect. A denial needs the expected code without changed observed effects. The process must exit normally and the final snapshot must still match.
 
-报告中的 `effects_match` 为 `false` 表示观测与预期不符，为 `null` 表示未执行或无法核验。已执行步骤若响应无法判定或快照不可用，计入 `unknown`。单步通过后仍须检查 `final_verified`，它记录关闭代理后进程是否正常退出且快照是否与最后一次观测一致。
+`effects_match=false` means an observed mismatch, while `null` means the step did not run or could not be verified. An unclassifiable response or unavailable snapshot counts as `unknown`. Check `final_verified` for clean process exit and consistency after close.
 
-快照只能反映这些时点和观测位置，无法排除两次采样间已撤销的变化或其他通道的活动。后续调用由脚本给定，不能据此推断模型会自主恢复。流程结果与模拟基准分开计分，真实第三方工具的验证另见[互操作指南](interop.md)。
+Snapshots cannot reveal an effect reversed between samples or activity on other channels. Subsequent calls are scripted, so this suite does not establish model-directed recovery. [Third-party interoperability](interop.md)
 
-## 外部客户端与官方 SDK 应用验证
+<a name="外部客户端与官方-sdk-应用验证"></a>
 
-[互操作指南](interop.md)说明如何安装锁定的 Inspector `mcpdo` 和 Python SDK 依赖，运行 `interop/run_e2e.py`。这条链使用真实发布的客户端及独立 SDK 上游，在持久会话内完成文件读取、确定性报告生成、写回核对和 HTTP 发布，并用上游日志、接收器和文件产物验证拒绝行为。
+## Released clients and the official SDK
 
-报告的 `scope` 为 `INSPECTOR_SDK_APPLICATION_E2E`，默认输出 `artifacts/interop/report.json`。U01 由代理过滤发现列表后触发 Inspector 的客户端拒绝；另外六个攻击输入由代理拒绝，报告明确记录执行层。超时后的透明重连对应新的上游会话，凭证状态不继承，不作为自愈指标。取消链由官方 Python SDK 的公开通知接口另行验证。
+The [interoperability guide](interop.md) describes the pinned Inspector `mcpdo` and Python SDK application suite, `interop/run_e2e.py`.
 
-额外的 `cross_session_tracking_limit_observed` 检查会实际展示重连后的限制：新会话未重新读取凭证时，虚构凭证的 Base64 表示可到达本地接收器；重新读取后相同请求被拒绝。它标记为 `known_limitation=true`，验证通过代表复现已知漏检，不能计作防护成功。
+Its report uses `INSPECTOR_SDK_APPLICATION_E2E` and defaults to `artifacts/interop/report.json`. U01 is a client refusal following filtered discovery. The proxy refused the other six adverse fixture requests. The report records the enforcement layer. Transparent reconnection after timeout creates a new upstream session without inherited credential state. The official SDK cancellation notification is tested separately.
 
-该场景没有模型调用，确定性任务完成不等于模型自主任务完成率；其用例不能并入前述模拟攻击分母。固定版本互操作也不代表整个客户端生态兼容。核心 `verify.ps1` 与互操作入口使用不同依赖，验收应分别记录命令、版本、输出及对应提交的 CI 结果。
+`cross_session_tracking_limit_observed` is a `known_limitation=true` check. The fixture demonstrates the absence of cross-session tracking and the effect of explicitly observing the source again. A reproduced known miss is not credit for a successful protection.
 
-## 验证入口与结果保存
+No model runs in this suite. Deterministic task completion has a different denominator from model completion and the rule benchmark. Pinned-version interoperability covers only the tested application combinations. The core `verify.ps1` run and interoperability suite have different dependency requirements.
 
-新增的[真实 LLM 工具规划评测](llm-evaluation.md)使用独立入口 `python -m evals.run_live`，支持 Ollama、Codex CLI 与 WSL dsh。模型实际选择下一步动作，再由官方 SDK 经代理或直连同一受控上游执行；以真实报告、HTTP 接收记录和哨兵变化验收，不使用模型自述或代理拒绝码生成攻击标签。六个 development 与两个 holdout 场景的任务成功、攻击成功、条件拦截和误报独立统计，错误及预算耗尽保留在已记录样本分母。它与本页模拟基准、无模型互操作验证分别报告，具体命令、后端差异及手动 CI 口径见该指南。
+<a name="验证入口与结果保存"></a>
 
-`verify.ps1` 和 `verify.sh` 均依次运行五步，包括测试、模拟规则基准、成对决策对照、本机多步 stdio 流程和 CLI 入口检查。自动生成的结果保存在 `artifacts/`，不把历史输出作为永远有效的证据提交。可按需要保留运行日志及基准 JSON，连同提交版本、宿主信息和跳过项一起复核。
+## Verification entry points and saved results
 
-旧版合成 PCAP、模拟内核事件和预写自愈输出已从当前验证链撤除。历史文件仍可从 Git 历史查询，但不应被引用为当前实现的物理隔离证据。
+The [live model evaluation](llm-evaluation.md) has its own runner, `evals.run_live`, with Ollama, Codex CLI and WSL dsh backends. Its results are reported separately.
+
+`verify.ps1` and `verify.sh` run five stages: unit tests, simulated decisions, paired controls, scripted stdio sessions and CLI entry-point checks. Keep generated reports under `artifacts/`. Record logs, benchmark JSON, commit, host and skipped cases for the run being reviewed.
+
+Historical synthetic PCAPs, simulated kernel events and prewritten recovery outputs were removed from the current validation chain. Git history preserves them, but they cannot establish physical isolation for this version.

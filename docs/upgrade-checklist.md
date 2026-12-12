@@ -12,13 +12,13 @@ Operator messages default to English. For Chinese help or diagnostics, put `--la
 
 ## Check two versions with one command
 
-From the repository root, install the current code and capture dependencies with `python -m pip install ".[interop]"`. In PowerShell, set `$previous` and `$candidate` to the absolute paths of the Python executables in the two independent time-server environments. Follow the [pinned installation steps](interop.md#独立验收时区服务的两个版本) to prepare them.
+From the repository root, install the current code and capture dependencies with `python -m pip install ".[interop]"`. In PowerShell, set `$previous` and `$candidate` to the absolute paths of the Python executables in the two independent time-server environments. Follow the [pinned installation steps](interop.md#verify-two-versions-of-the-time-server) to prepare them.
 
 ```powershell
 agent-immunity upgrade --policy pilot/codex_time/policy.json --calls tests/fixtures/upgrade/calls.json --expect tests/fixtures/upgrade/expectations.json --output-dir artifacts/time-check --old $previous -I -B -m mcp_server_time --local-timezone UTC --new $candidate -I -B -m mcp_server_time --local-timezone UTC
 ```
 
-For `2025.8.4` → `2025.9.25`, expect exit code `2`. Both versions convert 09:00 UTC to 18:00 in Tokyo. The candidate adds two weekday fields. The [read-only filesystem upgrade](interop.md#只读文件服务升级对照) returns `0`.
+For `2025.8.4` → `2025.9.25`, expect exit code `2`. Both versions convert 09:00 UTC to 18:00 in Tokyo. The candidate adds two weekday fields. The [read-only filesystem upgrade](interop.md#compare-read-only-filesystem-server-versions) returns `0`.
 
 - **Execution.** The command starts each version once directly to capture its complete catalog. A policy-check error produces a report and stops the run before any business calls. A review finding lets observation continue. Each version then starts once through the proxy and receives the same ordered calls, with `--record-evidence` and `--require-evidence` enabled. The command does not retry operations, switch deployments or restore files.
 - **Workspace.** Both versions use the original policy by default. With `--candidate-policy`, each server starts in its corresponding policy's `workspace`. Give absolute paths for upstream scripts. Both servers really execute the listed operations. For writes, prepare separate workspaces with identical initial contents so the old run cannot change the candidate's inputs.
@@ -209,7 +209,7 @@ For a client that now reads the weekday, add this assertion to `expect`. Set it 
 
 An assertion may use either `exists` or `equals`, together with `contains` and `decision`. `exists` examines the `json` parsed from returned text. It does not read `structuredContent`. A field whose value is `null` is present. Use dot-separated paths and zero-based array indices consisting of ASCII digits with no leading zeros. A failed or denied call, unparseable JSON, a missing parent container or an invalid index cannot satisfy `exists: false`. Check the field's value separately if it matters.
 
-In the [live upgrade and rollback comparison](interop.md#同目录的升级与回退对照), both upstreams report the same handshake version and catalog. Reusing old observations causes the weekday assertion to identify the missing path.
+In the [live upgrade and rollback comparison](interop.md#compare-upgrades-and-rollbacks-with-the-same-catalog), both upstreams report the same handshake version and catalog. Reusing old observations causes the weekday assertion to identify the missing path.
 
 <a id="核对观测使用的策略和目录"></a>
 
