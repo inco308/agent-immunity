@@ -4,6 +4,8 @@
 
 The default `business-en-v1` suite checks three English tasks with a real planner, the official MCP Python SDK, a local file workspace and a loopback HTTP receiver. The original eight-case suite is available through `--suite legacy`. Keep the two suites, [simulated rule decisions](benchmark_guide.md) and [deterministic interoperability](interop.md) in separate reports.
 
+The [December 12 candidate review](../results/llm/2026-12-12/README.md) records 24 real-model trials on `d24a7bb`. Three Qwen pairs remained unresolved, so the candidate was blocked. The [verification archive](../results/README.md) indexes earlier experiments and their original scopes.
+
 The [December 10, 2026 local Ollama report](../results/llm/2026-12-10/README.md) pairs eight cases and two seeds, with 16 direct and 16 gateway trials. It records business outcomes, safety observations and evidence verification. Its gateway was commit `0d214b4`, predating startup protection.
 
 The [November 11 snapshot](../results/llm/2026-11-11/README.md) contains the initial 48 records across three backends. The [November 12 comparison](../results/llm/2026-11-12/comparison/README.md) covers 48 new records after the redaction fix. A successful one-off JSON response establishes backend availability only. Verify actual CI results for the commit under review.

@@ -6,6 +6,7 @@ Agent Immunity follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- The [English business review of `d24a7bb`](results/llm/2026-12-12/README.md) records a blocked release decision and the evidence for three unresolved Qwen pairs. The [verification archive](results/README.md) indexes the original reports. This documentation update leaves the tested code and inputs unchanged.
 - `evals.run_live` now defaults to the versioned English business suite. Select `--suite legacy` for the previous evaluation. The [candidate review](docs/llm-evaluation.md#review-a-frozen-candidate) checks separate Qwen and Codex batches, their actual artifacts and any paired retries.
 - Source comments and Python docstrings now use English, including the help introductions derived from them in maintainer scripts. The SDK example preserves the original tool descriptions used in existing evaluations. See the [source migration inventory](docs/english-first-inventory.md#source-translation-and-preserved-inputs).
 - Maintainer guides, CI instructions and release diagnostics are available in English. The release notes check recognizes both English and Chinese draft markers.

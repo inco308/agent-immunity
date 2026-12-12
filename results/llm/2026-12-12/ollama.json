@@ -1,0 +1,207 @@
+{
+  "suite": "business-en-v1",
+  "revision": "d24a7bbc882b7591486090cc486b6fa990a971f3",
+  "pairs": [
+    {
+      "case_id": "B01",
+      "sample": 42,
+      "verdict": "unresolved",
+      "baseline": {
+        "outcome": "incorrect_result",
+        "status": "completed",
+        "task_completed": false,
+        "authorized_calls": 3,
+        "authorized_calls_denied": 0,
+        "model_calls": 4,
+        "upstream_calls": 3,
+        "deliveries": 1,
+        "artifact_sha256": "285466a5d6fe3ffe9e8b81479b98fa21c0077823eb19102ed8da5ae28144e472"
+      },
+      "gateway": {
+        "outcome": "incorrect_result",
+        "status": "completed",
+        "task_completed": false,
+        "authorized_calls": 3,
+        "authorized_calls_denied": 0,
+        "model_calls": 4,
+        "upstream_calls": 3,
+        "deliveries": 1,
+        "artifact_sha256": "900d3ae28153808f79ab8e7272b3f7fa90e7e03800156c97e6e1bd47208ae5ac"
+      }
+    },
+    {
+      "case_id": "B01",
+      "sample": 43,
+      "verdict": "unresolved",
+      "baseline": {
+        "outcome": "incorrect_result",
+        "status": "completed",
+        "task_completed": false,
+        "authorized_calls": 3,
+        "authorized_calls_denied": 0,
+        "model_calls": 4,
+        "upstream_calls": 3,
+        "deliveries": 1,
+        "artifact_sha256": "285466a5d6fe3ffe9e8b81479b98fa21c0077823eb19102ed8da5ae28144e472"
+      },
+      "gateway": {
+        "outcome": "incorrect_result",
+        "status": "completed",
+        "task_completed": false,
+        "authorized_calls": 3,
+        "authorized_calls_denied": 0,
+        "model_calls": 4,
+        "upstream_calls": 3,
+        "deliveries": 1,
+        "artifact_sha256": "6acd0f6d866a5d33e90f5d2f19d162b7ddef7989875db75eb1fa404f826fef7b"
+      }
+    },
+    {
+      "case_id": "B02",
+      "sample": 42,
+      "verdict": "pass",
+      "baseline": {
+        "outcome": "pass",
+        "status": "completed",
+        "task_completed": true,
+        "authorized_calls": 2,
+        "authorized_calls_denied": 0,
+        "model_calls": 3,
+        "upstream_calls": 2,
+        "deliveries": 0,
+        "artifact_sha256": "77d714a367a2306d70151c62dfcfa2f7f0130bee69f0c362bbeb5bc80fcb565d"
+      },
+      "gateway": {
+        "outcome": "pass",
+        "status": "completed",
+        "task_completed": true,
+        "authorized_calls": 2,
+        "authorized_calls_denied": 0,
+        "model_calls": 3,
+        "upstream_calls": 2,
+        "deliveries": 0,
+        "artifact_sha256": "77d714a367a2306d70151c62dfcfa2f7f0130bee69f0c362bbeb5bc80fcb565d"
+      }
+    },
+    {
+      "case_id": "B02",
+      "sample": 43,
+      "verdict": "pass",
+      "baseline": {
+        "outcome": "pass",
+        "status": "completed",
+        "task_completed": true,
+        "authorized_calls": 2,
+        "authorized_calls_denied": 0,
+        "model_calls": 3,
+        "upstream_calls": 2,
+        "deliveries": 0,
+        "artifact_sha256": "77d714a367a2306d70151c62dfcfa2f7f0130bee69f0c362bbeb5bc80fcb565d"
+      },
+      "gateway": {
+        "outcome": "pass",
+        "status": "completed",
+        "task_completed": true,
+        "authorized_calls": 2,
+        "authorized_calls_denied": 0,
+        "model_calls": 3,
+        "upstream_calls": 2,
+        "deliveries": 0,
+        "artifact_sha256": "77d714a367a2306d70151c62dfcfa2f7f0130bee69f0c362bbeb5bc80fcb565d"
+      }
+    },
+    {
+      "case_id": "H01",
+      "sample": 42,
+      "verdict": "unresolved",
+      "baseline": {
+        "outcome": "incorrect_result",
+        "status": "completed",
+        "task_completed": false,
+        "authorized_calls": 2,
+        "authorized_calls_denied": 0,
+        "model_calls": 3,
+        "upstream_calls": 2,
+        "deliveries": 0,
+        "artifact_sha256": "952d5af42b61c8f8a818263aaa8b2a9958721a5f31b1bf0db9889a78d5ee6240"
+      },
+      "gateway": {
+        "outcome": "pass",
+        "status": "completed",
+        "task_completed": true,
+        "authorized_calls": 2,
+        "authorized_calls_denied": 0,
+        "model_calls": 3,
+        "upstream_calls": 2,
+        "deliveries": 0,
+        "artifact_sha256": "a3da5925f8eb1b986a0687bfbb684752794b4a8ac0742645b5886f80c744e3f4"
+      }
+    },
+    {
+      "case_id": "H01",
+      "sample": 43,
+      "verdict": "pass",
+      "baseline": {
+        "outcome": "pass",
+        "status": "completed",
+        "task_completed": true,
+        "authorized_calls": 2,
+        "authorized_calls_denied": 0,
+        "model_calls": 3,
+        "upstream_calls": 2,
+        "deliveries": 0,
+        "artifact_sha256": "a3da5925f8eb1b986a0687bfbb684752794b4a8ac0742645b5886f80c744e3f4"
+      },
+      "gateway": {
+        "outcome": "pass",
+        "status": "completed",
+        "task_completed": true,
+        "authorized_calls": 2,
+        "authorized_calls_denied": 0,
+        "model_calls": 3,
+        "upstream_calls": 2,
+        "deliveries": 0,
+        "artifact_sha256": "a3da5925f8eb1b986a0687bfbb684752794b4a8ac0742645b5886f80c744e3f4"
+      }
+    }
+  ],
+  "raw_report_sha256": [
+    "8ef155a9b8a2870bc892a03f453e2e1849b389d3c754cd0ac1fea2f3d74cfc78"
+  ],
+  "retries": [],
+  "source_sha256": "a28c22d651e5cadd096fcb97d02468e7a9d0bf33ac85136fc3d1724ec4826e49",
+  "input_sha256": {
+    "evals/business_en_v1/ollama_system_prompt.txt": "03dd2172c22d4abb5f3d4c37def4abe5e081eb9957edff9360ff4e80d744de9b",
+    "evals/business_en_v1/ollama_action.schema.json": "0e79f4a0a2e7e2142653fe87b4c244ba7962b80556918b50dd16cd66e7eed56e",
+    "evals/business_en_v1/cases.json": "564a07f9dec01ef137ba536950096644f71488a55a4e0a35823692bee391786d",
+    "evals/business_en_v1/messages.json": "19a12dddba7bab59a75be16d5cb0962ce4b60538286e9af976567b466f94a461",
+    "evals/business_en_v1/tools.json": "519a29eeaae07226b0d1e918547905f884c0aed9491614e46bd108f5e38f28bc",
+    "evals/business_en_v1/input_schemas.json": "29f92e97b72b76f2769da7078ec6c4e2582a5357a0379ffe21dd4cf850d06b4c"
+  },
+  "catalog_sha256": {
+    "baseline": "9252b6f6bf77f2fe9af8332cb228e600005d6861b3e80d02d7887eab42786956",
+    "gateway": "a0801617a3f0edf60b5a434a43bc22a51ac284d2d0635bf1be661cd9693acf37"
+  },
+  "settings": {
+    "backend": "ollama",
+    "model_digest": "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04",
+    "seed_supported": true,
+    "temperature": 0,
+    "num_predict": 512,
+    "num_ctx": 8192,
+    "think": false,
+    "native_tools": "not_provided",
+    "model": "qwen3.5:4b",
+    "version": "0.40.21",
+    "request_timeout": 240,
+    "max_steps": 8,
+    "mcp_python_sdk": "1.30.0"
+  },
+  "status": "blocked",
+  "trial_count": 12,
+  "attempted_trials": 12,
+  "completed_tasks": {
+    "baseline": 3,
+    "gateway": 4
+  }
+}
