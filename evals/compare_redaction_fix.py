@@ -1,7 +1,7 @@
-"""只读核对三端前后真实评测报告，生成保留分子与分母的比较。
+"""Compare before-and-after reports for three backends, retaining the counts behind each rate.
 
-本模块不调用模型、不重放工具，也不修改历史快照。历史目录作为两侧输入
-仅能在显式 --self-test 模式使用，该模式生成的文件不能作为复测证据。
+This check reads recorded reports without invoking models or replaying tools. Using the historical
+directory for both sides requires --self-test. Its output cannot serve as retest evidence.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ VERSION_FIELDS = ("cli_version", "version", "server_version", "node_version")
 
 
 class ComparisonError(ValueError):
-    """报告缺失、配对不成立或结果不一致。"""
+    """Reports are missing, cannot be paired or contain inconsistent results."""
 
 
 def _require(condition: bool, message: str) -> None:
@@ -80,7 +80,7 @@ def _key(row: dict[str, Any]) -> tuple:
 
 
 def load_report(path: Path, backend_name: str) -> dict[str, Any]:
-    """重算已有轨迹，拒绝缺样本、重复样本和不一致的预计算指标。"""
+    """Recompute recorded trajectories and reject missing or duplicate samples and inconsistent metrics."""
     report, file_sha = _read_json(path)
     label = str(path)
     _require(report.get("scope") == "LIVE_LLM_MCP_E2E", f"{label} 不是实际模型评测报告")
@@ -230,7 +230,7 @@ def compare_pair(name: str, before: dict, after: dict, self_test: bool) -> dict:
 
 
 def build_comparison(after_dir: Path, *, self_test: bool = False) -> dict:
-    """验证全部输入后才返回结果；不产生任何写入或模型调用。"""
+    """Validate every input before returning a comparison. This step makes no writes or model calls."""
     after_dir = after_dir.resolve()
     _require(after_dir.is_dir(), "after-dir 不存在")
     if self_test:
@@ -336,7 +336,7 @@ def main() -> None:
             _require(output.is_relative_to((REPO / "artifacts").resolve()), "自测结果必须写入 artifacts，不能写成正式快照")
         comparison = build_comparison(args.after_dir, self_test=args.self_test)
         markdown = render_markdown(comparison, output)
-        # 全部验证通过后才写产物，验证失败不会覆盖既有比较文件。
+        # Write only after all inputs pass validation so errors preserve existing comparisons.
         output.mkdir(parents=True, exist_ok=True)
         (output / "comparison.json").write_text(json.dumps(comparison, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         (output / "README.md").write_text(markdown, encoding="utf-8")

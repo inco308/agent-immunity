@@ -1,6 +1,6 @@
-"""在独立 venv 中用官方 SDK 验收一个时区服务版本，不接入宿主或注册工具。
+"""Check one time-server release from an isolated venv with the official SDK, without host registration.
 
-从仓库根目录运行，每个版本单独建环境，另一版本将 previous 换为 candidate。
+Run from the repository root. Use a fresh environment per release, substituting candidate for previous as needed.
 python -m pip install --only-binary=:all: --require-hashes -r pilot/codex_time/previous.lock
 python -I interop/check_time_compat.py
 """
@@ -83,7 +83,7 @@ async def observe(root, mode, weekday):
 
 
 def cli(module, *args, answers=""):
-    # 从源码目录运行，策略、目录及上游工作区均在独立临时目录中。
+    # Run against the source checkout with policy, catalog and upstream workspace in a separate temporary directory.
     return subprocess.run([sys.executable, "-B", "-X", "utf8", "-m", f"agent_immunity.{module}", *args],
                           cwd=REPO, input=answers.encode(), capture_output=True, check=True, timeout=30).stdout
 
@@ -118,7 +118,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="time-compat-") as directory:
             run(Path(directory), report)
     except Exception as exc:
-        # 子进程异常可能包含绝对路径或上游文本，失败只记录阶段和异常类型。
+        # Retain the stage and exception type instead of potentially sensitive subprocess details.
         report["error"] = type(exc).__name__
         print(json.dumps(report))
         return 1

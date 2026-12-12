@@ -1,4 +1,4 @@
-"""工具调用、来源标记和决策的数据结构。"""
+"""Data structures for tool calls, source tags and policy decisions."""
 from dataclasses import dataclass, field
 from typing import Any
 

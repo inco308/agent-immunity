@@ -1,4 +1,4 @@
-"""一键验收同时检查原清单和两侧成功状态，不以两份结果相同代替成功。"""
+"""Check the planned calls and successful outcomes on both sides of the one-command upgrade."""
 from contextlib import redirect_stdout
 from io import StringIO
 import json

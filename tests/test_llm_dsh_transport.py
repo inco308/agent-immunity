@@ -1,8 +1,7 @@
-"""dsh 评测后端的传输选择回归。
+"""Verify transport selection for the dsh evaluation backend.
 
-Windows 宿主经 WSL 原生发行版调用，POSIX 宿主直接调用本机安装。
-两种传输必须共用同一套拒绝保护、模型身份校验与超时约束，
-因此这里用假可执行文件和假子进程断言命令形状，不连接真实模型。
+Windows uses the native WSL distribution. POSIX hosts use the local installation.
+Test doubles check command arguments, refusal handling, model identity and timeouts without a live model.
 """
 from contextlib import ExitStack, contextmanager
 import json
@@ -31,7 +30,7 @@ class _Completed:
 
 class DshTransportTests(unittest.TestCase):
     def setUp(self):
-        # 假可执行文件放在系统临时目录，避免落在 /mnt/ 挂载路径上被当成 Windows 替身。
+        # Put the test executable in the system temp directory so a /mnt/ path cannot identify it as a Windows shim.
         self.binaries = tempfile.TemporaryDirectory()
         self.addCleanup(self.binaries.cleanup)
         self.paths = {}
@@ -39,10 +38,10 @@ class DshTransportTests(unittest.TestCase):
             path = Path(self.binaries.name) / name
             path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             path.chmod(0o755)
-            # 先规范化：Windows 上 resolve() 会把 8.3 短名展开成完整目录名，
-            # 适配器内部也做同样处理，断言要与之一致。
+            # Resolve the path before comparing it with the adapter's result.
+            # On Windows this expands an 8.3 short name to the full directory name.
             self.paths[name] = str(path.resolve())
-        # WSL 侧看到的是发行版内的 POSIX 路径，与宿主临时目录无关。
+        # The WSL side uses a distribution-local POSIX path independent of the host temp directory.
         self.wsl_paths = {
             "node": "/usr/local/bin/node",
             "dsh": "/usr/local/bin/dsh",
@@ -52,15 +51,15 @@ class DshTransportTests(unittest.TestCase):
 
     def _fake_run(self, calls, audit_overrides):
         overrides = audit_overrides or {}
-        # wslpath 的映射结果只是发行版内路径，真实文件仍写在宿主目录里；
-        # 记下映射关系，写出审计结果时按宿主路径定位 run_dir。
+        # The wslpath result names a path inside the distribution. The file remains on the host.
+        # Keep the mapping so audit results are written to the host run_dir.
         translated_to_host = {}
 
         def fake_run(args, timeout=30, cwd=None, **kwargs):
             self.assertNotIn("shell", kwargs, "不得通过 shell 拼接命令")
             calls.append({"args": [str(item) for item in args], "cwd": cwd})
             if "wslpath" in args:
-                # 模拟 wslpath：把宿主路径映射成发行版内的 /mnt/<盘符>/... 形式。
+                # Map the host path to the distribution's /mnt/<drive>/... form for the wslpath test double.
                 host = str(args[-1])
                 text = host.replace("\\", "/")
                 if len(text) > 1 and text[1] == ":":
@@ -72,7 +71,7 @@ class DshTransportTests(unittest.TestCase):
                     return _Completed(stdout=b"0.1.1-rc.2\n")
                 return _Completed(stdout=b"v24.20.0\n")
             if "bash" in args:
-                # WSL 侧固定发现脚本一次返回发行版内的三个 POSIX 路径。
+                # One call to the WSL discovery script returns all three distribution-local POSIX paths.
                 found = "\n".join(self.wsl_paths[name] for name in ("node", "dsh", "timeout"))
                 return _Completed(stdout=(found + "\n").encode())
             if cwd:

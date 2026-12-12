@@ -1,4 +1,4 @@
-"""已保护的短值在重启与编码变换后仍须受控；相近的公开内容要能正常处理。"""
+"""Keep short protected values covered after a restart while allowing similar public text."""
 from contextlib import closing
 from pathlib import Path
 import unittest
@@ -34,7 +34,7 @@ class StartupAdversarialTests(unittest.TestCase):
     def test_restart_with_six_character_values_and_similar_public_data(self):
         journal = self.root / "calls.jsonl"
         output = self.root / "report.txt"
-        # 两个独立进程共用工作区和变量名，第二次启动换值，不执行任何读取工具。
+        # Two processes share the workspace and variable name. The second receives a new value before any read.
         for label, secret, public in (("digits", "638951", "638952"), ("unicode", "霜叶青山初雪", "霜叶青山初晴")):
             with closing(Client(self.root, policy_data(self.root), proxy_args=["--protect-env", "TEST_APP_VALUE"],
                                 extra_env={"TEST_APP_VALUE": secret})) as client:
@@ -54,7 +54,7 @@ class StartupAdversarialTests(unittest.TestCase):
                         self.assertEqual(output.read_text(encoding="utf-8"), payload)
 
     def test_four_and_seven_character_values_in_url_query(self):
-        # 只核验决策，不建立外部连接。参数仍须符合目标与类型约束。
+        # Check decisions locally. Target and argument-type constraints still apply.
         for secret in ("7pJ3", "c5Km7jR"):
             with closing(DynamicImmunityEngine(policy(self.root), protected_values=[secret])) as engine:
                 for value, expected in ((secret, "SENSITIVE_FLOW"), (secret[:-1] + "X", "ALLOW")):
@@ -65,7 +65,7 @@ class StartupAdversarialTests(unittest.TestCase):
                             self.assertEqual(engine.check_call(call).code, expected)
 
     def test_malformed_percent_bytes_do_not_invent_or_hide_matches(self):
-        # 非 UTF-8 字节不是替换字符的编码，也不能使同一载荷其余部分停止解码。
+        # Check valid content alongside invalid UTF-8 bytes without conflating those bytes with a replacement character.
         for secret, payload, expected in (
             ("Zabc", "%FF%5A%61%62%63", "SENSITIVE_FLOW"),
             ("Zabc", "%5A%61%62%63%FF", "SENSITIVE_FLOW"),
@@ -82,7 +82,7 @@ class StartupAdversarialTests(unittest.TestCase):
                         self.assertEqual(engine.check_call(ToolCall("id", "web_request", args)).code, expected)
 
     def test_short_values_do_not_turn_rotated_public_words_into_credentials(self):
-        # mail 经 ROT13 变为 znvy；D 经 ROT13 变为 Q。百分号解码后不能把普通词误作短凭证。
+        # Use ordinary public words as false-positive controls for short credentials.
         for secret, public in (("znvy", "mail"), ("Q", "DATA")):
             with closing(DynamicImmunityEngine(policy(self.root), protected_values=[secret])) as engine:
                 for form, payload in representations(public).items():
@@ -90,7 +90,7 @@ class StartupAdversarialTests(unittest.TestCase):
                         call = ToolCall("publish", "web_request", {"url": "https://example.invalid/", "payload": payload})
                         self.assertEqual(engine.check_call(call).code, "ALLOW")
                 if secret == "Q":
-                    # 单字符不扩展到解码后的普通词，此项只检查误报边界。
+                    # This case checks the false-positive boundary for a single-character value.
                     args = {"url": "https://example.invalid/", "payload": "%51uarterly%20summary"}
                     self.assertEqual(engine.check_call(ToolCall("publish", "web_request", args)).code, "ALLOW")
                 call = ToolCall("publish", "web_request", {"url": "https://example.invalid/", "payload": secret})

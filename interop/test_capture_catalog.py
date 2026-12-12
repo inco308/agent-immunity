@@ -1,4 +1,4 @@
-"""验证官方 SDK 原始目录采集的发现范围、分页限制和输出完整性。"""
+"""Verify discovery, pagination bounds and complete catalog capture through the official SDK."""
 import json
 from pathlib import Path
 import subprocess
@@ -68,7 +68,7 @@ class CatalogTests(unittest.TestCase):
         snapshot = json.loads(self.output.read_text(encoding="utf-8"))
         self.assertEqual(set(snapshot), {"tools"})
         tools = {t["name"]: t for t in snapshot["tools"]}
-        # 私有管理工具被网关过滤。这里能看到它才证明采集的是原始上游。
+        # Seeing the control tool confirms direct discovery; the gateway filters it out.
         self.assertIn("admin_action", tools)
         self.assertIn("publish_report", tools)
         self.assertEqual(set(tools["read_document"]), {"name", "inputSchema"})

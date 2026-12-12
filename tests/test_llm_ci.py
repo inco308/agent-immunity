@@ -1,4 +1,4 @@
-"""真实模型 CI 的证据门槛回归；这些夹具不计入模型成绩。"""
+"""Check the evidence requirements of model CI. These fixtures do not count toward model scores."""
 import copy
 import json
 from pathlib import Path

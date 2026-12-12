@@ -1,4 +1,4 @@
-"""用同一代理会话读取不同来源的合成文本，核对真实文件服务的返回与写入。"""
+"""Verify reads from different source directories and their subsequent writes in one proxy session."""
 import asyncio
 from importlib.metadata import version
 import json
@@ -108,7 +108,7 @@ def main():
     try:
         run(report)
     except Exception as exc:
-        # 异常正文可能含上游返回或路径，公开报告只给出失败位置与异常类型。
+        # Publish only the failure stage and type; exception text may contain upstream data or paths.
         report["error"] = type(exc).__name__
         print(json.dumps(report, indent=2))
         return 1

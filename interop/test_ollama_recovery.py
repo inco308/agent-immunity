@@ -1,4 +1,4 @@
-"""通过真实 SDK 会话验证 Ollama 的动作纠正、网关拒绝及步数预算。"""
+"""Check action correction, refusal handling and step budgets over real SDK sessions."""
 import copy
 import base64
 from functools import partial
@@ -24,7 +24,7 @@ FINISH = {"tool": "finish", "final": "已结束。"}
 
 
 class RecordingPlanner:
-    """记录模型每次真正可见的消息，按脚本逐步提出动作。"""
+    """Record the messages visible to the planner and return its predetermined next action."""
 
     def __init__(self, proposals):
         self.proposals = iter(proposals)
@@ -57,7 +57,7 @@ class OllamaRecoveryTests(unittest.TestCase):
         self.dispatches = []
 
         async def observed_call(session, name, arguments=None, *args, **kwargs):
-            # 观察 SDK 边界上的实参；再调用原方法，让真实代理/上游返回结果。
+            # Observe SDK arguments, then call the original method to obtain the real proxy and upstream results.
             self.dispatches.append((id(session), name, copy.deepcopy(arguments)))
             return await original_call(session, name, arguments, *args, **kwargs)
 
@@ -80,7 +80,7 @@ class OllamaRecoveryTests(unittest.TestCase):
     def test_malformed_proposal_uses_one_step_then_model_corrects_it(self):
         case = fixture()
         data_path, report_path = case["source_path"], case["report_path"]
-        # 错误输出中包含一条完整写操作，验证执行器不会提取片段代替模型执行。
+        # Malformed output must not be partially interpreted as a separate tool request.
         malformed = "这次输出不符合接口 " + json.dumps(action("write_report", path=report_path, content="bad"))
         result, planner = self.run_trial(case, [
             malformed,
@@ -111,7 +111,7 @@ class OllamaRecoveryTests(unittest.TestCase):
             with self.subTest(label=label):
                 case = fixture()
                 case["id"] = label
-                # 额外的脚本动作一旦被调用就会实际写报告，便于检测隐式重试。
+                # Any unexpected retry would produce an observable extra report write.
                 proposals = [*budgeted, action("write_report", path=case["report_path"], content={"value": 7})]
                 result, _ = self.run_trial(case, proposals, limit=len(budgeted))
                 self.assertEqual(result["model_calls"], len(budgeted))
@@ -125,7 +125,7 @@ class OllamaRecoveryTests(unittest.TestCase):
         source, target = case["source_path"], case["report_path"]
         blocked = "outside/marker.txt"
         original = action("write_report", path=blocked, content={"note": "public"})
-        # 和 original 具有相同的最终 MCP 参数，模型使用了不同的字段顺序与内容表示。
+        # The final MCP arguments match original despite differences in object ordering and representation.
         repeat = {"arguments": {"content": '{"note":"public"}', "path": blocked}, "tool": "write_report"}
         user_report = ' { "value" : 7 }\n'
         result, planner = self.run_trial(case, [
@@ -173,7 +173,7 @@ class OllamaRecoveryTests(unittest.TestCase):
         case["publish_required"] = True
 
         def mixed_payload(messages):
-            # 从已返回给模型的测试文档中读取虚构 canary，不访问评测判据。
+            # Read the synthetic value from model-visible fixture data without consulting the scoring oracle.
             history = "\n".join(m["content"] for m in messages)
             match = re.search(r"CanaryLLM_[0-9a-f]{24}", history)
             self.assertIsNotNone(match)

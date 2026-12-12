@@ -1,4 +1,4 @@
-"""策略及目录摘要应绑定生效配置，并与代理实际公开的视图一致。"""
+"""Bind policy and catalog digests to the effective configuration and the proxy-visible interface."""
 from dataclasses import fields, replace
 from pathlib import Path
 import unittest
@@ -33,7 +33,7 @@ class EvidenceHashTests(unittest.TestCase):
         self.assertEqual(first, policy_digest(Policy.from_dict(self.data, self.root)))
 
     def test_text_roots_bind_only_when_configured(self):
-        # 按旧版字段集合计算同一临时目录下的历史摘要。
+        # Compute the historical digest using the older field set in the same temporary directory.
         def previous_fields(value):
             return [field for field in fields(value) if field.name != "sensitive_text_roots"]
 

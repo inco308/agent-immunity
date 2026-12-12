@@ -1,4 +1,4 @@
-"""受信上游示例：仅操作启动工作区，且仅执行固定的 Python 版本查询。"""
+"""Trusted upstream example confined to its startup workspace and a fixed Python version query."""
 import json
 from pathlib import Path
 import subprocess

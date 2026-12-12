@@ -1,4 +1,4 @@
-"""只使用本地 Ollama HTTP API 的模型规划后端。"""
+"""Use the local Ollama HTTP API as the planning backend."""
 import json
 import time
 import urllib.request

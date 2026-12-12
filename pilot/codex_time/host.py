@@ -1,4 +1,4 @@
-"""通过 Codex App Server 的线程级接口调用项目配置中的真实 MCP 工具。"""
+"""Call project-configured MCP tools through the Codex App Server thread interface."""
 import json
 from datetime import datetime, timedelta
 import subprocess
@@ -13,7 +13,7 @@ HOST_VERSION = "0.167.0-alpha.3.2"
 
 
 def configured_command(binary, project, *args):
-    """从本阶段活动文件读取一条 TOML 赋值，作为进程独立的 -c 参数。"""
+    """Read one TOML assignment from the active stage and pass it as a single -c process argument."""
     setting = (project / ".codex/config.toml").read_text(encoding="utf-8").rstrip("\n")
     return [str(binary), "-c", setting, *args]
 

@@ -1,4 +1,4 @@
-"""观测采集的输入校验与结果整理；这些用例不需要 MCP SDK。"""
+"""Check observation input validation and result summarization without the MCP SDK."""
 import json
 from pathlib import Path
 import tempfile

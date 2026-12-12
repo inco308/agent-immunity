@@ -1,4 +1,4 @@
-"""用真实临时配置和报告验证宿主演练的阶段切换与失败回退。"""
+"""Verify host stage changes and rollback after failure using temporary configurations and reports."""
 
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from hashlib import sha256
@@ -68,14 +68,14 @@ class CodexPilotLifecycleTests(unittest.TestCase):
         if argv[1:] == ["mcp", "list", "--json"]:
             account = json.loads(self.account.read_bytes())
             if self.race_after_list:
-                # 另一个客户端在空列表快照之后登记同名服务。
+                # A second client registers the same service name after the empty catalog snapshot.
                 self.account.write_bytes(self.sentinel)
             return json.dumps([{"name": name, **data} for name, data in account.items()])
         if argv[1] == "-c" and argv[3:] == ["mcp", "get", "time_pilot", "--json"]:
             self.assertEqual(cwd, self.active.parent.parent)
             override = argv[2]
             self.assertEqual(self.active.read_bytes().decode("utf-8").rstrip("\r\n"), override)
-            # 此处解析试点约定的单行 TOML 格式，兼容 Python 3.10 测试环境。
+            # Parse the pilot's single-line TOML format without requiring a parser newer than Python 3.10.
             match = re.fullmatch(r"mcp_servers\.time_pilot\s*=\s*\{\s*command\s*=\s*(.+?),\s*args\s*=\s*(\[.*\])\s*\}", override)
             self.assertIsNotNone(match, "回读应使用项目文件中的单个 dotted 赋值")
             command, arguments = (json.loads(value) for value in match.groups())
@@ -91,7 +91,7 @@ class CodexPilotLifecycleTests(unittest.TestCase):
         config = self.active.read_bytes()
         self.assertEqual(len(self.readbacks), len(self.observations) + 1)
         self.assertEqual(config.decode("utf-8").rstrip("\r\n"), self.readbacks[-1])
-        # 捕获真实 host_stage 准备启动的命令，在启动外部进程之前终止。
+        # Capture the real host_stage command before it starts the external process.
         class CaptureStartup(Exception):
             pass
 
@@ -105,7 +105,7 @@ class CodexPilotLifecycleTests(unittest.TestCase):
         self.assertEqual(startup, [str(_executable), "-c", self.readbacks[-1],
                                    "--no-daemon", "app-server", "--listen", "stdio://"])
         slot, other = ("candidate", "previous") if expect_weekday else ("previous", "candidate")
-        # 在每次宿主验收时读取活动文件，核对它指向本次策略和正确的上游。
+        # At each stage, verify the active configuration points to this policy and the selected upstream.
         for value in (self.environment["gateway"], self.environment[slot], str(self.policy_path)):
             self.assertIn(json.dumps(value, ensure_ascii=False).encode("utf-8"), config)
         self.assertNotIn(json.dumps(self.environment[other], ensure_ascii=False).encode("utf-8"), config)

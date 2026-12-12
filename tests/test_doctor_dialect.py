@@ -1,4 +1,4 @@
-"""工具输入根上的 2020-12 方言标识不应掩盖可比较的约束。"""
+"""Keep comparable constraints visible when a tool's root input schema declares the 2020-12 dialect."""
 import json
 from pathlib import Path
 import unittest

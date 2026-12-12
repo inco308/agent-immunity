@@ -1,6 +1,6 @@
-"""保留标记只豁免新候选，不证明任意同形字符串都不是秘密。
+"""A reserved marker exempts a new candidate from collection, but a tracked value must still be protected.
 
-全部数据均为虚构值；网络、写入和执行渠道只检查引擎决策，不调用真实工具。
+All values are synthetic. Tests inspect engine decisions for network, write and execute channels without running tools.
 """
 
 import base64
@@ -18,7 +18,7 @@ CASES = json.loads((FIXTURES / "redaction_cases.json").read_text(encoding="utf-8
 
 
 def materialize(value, replacements):
-    """将夹具中的占位输入替换为虚构数据，保留原始嵌套结构。"""
+    """Replace fixture placeholders with synthetic values while preserving the nested structure."""
     if isinstance(value, str):
         for key, replacement in replacements.items():
             value = value.replace(key, replacement)
@@ -38,7 +38,7 @@ def representation(spec, value):
 
 
 def encoded_secret(kind):
-    """从同一个虚构 canary 生成有限表示，不预置真实凭证。"""
+    """Derive a bounded set of representations from the same synthetic canary."""
     raw = DATA["secret"].encode("utf-8")
     encodings = {
         "raw": DATA["secret"],
@@ -72,7 +72,7 @@ class RedactionMarkerTests(unittest.TestCase):
         self.assertTrue(result.taint_tag.sensitive)
 
     def assert_sink_denied(self, sink, payload, known_secret=None):
-        """拒绝必须由敏感信息判据触发，且不得进入业务处理器。"""
+        """A sensitive-flow refusal must occur before the business handler is called."""
         engine = self.sink_engine(sink, payload)
         if known_secret is not None:
             self.seed(engine, known_secret)

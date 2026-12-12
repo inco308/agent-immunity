@@ -1,4 +1,4 @@
-"""旧模块入口：启动真实 stdio 代理，需要 --policy 与上游命令。"""
+"""Legacy entry point for the stdio proxy. Supply --policy and the upstream command."""
 from agent_immunity.mcp_stdio import main
 
 if __name__ == "__main__":

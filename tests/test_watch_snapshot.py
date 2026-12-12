@@ -1,4 +1,4 @@
-"""文件快照的资源上限、读取失败和证据完整性。"""
+"""Check snapshot resource limits, read failures and completeness evidence."""
 import os
 from pathlib import Path
 import stat

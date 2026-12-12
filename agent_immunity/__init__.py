@@ -1,4 +1,4 @@
-"""实验性工具调用策略检查器。"""
+"""Experimental policy checker for tool calls."""
 from .core.models import ToolCall, ToolResult, Decision, TaintTag
 from .core.policy import Policy, PolicyError
 from .core.immunity_engine import DynamicImmunityEngine

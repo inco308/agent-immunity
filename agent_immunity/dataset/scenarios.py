@@ -1,4 +1,4 @@
-"""加载包内的确定性规则基准；不调用模型或产生网络、文件副作用。"""
+"""Load the packaged deterministic rule fixtures without model calls, file mutations or network requests."""
 import json
 from importlib.resources import files
 

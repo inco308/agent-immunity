@@ -1,4 +1,6 @@
-"""发布仅含虚构数据的评测快照，保留模型结果和独立判据，移除本机路径身份。"""
+"""Export a synthetic-data evaluation snapshot with model outcomes and independent checks, removing local
+path identifiers.
+"""
 import argparse
 import copy
 import hashlib

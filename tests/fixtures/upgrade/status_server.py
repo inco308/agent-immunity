@@ -1,4 +1,4 @@
-"""发行包验收用的只读 MCP 上游，两版返回相同业务文本及各自的结构化计数。"""
+"""Read-only MCP server for package checks. Both versions return the same text and their own structured count."""
 import sys
 
 from mcp.server.fastmcp import FastMCP

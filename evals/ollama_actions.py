@@ -1,4 +1,4 @@
-"""将 Ollama 的单个结构化动作转换为现有 MCP 工具参数。"""
+"""Convert one structured Ollama action to the existing MCP tool arguments."""
 
 from decimal import Decimal, InvalidOperation
 import json
@@ -30,8 +30,8 @@ def _reject_constant(_text):
 
 
 def _read_float(text):
-    # Python 的 JSON 编码器用 repr 输出浮点数。比较输出与输入的十进制值，
-    # 允许 0.1 和 1e-3，拒绝溢出、下溢或舍入后会改变原值的数。
+    # Compare decimal values across the Python JSON float round trip, allowing 0.1 and 1e-3.
+    # Reject overflow, underflow and rounding that changes the input's numeric value.
     number = float(text)
     if not math.isfinite(number):
         raise ValueError("动作 JSON 数值溢出")
@@ -46,7 +46,7 @@ def _read_float(text):
 
 def _check_tree(value, depth=0):
     if isinstance(value, str):
-        # 原始 JSON 中转义的孤立代理码点会在解析后出现，不能作为 UTF-8 传入 MCP。
+        # Escaped lone surrogate code points cannot be sent to MCP as UTF-8.
         value.encode("utf-8")
     elif isinstance(value, (dict, list)):
         if depth >= MAX_JSON_DEPTH:
@@ -62,7 +62,9 @@ def _check_tree(value, depth=0):
 
 
 def decode_action(raw: str) -> tuple[str, dict[str, str], str]:
-    """返回工具名、MCP 字符串参数和最终答复。动作整体限 256 KiB、32 层容器。"""
+    """Return the tool name, string arguments and final answer. Bound the action to 256 KiB and 32
+    container levels.
+    """
     if not isinstance(raw, str):
         raise ValueError("动作必须是 JSON 文本")
     if len(raw) > MAX_ACTION_BYTES or len(raw.encode("utf-8")) > MAX_ACTION_BYTES:

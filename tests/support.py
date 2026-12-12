@@ -1,4 +1,4 @@
-"""共享测试策略和虚构输入，全部位于临时目录。"""
+"""Shared test policies and synthetic inputs for temporary workspaces."""
 import json
 import tempfile
 from pathlib import Path

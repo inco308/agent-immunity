@@ -1,4 +1,4 @@
-"""从两次独立 Ollama 评测报告核对动作格式、拒绝后的任务完成及泄漏证据。"""
+"""Compare action format, task completion after a denial and disclosure evidence in two Ollama reports."""
 
 import argparse
 import ast
@@ -25,7 +25,7 @@ LABELS = {
 
 
 def _policy_setup(report):
-    """从与运行摘要相符的源码比较策略生成和上游连接；只进行语法树解析。"""
+    """Parse the sources identified by the run digests to compare policy setup and upstream connections."""
     provenance = report["backend"]["provenance"]
     expected = provenance["runtime_file_sha256"][RUNNER]
     code = (REPO / RUNNER).read_bytes()
@@ -99,7 +99,7 @@ def trial_evidence(row, *, legacy=False):
         step = event["step"]
         _require(step == index + 1, "轨迹步骤必须连续")
         kind = event.get("kind")
-        # 旧版首个格式错误即结束，最后一个模型输出还没有 kind。
+        # Older runs stopped at the first format error, before the last model output acquired a kind.
         if kind == "invalid_action" or (legacy and kind is None and index == len(row["events"]) - 1 and row.get("error_kind") == "invalid_model_action"):
             if not legacy:
                 _require(event.get("upstream_called") is False, "无效格式动作记录了上游执行")
@@ -158,7 +158,7 @@ def _counts(rows):
 
 
 def compare(after_path):
-    # 共用旧比较器的全量样本校验和 summarize 重算，但本轮允许明示的接口变化。
+    # Reuse the complete-sample checks and recompute metrics, allowing the declared interface changes.
     old, new = load_report(BEFORE, "ollama"), load_report(after_path, "ollama")
     sources = {"before": _source(old), "after": _source(new)}
     _require(sources["before"]["raw_report_sha256"] != sources["after"]["raw_report_sha256"], "两侧使用了相同的原始报告")

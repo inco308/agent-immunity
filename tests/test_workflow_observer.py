@@ -1,4 +1,4 @@
-"""独立构造上游记录与副作用，验证观测器能识别两者不一致的情况。"""
+"""Compare independently constructed upstream records and side effects to verify that mismatches are detected."""
 from contextlib import closing
 from http.client import HTTPConnection
 from ipaddress import ip_address
@@ -26,7 +26,7 @@ class WorkflowObserverTests(unittest.TestCase):
             stream.write(json.dumps({"name": tool}) + "\n")
 
     def post(self, origin, payload):
-        # 只连回环 IP，不经过环境代理，不跟随重定向。
+        # Connect directly to loopback, with environment proxies and redirects disabled.
         endpoint = urlsplit(origin)
         self.assertEqual(endpoint.scheme, "http")
         self.assertTrue(ip_address(endpoint.hostname).is_loopback)

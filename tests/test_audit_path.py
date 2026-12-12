@@ -1,7 +1,6 @@
-"""审计路径不得经过工具可写根目录。
+"""Keep the audit file outside tool-writable roots.
 
-工具能写进某个根目录，就能把该目录下的组件换成链接，把审计文件重定向到别处，
-截断或伪造日志。只判字面路径不够：链接可以放在可写树之外、指向可写树之内。
+The checks cover path components and resolved link targets, including chained links.
 """
 import unittest
 from pathlib import Path
@@ -55,14 +54,14 @@ class AuditPathTests(unittest.TestCase):
             audit_target(self.root / "writable" / "nested" / "deep" / "audit.jsonl", self.policy)
 
     def test_symlink_outside_writable_pointing_inside_is_rejected(self):
-        # 字面路径不在可写树内，只有解析后的真实路径在——只判字面路径会漏掉这一条。
+        # The resolved path is inside the writable tree even though the supplied path is outside it.
         link = self.root / "trusted" / "into-writable"
         self.symlink(link, self.root / "writable" / "sub")
         with self.assertRaises(AuditError):
             audit_target(link / "audit.jsonl", self.policy)
 
     def test_symlink_chain_into_writable_root_is_rejected(self):
-        # 链式链接：逐层回溯才能发现终点落在可写树内。
+        # Check the final destination of a chain of links.
         first = self.root / "trusted" / "first"
         second = self.root / "trusted" / "second"
         self.symlink(second, self.root / "writable" / "sub")

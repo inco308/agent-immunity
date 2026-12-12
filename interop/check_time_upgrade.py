@@ -1,4 +1,4 @@
-"""用两个独立时区服务环境做同版、升级、回退和错用观测的对照。"""
+"""Compare repeat, upgrade, rollback and stale observations from two isolated time-server environments."""
 import argparse
 import hashlib
 import json
@@ -26,7 +26,7 @@ def execute(command, expected=0):
 
 
 def check_install(python, expected):
-    # 不解析解释器符号链接。Linux 的 venv/bin/python 常指向同一个系统解释器。
+    # Preserve the venv interpreter path, which may be a symlink to the same system executable on Linux.
     inspect = """import sys, mcp, mcp_server_time
 from pathlib import Path
 from importlib.metadata import version
@@ -104,7 +104,7 @@ def run(root, previous, candidate, report):
         samples[name] = collect(root, name, python)
     old, repeat, new, back = samples.values()
     report["stage"] = "compare"
-    # 直接核对采集器产出的完整快照，避免仅凭代理投影或演练已知的变化类型下结论。
+    # Compare complete captured catalogs as well as the proxy projection and recognized drift categories.
     raw = old[0].read_bytes()
     require(all(sample[0].read_bytes() == raw for sample in samples.values()), "上游目录快照出现变化")
     report["capture_sha256"] = hashlib.sha256(raw).hexdigest()
@@ -117,7 +117,7 @@ def run(root, previous, candidate, report):
         "repeat": compare(old, repeat[0], repeat[1], previous_spec),
         "upgrade": compare(old, new[0], new[1], candidate_spec, expected=2),
         "rollback": compare(old, back[0], back[1], previous_spec),
-        # 故意拿独立的旧版复测观测配新版目录。两次仅改变断言文件。
+        # Reuse the independent baseline observation with the candidate catalog; only the assertions change.
         "stale_common": compare(old, new[0], repeat[1], assertions(root, None)),
         "stale_required_fields": compare(old, new[0], repeat[1], candidate_spec, expected=1),
     }
@@ -134,7 +134,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="time-upgrade-") as root:
             run(Path(root), args.previous.absolute(), args.candidate.absolute(), report)
     except Exception as exc:
-        # 仅输出阶段及错误类型，避免把本机路径、上游内容或命令写进公开产物。
+        # Keep paths, commands and upstream data out of the public failure report.
         report["error"] = type(exc).__name__
         print(json.dumps(report))
         return 1

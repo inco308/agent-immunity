@@ -1,1 +1,1 @@
-"""仓库内开发与验证脚本。"""
+"""Repository development and verification scripts."""

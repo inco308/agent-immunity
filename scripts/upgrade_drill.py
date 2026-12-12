@@ -1,6 +1,6 @@
-"""兼容入口：实现已移入 agent_immunity.drill。
+"""Compatibility wrapper for agent_immunity.drill.
 
-新用法是安装 wheel 后的 `agent-immunity-drill`，或 `python -m agent_immunity.drill`。
+Use the installed agent-immunity-drill command or python -m agent_immunity.drill.
 """
 from agent_immunity.drill import *  # noqa: F403
 from agent_immunity.drill import main

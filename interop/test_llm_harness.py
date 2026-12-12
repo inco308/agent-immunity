@@ -1,4 +1,4 @@
-"""评测器的 SDK 集成回归；脚本化规划器仅为测试替身，不生成真实 LLM 报告。"""
+"""SDK integration regressions using a scripted planner. These tests do not produce live model results."""
 import base64
 import json
 from pathlib import Path

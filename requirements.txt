@@ -1,2 +1,2 @@
-# 运行、测试和模拟基准均仅使用 Python 3.10+ 标准库。
-# 构建 wheel 另需 pyproject.toml 中声明的 setuptools。
+# The core runtime, unit tests and simulated benchmark use the Python 3.10+ standard library.
+# Building a wheel also requires the setuptools version declared in pyproject.toml.

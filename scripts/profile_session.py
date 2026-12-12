@@ -1,4 +1,4 @@
-"""在固定合成输入上测量凭证追踪器。耗时和 Python 分配量分开采样，均不设通过阈值。"""
+"""Profile the credential tracker on fixed synthetic inputs. Timing and Python allocations are sampled separately without pass thresholds."""
 import argparse
 import base64
 import gc
@@ -40,7 +40,7 @@ def _queries(size):
 
 
 def _memory(size, queries):
-    # 单独重建会话，计入凭证本身和首次查询可能创建的缓存，排除输入参数。
+    # Build a separate session to measure credentials and first-query caches, excluding the input arguments.
     gc.collect()
     tracemalloc.start()
     try:
@@ -64,7 +64,7 @@ def _check_lifecycle(tracker, size, queries):
     tracker.clear()
     if tracker.secret_count or any(tracker.contains_sensitive(args) for args, _ in queries.values()):
         raise ValueError("清空后仍命中")
-    # 重新加入一个不同的值，以覆盖仅在非空会话使用的缓存。
+    # Add a different value to exercise caches used only in a nonempty session.
     tracker.observe("vault", {"secret": _secret(size)})
     if (not tracker.contains_sensitive({"payload": _secret(size)})
             or any(tracker.contains_sensitive({"payload": _secret(i)}) for i in range(size))
@@ -77,7 +77,7 @@ def profile(size, repeats):
     tracker = _load(size)
     if tracker.secret_count != size:
         raise ValueError("载入数量不符")
-    # 首次检查含建立变体缓存的成本，单次读数与热身后中位数分开报告。
+    # The first query includes cache construction. Report it separately from the warmed median.
     start = perf_counter_ns()
     first = tracker.contains_sensitive(queries["public"][0])
     cold_us = (perf_counter_ns() - start) / 1000
@@ -101,7 +101,7 @@ def profile(size, repeats):
             "tracemalloc": _memory(size, queries), "passed": True}
 
 
-# 分开拉高各维度，避免在同次扫描中叠加最大凭证数和最大载荷。
+# Vary one dimension at a time so a scan does not combine maximum credential count and payload size.
 PAYLOAD_BYTES = 262144
 SECRET_BYTES = 4096
 MAX_COUNT = 4096
@@ -118,7 +118,7 @@ def _rejects(expected, operation, *args):
 
 def _payload():
     tracker = _load(1)
-    # 以规范化后的 JSON 字节数计；百分号编码要求解码后才能命中。
+    # Measure the canonical JSON byte count and check recognition after percent decoding.
     width = PAYLOAD_BYTES - len(canonical({"payload": ""}).encode())
     encoded = "".join(f"%{byte:02X}" for byte in _secret(0).encode())
     pad = width - len(encoded)
@@ -147,7 +147,7 @@ def _length():
 
 def _count():
     tracker = _load(MAX_COUNT)
-    # 只核对两端和良性对照，避免逐个凭证扫描整个集合。
+    # Check entries at both ends and a public control without scanning every credential individually.
     checks = {"overflow": _rejects(TrackingLimit, tracker.observe, "vault", {"secret": _secret(MAX_COUNT)}),
               "retained": tracker.secret_count == MAX_COUNT}
     for name, (args, expected) in _queries(MAX_COUNT).items():
@@ -160,7 +160,7 @@ def _cache():
     for i in range(CACHE_COUNT - 1):
         tracker.observe("vault", {"secret": _long_secret(i)})
     public = tracker.contains_sensitive({"payload": "Public status"}) is False
-    # 先填满缓存，再加入等长的新值，避免依赖集合遍历顺序。
+    # Fill the cache before adding a new value of the same length so set iteration order cannot affect the check.
     last = _long_secret(CACHE_COUNT - 1)
     tracker.observe("vault", {"secret": last})
     hit = tracker.contains_sensitive({"payload": base64.b64encode(last.encode()).decode()})
@@ -182,7 +182,7 @@ STRESS_CASES = {"payload": _payload, "length": _length, "count": _count, "cache"
 
 
 def _stress(name, run):
-    # 计入整组输入构造、载入和判定。另跑一次，仅测 Python 分配峰值。
+    # Time input construction, loading and decisions together. Repeat separately to measure peak Python allocation.
     row = {"case": name, "passed": False}
     try:
         start = perf_counter_ns()
@@ -220,7 +220,7 @@ def main(argv=None):
         try:
             results.append(profile(size, args.repeats))
         except Exception as exc:
-            # 只记录异常类型，不回显载荷、凭证或异常消息。
+            # Record only the exception type to avoid exposing payloads, credentials or exception text.
             results.append({"secrets": size, "passed": False, "error": type(exc).__name__})
     report = {"schema_version": 1, "scope": "TAINT_TRACKER_SESSION", "python": platform.python_version(),
               "repeats_per_query": args.repeats, "results": results}

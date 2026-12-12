@@ -1,4 +1,4 @@
-"""独立代理超时后，由受信宿主重新提供已知值。只使用虚构数据和本机 HTTP。"""
+"""Check a trusted host reloading known values after a proxy timeout, using synthetic data and loopback HTTP."""
 import base64
 from contextlib import closing
 from hashlib import sha256
@@ -25,7 +25,7 @@ class ProtectedReconnectTests(unittest.TestCase):
         self.root.mkdir()
         self.audit = self.root.parent / "audit.jsonl"
         self.probe = self.root / "probe.py"
-        # 真正的上游进程先记录随机会话标识和变量是否存在，再运行标准测试服务器。
+        # The upstream records a random session ID and variable presence before starting the standard test server.
         self.probe.write_text(f"""import json, os, runpy, sys, uuid
 from pathlib import Path
 with Path("sessions.jsonl").open("a", encoding="utf-8") as log:
@@ -69,7 +69,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                 self.assertEqual(error["data"]["agent_immunity"], {"outcome": "unknown", "automatic_retry": False})
                 self.assertEqual(first.process.wait(timeout=5), 1)
                 self.assert_redacted(first.process.stderr.read().decode("utf-8"))
-            # 新进程在未读取任何来源的情况下，仍须保护两个独立值。
+            # The new process must protect both known values before any source tool is read.
             with closing(self.start(hosts.allowed)) as second:
                 self.check_denial(second, hosts, ENCODED)
                 self.check_denial(second, hosts, DATA["second_secret"])
@@ -78,7 +78,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             observed = snapshot(self.root, hosts)
             self.assertEqual(observed.calls, ("structured", "stall", "web_request"))
             self.assertEqual(observed.posts, (("/post", sha256(PUBLIC.encode()).digest()),))
-            # 相同工作区、审计和请求，无启动保护时不会自动恢复历史凭证。
+            # Without startup protection, the same workspace, audit and request do not restore previous credentials.
             with closing(self.start(hosts.allowed, protected=False)) as control:
                 allowed = control.call("web_request", {"url": hosts.allowed + "/post", "payload": ENCODED})
                 self.assertIs(allowed["result"]["isError"], False)

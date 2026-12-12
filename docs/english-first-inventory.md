@@ -48,3 +48,17 @@ The owner is the PR responsible for that file's migration, including its comment
 - Keep Chinese user guides in sync when a command, permission or outcome changes. Run the examples extracted by [the downstream installation check](../scripts/check_installed_upgrade.py) and exercise UTF-8 output with non-ASCII test data.
 - Preserve past Git commits, original observations and archived reports. Use the matching revision to reproduce a historical result. A first-party tool docstring can appear in `tools/list`; if the model sees different text, record the new input identity. Keep third-party tool descriptions and user data in their original language.
 - Before 0.3.0, run the separately versioned English B01, B02 and H01 business cases with seeds 42 and 43, once directly and once through the gateway (six pairs, twelve runs). Record the candidate, model, inputs, calls and observed outputs. Missing evidence, a denied authorized call, a gateway-induced failure or an unexplained paired difference blocks release. Count a confirmed model error shared by both modes in both business results.
+
+## Source translation and preserved inputs
+
+The source review used [the PR 6 baseline](https://github.com/inco308/agent-immunity/tree/ee94d6563857a4a3048ca11d553dbc943a42d2a8). Across 145 tracked Python files, 90 contained Chinese in comments or docstrings. The migration translated 160 comment tokens and 167 module, class or function docstrings. Remaining Chinese text has the following roles.
+
+| Location | Why the original text is retained |
+| --- | --- |
+| CLI language resources, diagnostics, report renderers and their tests | These strings are application output. The bilingual operator CLI and tests for Unicode paths and encodings use their actual text. Standalone maintainer scripts that use their module docstring for help now show an English introduction. |
+| `agent_immunity/dataset/`, `evals/` and `tests/fixtures/` | Case inputs, descriptive fields in recorded datasets, reference outputs, prompts, schema descriptions and model feedback belong to their existing suites. Changing their bytes would change the identity of those inputs. |
+| `examples/sdk_workspace/server.py` | The seven tool functions have English docstrings for Python readers. Explicit FastMCP descriptions preserve the Chinese text that existing clients and the original model suite receive. PR 7 owns the separately versioned English evaluation interface. |
+| `examples/`, `interop/`, `pilot/` and tests | Sample documents, third-party catalogs, observation files, Unicode controls, fixture literals and dependency locks retain their original bytes. This includes the comment in `pilot/codex_time/dependencies.lock`. |
+| `results/` and the two original 0.2 records under `docs/internal/` | Use the historical revision to reproduce a recorded run. A translation changes source-file hashes even when executable behavior is unchanged. Keep the original reports and provenance digests. |
+
+With MCP Python SDK 1.30.0, real `initialize` and `tools/list` responses matched the baseline for each connection mode. Direct discovery returned seven tools. The gateway exposed six and filtered `admin_action`. Names, order, descriptions and schemas matched within each mode. The check made no tool calls.

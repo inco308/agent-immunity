@@ -1,9 +1,7 @@
-"""策略加载的错误契约与可诊断性回归。
+"""Verify the error contract for loading policies and locating invalid configuration.
 
-两个目标：
-1. `Policy.load` 对任何失败都只抛 `PolicyError`，调用方不需要额外捕获 OSError/ValueError。
-2. 错误信息要说清**哪一处**配置有问题（字段名、工具名、状态名），
-   但不能回显参数实值——`allowed_arguments` 里可能放的是完整命令行。
+File and validation failures surface as PolicyError. Diagnostics identify fields, tools or states
+without echoing argument values, including commands stored in allowed_arguments.
 """
 import contextlib
 import io
@@ -32,7 +30,7 @@ def policy_dict(**overrides):
 
 
 class LoadContractTests(unittest.TestCase):
-    """文件层面的失败也必须收敛成 PolicyError。"""
+    """File-level failures must also surface as PolicyError."""
 
     def setUp(self):
         self.directory = temporary_directory()
@@ -83,7 +81,7 @@ class LoadContractTests(unittest.TestCase):
 
 
 class MessageSpecificityTests(unittest.TestCase):
-    """每种配置错误都要点出具体位置。"""
+    """Each error should identify the relevant configuration field."""
 
     def setUp(self):
         self.directory = temporary_directory()
@@ -217,7 +215,7 @@ class MessageSpecificityTests(unittest.TestCase):
 
 
 class DoctorSurfacingTests(unittest.TestCase):
-    """doctor 保留固定诊断码，同时把具体原因放进 message。"""
+    """Keep doctor's diagnostic code stable and put the specific reason in message."""
 
     def setUp(self):
         self.directory = temporary_directory()
@@ -318,7 +316,7 @@ class DoctorSurfacingTests(unittest.TestCase):
         for role, candidate, baseline in (("candidate", invalid, valid), ("baseline", valid, invalid)):
             args = ["--policy", str(candidate), "--baseline", str(baseline)]
             if role == "candidate":
-                # 候选策略未加载时不读取工具目录。
+                # Skip catalog access when the candidate policy cannot be loaded.
                 args += ["--catalog", str(self.root / "catalog.json")]
             for as_json in (True, False):
                 stdout, stderr = io.StringIO(), io.StringIO()
@@ -347,7 +345,7 @@ class DoctorSurfacingTests(unittest.TestCase):
 
 
 class ProxyStartupTests(unittest.TestCase):
-    """代理启动失败时也要给出具体原因。"""
+    """Report the specific reason when the proxy cannot start."""
 
     def test_proxy_reports_reason_and_exits_two(self):
         directory = temporary_directory()

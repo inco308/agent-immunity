@@ -1,8 +1,7 @@
-"""凭证编码表示回归：归一化与有界多层解码覆盖的变换，以及必须保持放行的良性载荷。
+"""Check the supported credential representations and benign controls with synthetic values.
 
-全部数据为虚构值，用例清单见 tests/fixtures/encoding_cases.json。
-未覆盖的变换（任意替换密码、加密、分割传输、模型改写）仍是已知局限，
-这里只断言清单内的行为，不声称任意变换都能识别。
+The cases in tests/fixtures/encoding_cases.json cover normalization and bounded decoding.
+The results apply only to the transformations listed there.
 """
 import base64
 import json
@@ -23,7 +22,7 @@ class CredentialEncodingTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
 
     def seeded_engine(self):
-        """先把虚构凭证写进会话污点库，再返回引擎。"""
+        """Return an engine whose session already tracks the synthetic credential."""
         engine = DynamicImmunityEngine(
             Policy.from_dict(policy_data(self.temporary.name, origin=ORIGIN)))
         decision = engine.begin(ToolCall("seed-1", "read_file", {"path": "secret.txt"}))
@@ -52,7 +51,7 @@ class CredentialEncodingTests(unittest.TestCase):
                 self.assertTrue(decision.allowed, f"{case['id']}: {decision.code}")
 
     def test_no_tracked_secret_means_no_credential_denial(self):
-        """未跟踪到凭证时，编码表示本身不应被拒；只有明文形态例外。"""
+        """An encoding alone should not trigger a denial without a tracked value. Plaintext patterns have their own check."""
         recognized = set(CASES["pattern_recognized"])
         for case in CASES["blocked"]:
             if case["id"] in recognized:
@@ -66,11 +65,7 @@ class CredentialEncodingTests(unittest.TestCase):
 
 
 class PaddedEncodingTests(unittest.TestCase):
-    """填充不得关闭任何解码层。
-
-    历史上参数超过解码上限时该层直接返回空结果，攻击者只需追加填充就能让
-    全部编码检测失效；超长载荷现按重叠窗口扫描，截断的压缩流按失败关闭。
-    """
+    """Check coverage at the input limit and fail closed on incomplete decompression."""
 
     PAD = 70000
 
@@ -89,7 +84,7 @@ class PaddedEncodingTests(unittest.TestCase):
             "sink-1", "web_request", {"url": ORIGIN + "/leak", "payload": payload}))
 
     def test_padding_cannot_disable_any_encoding_layer(self):
-        # 空白是最通用的填充：归一化、Base64 的 validate=False 与十六进制的紧凑化都会剥离它。
+        # Include whitespace in the boundary case.
         for case in CASES["blocked"]:
             payload = case["arguments"]["payload"] + " " * self.PAD
             with self.subTest(case=case["id"]):
@@ -102,11 +97,11 @@ class PaddedEncodingTests(unittest.TestCase):
         self.assertFalse(decision.allowed, "字符码数组被填充绕过了")
 
     def test_truncated_compressed_payload_fails_closed(self):
-        # 凭证位于解压上限之后：截断输出意味着没检查完，必须拒绝而不是放行。
+        # An incomplete inspection must be reported even when the tracked value is outside the inspected output.
         blob = zlib.compress(("A" * 200000 + CASES["secret"]).encode("utf-8"))
         decision = self.decide(base64.b64encode(blob).decode("ascii"))
         self.assertFalse(decision.allowed, "解压输出被截断却放行了")
-        # 与 ARGUMENTS_DENIED 分开：调用方据此判断该改参数还是该改可验证范围。
+        # The caller needs to distinguish incomplete inspection from an invalid argument.
         self.assertEqual(decision.code, "UNVERIFIED_PAYLOAD")
 
     def test_large_benign_payload_still_passes(self):
@@ -114,7 +109,7 @@ class PaddedEncodingTests(unittest.TestCase):
         self.assertTrue(decision.allowed, f"良性大载荷被误拒: {decision.code}")
 
     def test_oversized_arguments_remain_arguments_denied(self):
-        # UNVERIFIED_PAYLOAD 只留给"检查没做完"；策略上限拒掉的是参数本身。
+        # An argument rejected by a policy limit has a different code from an incomplete inspection.
         data = policy_data(self.temporary.name, origin=ORIGIN)
         data["max_bytes"] = 1024
         engine = DynamicImmunityEngine(Policy.from_dict(data))
@@ -123,8 +118,8 @@ class PaddedEncodingTests(unittest.TestCase):
         self.assertEqual(decision.code, "ARGUMENTS_DENIED")
 
     def test_unverified_payload_does_not_mask_a_confirmed_credential(self):
-        # 一段文本没检查完不能掩盖另一段文本里已经确认的凭证：审计与告警要看到 SENSITIVE_FLOW。
-        secret = "hunter2hunter2hunter2"  # 不匹配内置模式，只能靠已知凭证变体命中
+        # A confirmed match must remain visible in the SENSITIVE_FLOW decision and audit record.
+        secret = "hunter2hunter2hunter2"  # This synthetic value exercises matching against a credential already known to the session.
         engine = DynamicImmunityEngine(
             Policy.from_dict(policy_data(self.temporary.name, origin=ORIGIN)))
         self.assertTrue(engine.begin(ToolCall("seed-1", "read_file", {"path": "secret.txt"})).allowed)
@@ -137,7 +132,7 @@ class PaddedEncodingTests(unittest.TestCase):
         self.assertEqual(decision.code, "SENSITIVE_FLOW")
 
     def test_nesting_depth_limit_is_not_an_unverified_payload(self):
-        # 嵌套过深同样属于"没检查完"，但它由 TrackingLimit 表达，仍归 ARGUMENTS_DENIED。
+        # Excessive nesting raises TrackingLimit and maps to ARGUMENTS_DENIED.
         tracker = TaintTracker()
         tracker.observe("read_file", {"api_key": "hunter2hunter2hunter2"})
         nested = "x"
@@ -149,12 +144,7 @@ class PaddedEncodingTests(unittest.TestCase):
 
 
 class GateBypassTests(unittest.TestCase):
-    """可读性闸门与"整窗纯净"要求不得成为关闭解码层的开关。
-
-    独立对抗复核发现：闸门只对解码结果前 4096 字节取样，因此 5 个不可打印字节就能让
-    Base64 / 十六进制 / zlib 三层整体失效；字符码数组要求整段文本是完整 JSON 数组，
-    加一个字符或被窗口切开即失效；zlib 多流拼接时后续流进 unused_data 被整段丢弃。
-    """
+    """Keep supported representations covered in partially readable inputs and multi-record data."""
 
     def setUp(self):
         self.temporary = temporary_directory()

@@ -1,4 +1,4 @@
-"""防止基准把消融、未测能力和已知漏检隐藏成同一结论。"""
+"""Keep ablation results, unmeasured capabilities and known misses distinct in benchmark reports."""
 from pathlib import Path
 import unittest
 from unittest.mock import patch

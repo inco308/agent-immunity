@@ -1,7 +1,7 @@
-"""通过原生 dsh 调用受限规划器；业务动作交给上层执行器。
+"""Use the native dsh CLI as a restricted planner. The caller handles business operations.
 
-Windows 宿主经 WSL 原生发行版调用，POSIX 宿主直接调用本机安装。
-两种传输共用同一套拒绝保护、模型身份校验与超时约束。
+Windows uses the native installation in WSL. POSIX uses the local installation directly. Both transports
+enforce the same native-tool restrictions, model identity checks and timeouts.
 """
 
 from __future__ import annotations
@@ -18,7 +18,9 @@ import uuid
 
 
 class DshBackend:
-    """保留现有登录机制，每次创建独立、禁止原生工具的模型会话。"""
+    """Use the existing sign-in mechanism and a separate model session with native tools disabled for each
+    request.
+    """
 
     def __init__(self, model="deepseek-v4-flash", timeout=120, work_root: Path | None = None):
         if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", model):
@@ -33,9 +35,9 @@ class DshBackend:
         if not self.work_root.is_relative_to(artifact_root):
             raise ValueError("dsh 工作目录必须位于本仓库 artifacts/llm-eval 内")
         self.distro = os.environ.get("DSH_WSL_DISTRO", "Ubuntu")
-        # 提供方由部署侧配置决定；评测不得假定某个固定标识。
+        # Read the provider identity from the deployment configuration.
         self.provider = os.environ.get("DSH_EVAL_PROVIDER", "deepseek-official")
-        # 只有模型实际生成并通过身份核对后，才在元数据里声明可用性已验证。
+        # Record availability only after actual generation and model identity verification.
         self._availability_verified = False
         if not isinstance(self.provider, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", self.provider):
             raise ValueError("DSH_EVAL_PROVIDER 必须是非空提供方标识")
@@ -45,12 +47,12 @@ class DshBackend:
                 raise RuntimeError("未发现 WSL，不能调用原生 dsh")
             self.transport = "wsl"
         else:
-            # POSIX 宿主上 dsh 就是本机安装；不再经 wsl.exe 转一层。
+            # On POSIX the installed dsh executable runs locally.
             self.transport = "native"
         self._discover()
 
     def _base_command(self):
-        """wsl.exe 前缀；原生传输没有前缀。"""
+        """Return the wsl.exe prefix, or an empty prefix for native execution."""
         return [self.wsl, "--distribution", self.distro] if self.transport == "wsl" else []
 
     @staticmethod
@@ -70,7 +72,7 @@ class DshBackend:
         if self.transport == "native":
             self._discover_native()
             return
-        # 这是固定脚本，不插入模型、提示词、工作路径等动态内容。
+        # Keep the script fixed. Pass dynamic model, prompt and path values outside its text.
         discovery = self._run([*self._base_command(),
             "--exec", "bash", "-ic",
             'command -v node\nreadlink -f "$(command -v dsh)"\ncommand -v timeout',
@@ -94,7 +96,7 @@ class DshBackend:
             raise RuntimeError("WSL Node 版本检查失败")
 
     def _discover_native(self):
-        """在 POSIX 宿主按绝对真实路径解析可执行文件，不回退到 Windows 挂载的替身。"""
+        """Resolve the native executable by absolute real path and reject Windows-mounted substitutes."""
         found = {}
         for name in ("node", "dsh", "timeout"):
             located = shutil.which(name)
@@ -115,7 +117,7 @@ class DshBackend:
             raise RuntimeError("本机 Node 版本检查失败")
 
     def _visible_path(self, path: Path) -> str:
-        """把宿主路径转换成上游进程可见的路径；原生传输保持不变。"""
+        """Convert a host path for WSL. A native process uses the path as supplied."""
         resolved = path.resolve(strict=True)
         if self.transport == "native":
             return str(resolved)
@@ -147,7 +149,7 @@ class DshBackend:
 
     @staticmethod
     def _diagnostic(stdout: bytes, stderr: bytes, code: int) -> str:
-        # 不将第三方诊断原文、认证信息或配置内容写入审计记录。
+        # Keep raw third-party diagnostics, authentication material and configuration out of audit records.
         diagnostic = (stdout + stderr).decode("utf-8", errors="replace").lower()
         if code in (124, 137):
             return "timeout"
@@ -178,7 +180,7 @@ class DshBackend:
         empty_dir.mkdir(parents=True)
         plugin_path = run_dir / "dsh_plugin.mjs"
         shutil.copyfile(Path(__file__).with_name("dsh_plugin.mjs"), plugin_path)
-        # 文件只包含本轮输入与输出规范；不读取或复制认证文件。
+        # Store only this request and its output contract. Leave credentials with the CLI.
         input_data = {"messages": messages, "schema": schema, "expected_model": self.model,
                       "expected_provider": self.provider, "requested_seed": seed}
         (run_dir / "input.json").write_text(json.dumps(input_data, ensure_ascii=False), encoding="utf-8")
@@ -195,7 +197,7 @@ class DshBackend:
             {"insert": [{"id": "planner-deny-all", "name": plugin_visible}]},
             {"id": "headless-runner", "inject": ["headlessStartup", "plannerNoTools"]},
         ]
-        # JSON 是 YAML 子集；最后一项用官方动态配置语法读取保护层提供的任务。
+        # The configuration accepts JSON as YAML. The final entry loads the task supplied by the guard.
         patch_text = "\n".join("- " + json.dumps(row, ensure_ascii=False) for row in overlay[:-1])
         patch_text += "\n- id: headless-runner\n  inject: [headlessStartup, plannerNoTools]\n  config:\n    task: !!js ctx.plannerNoTools.task\n"
         patch_path = run_dir / "planner.patch.yml"
@@ -207,11 +209,11 @@ class DshBackend:
             "--patch", self._visible_path(patch_path), "执行本次受限 JSON 规划任务。",
         ]
         if self.transport == "wsl":
-            # wsl.exe 用 --cd/--exec 指定上游工作目录与命令。
+            # Use --cd and --exec for the upstream directory and command in WSL.
             command = [*self._base_command(), "--cd", empty_visible, "--exec", *sandboxed]
             cwd = None
         else:
-            # 原生传输复用本进程的 cwd 隔离与绝对可执行文件。
+            # The native process uses the selected working directory and absolute executable path.
             command = sandboxed
             cwd = empty_visible
         started = time.perf_counter()

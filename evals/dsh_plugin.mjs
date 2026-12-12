@@ -1,4 +1,4 @@
-// 仅使用 dsh 公开扩展接口；先验证拒绝保护，再释放 headless 入口。
+// Use the public dsh extension API and verify the tool guard before enabling headless planning.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -58,7 +58,7 @@ export async function apply(ctx) {
       state.provider = source.provider ?? null;
       state.content = message.content.filter((block) => block.type === 'text')
         .map((block) => block.text).join('');
-      // 仅保存数值用量，不保存 provider 回放字段或任何认证材料。
+      // Retain numeric usage only. Exclude provider replay data and authentication material.
       for (const [key, value] of Object.entries(data.usage ?? {})) {
         if (typeof value === 'number' && Number.isFinite(value)) {
           state.usage[key] = (state.usage[key] ?? 0) + value;

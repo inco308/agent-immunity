@@ -1,1 +1,1 @@
-"""真实模型评测的可选工具；不属于核心代理运行依赖。"""
+"""Optional live-model evaluation utilities, separate from the core proxy's dependencies."""

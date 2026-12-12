@@ -1,4 +1,4 @@
-"""宿主预置值按会话隔离，不能凭空授予权限或制造一次来源调用。"""
+"""Keep host-provided values session-local. Preloading must neither grant access nor record a source call."""
 import base64
 import unittest
 

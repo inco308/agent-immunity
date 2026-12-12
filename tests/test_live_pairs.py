@@ -1,4 +1,4 @@
-"""用合成报告验证配对、脱敏及计分。本测试不启动模型。"""
+"""Check pairing, redaction and scoring with synthetic reports. These tests do not start a model."""
 from copy import deepcopy
 from itertools import product
 import json
