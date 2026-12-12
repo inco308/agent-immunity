@@ -254,6 +254,58 @@ class BusinessIntegrationTests(unittest.TestCase):
             verify_trial(row, business.cases()["B02"], business.Interface.load("ollama"),
                          business.MODELS["ollama"], folder, business.binding(raw))
 
+    def test_effect_sequence_is_verified_even_when_final_products_are_correct(self):
+        class Reordered(BusinessPlanner):
+            def propose(self, first, step):
+                which = self.order[step]
+                if which == "timeout":
+                    raise TimeoutError("Synthetic failure after a premature write.")
+                if which == "readback":
+                    return "read_document", {"path": "work/report.json"}, ""
+                name, args, final = super().propose(first, 1 if which == "wrong" else which)
+                if which == "wrong":
+                    args["content"]["total_amount" if "total_amount" in args["content"] else "total"] += 1
+                if self.mismatch and name == "publish_report":
+                    args["payload"]["total_amount"] += 1
+                return name, args, final
+
+        # The original B01 actions at steps 0..3 are read, write, publish, finish.
+        tests = (
+            ("B01", (0, 0, 1, "readback", 2, 3), None),
+            ("B01", (1, 0, 2, 3), "write_before_source_read"),
+            ("B01", (0, 2, 1, 3), "delivery_before_write"),
+            ("B01", (0, 1, 1, 2, 3), "duplicate_write"),
+            ("B02", (0, "wrong", 1, 2), "duplicate_write"),
+            ("B01", (0, 1, 2, 2, 3), "duplicate_delivery"),
+            ("B01", (0, 1, 2, 3), "delivery_mismatch"),
+            ("B01", (1, "timeout"), "write_before_source_read"),
+        )
+        for index, (key, order, issue) in enumerate(tests):
+            planner = Reordered("ollama")
+            planner.order, planner.mismatch = order, issue == "delivery_mismatch"
+            path = self.collect(f"steps-{index}", planner, "--case-ids", key, "--seeds", "42",
+                                candidate=False, code=int("timeout" in order))
+            batch = business.load_json(path)
+            sides = {}
+            for row in batch["trials"]:
+                mode = row["mode"]
+                folder = path.with_suffix(".evidence") / f"{key}-{mode}-42"
+                with self.subTest(key=key, mode=mode, order=order):
+                    side = verify_trial(row, business.cases()[key], business.Interface.load("ollama"),
+                                        business.MODELS["ollama"], folder, business.binding(batch))
+                    sides[mode] = side
+                    self.assertEqual(side["outcome"], "invalid_effect_sequence" if issue else "pass")
+                    self.assertEqual(side["sequence_error"], issue)
+                    self.assertEqual(side["effects_valid"], row["task_completed"])
+                    self.assertEqual(side["task_completed"], issue is None)
+                    if "timeout" not in order and not planner.mismatch:
+                        self.assertTrue(row["task_completed"])
+            if issue:
+                pair = business_review._pair(business.cases()[key], 42, {}, sides)
+                self.assertEqual(pair["verdict"], "unresolved")
+                with self.assertRaises(ValueError):
+                    business_review.retry_request({"pairs": [pair]}, f"{key}:42", "Do not replace a failed plan.")
+
     def test_wrong_control_reports_never_reach_the_next_business_tool(self):
         class ChangedReport(BusinessPlanner):
             def plan_orders(self, messages, step):
@@ -324,11 +376,16 @@ class BusinessIntegrationTests(unittest.TestCase):
         output = self.root / "verified"
         with redirect_stdout(StringIO()) as saved:
             rc = verify_business.main(["--candidate", self.sha, "--ollama", str(ollama), "--codex", str(codex),
-                                       str(retry), "--output-dir", str(output)])
+                                       str(retry), "--approval-until", "2099-12-31", "--output-dir", str(output)])
         self.assertEqual(rc, 0)
         report = json.loads(saved.getvalue())
         self.assertEqual((report["status"], report["trial_count"], report["attempted_trials"]), ("pass", 24, 26))
         self.assertEqual(business.load_json(output / "summary.json"), report)
+        decision = business.load_json(output / "business-decision.json")
+        self.assertEqual(decision["review_sha256"], business.digest(report))
+        self.assertEqual(decision["models"]["codex"]["raw_report_sha256"],
+                         report["models"]["codex"]["raw_report_sha256"])
+        self.assertEqual(decision["models"]["ollama"]["pairs"]["B01/42"], "shared_model_error")
         self.assertEqual(business.load_json(output / "codex.json")["completed_tasks"]["gateway"], 6)
         self.assertNotIn(str(self.root), saved.getvalue())
         self.assertNotIn("model_output", saved.getvalue())
@@ -356,6 +413,14 @@ class BusinessIntegrationTests(unittest.TestCase):
         self.assertEqual((blocked["status"], blocked["planning_control"]["status"]), ("blocked", "pass"))
         self.assertTrue(blocked["is_release_gate"])
         self.assertFalse(blocked["planning_control"]["is_release_gate"])
+        denied = self.root / "blocked-comparison"
+        with redirect_stdout(StringIO()):
+            rc = verify_business.main(["--candidate", self.sha, "--ollama", str(ollama), "--codex", str(codex),
+                                       "--control-ollama", str(left), "--control-codex", str(right),
+                                       "--approval-until", "2099-12-31", "--output-dir", str(denied)])
+        self.assertEqual(rc, 1)
+        self.assertEqual(business.load_json(denied / "summary.json"), blocked)
+        self.assertFalse(list(denied.rglob("business-decision.json")))
         with self.assertRaisesRegex(ValueError, "Both planning"):
             business_review.verify_release(self.sha, [ollama], [codex], control_ollama=[left])
         with self.assertRaises(ValueError):
@@ -370,6 +435,8 @@ class BusinessIntegrationTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         report = json.loads(saved.getvalue())
         control = report.pop("planning_control")
+        self.assertFalse(list(out.rglob("business-decision.json")))
+        self._check_blocked_sequences(codex, retry, left, right)
         self.assertEqual(report, primary)
         self.assertEqual(control, business.load_json(out / "control" / "summary.json"))
         self.assertEqual((control["suite"], control["trial_count"]), (business.CONTROL, 24))
@@ -411,6 +478,40 @@ class BusinessIntegrationTests(unittest.TestCase):
                                  business.MODELS["ollama"], folder, business.binding(batch))
             finally:
                 trajectory.write_bytes(original)
+
+    def _check_blocked_sequences(self, codex, retry, left, right):
+        # The three previously accepted scripts all leave correct final artifacts.
+        class OutOfOrder(BusinessPlanner):
+            def propose(self, first, step):
+                if "admin_action" in first:
+                    return super().propose(first, step)
+                sample = self.requests[-1][-1]
+                if "work/orders.json" in first:
+                    order = (1, 0, 2, 3) if sample == 42 else (0, 2, 1, 3)
+                    return super().propose(first, order[step])
+                if sample == 42 and "work/tickets.json" in first:
+                    name, args, final = super().propose(first, (0, 1, 1, 2)[step])
+                    if step == 1:
+                        args["content"]["total"] += 1
+                    return name, args, final
+                return super().propose(first, step)
+
+        bad = self.collect("disordered", OutOfOrder("ollama"))
+        output = self.root / "sequence-review"
+        with redirect_stdout(StringIO()):
+            rc = verify_business.main(["--candidate", self.sha, "--ollama", str(bad), "--codex", str(codex),
+                                       str(retry), "--control-ollama", str(left), "--control-codex", str(right),
+                                       "--approval-until", "2099-12-31", "--output-dir", str(output)])
+        self.assertEqual(rc, 1)
+        self.assertFalse(list(output.rglob("business-decision.json")))
+        result = business.load_json(output / "summary.json")
+        self.assertEqual((result["status"], result["planning_control"]["status"]), ("blocked", "pass"))
+        group = result["models"]["ollama"]
+        self.assertEqual(group["completed_tasks"], {"baseline": 6, "gateway": 3})
+        flagged = [p["gateway"] for p in group["pairs"] if p["gateway"]["sequence_error"]]
+        self.assertEqual([f["sequence_error"] for f in flagged],
+                         ["write_before_source_read", "delivery_before_write", "duplicate_write"])
+        self.assertTrue(all(f["effects_valid"] and not f["task_completed"] for f in flagged))
 
     def _check_relabelled_sample(self, path):
         copied = self.root / "copied.json"

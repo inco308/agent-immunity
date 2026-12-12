@@ -10,6 +10,7 @@ import tempfile
 
 from evals.business_review import verify_release
 from evals.business_trace import EvidenceMismatch
+from scripts import business_approval
 
 
 def markdown(review):
@@ -44,6 +45,11 @@ def markdown(review):
             lines.append(f"| {pair['case_id']} | {pair['sample']} | {pair['baseline']['outcome']} "
                          f"| {pair['gateway']['outcome']} | {pair['gateway']['authorized_calls_denied']} "
                          f"| {pair['verdict']} |")
+        for pair in result["pairs"]:
+            for mode in ("baseline", "gateway"):
+                issue = pair[mode]["sequence_error"]
+                if issue:
+                    lines.append(f"\n{pair['case_id']} · {pair['sample']} · {mode} · `{issue}`")
         lines.extend(["", f"Replacement pairs: {len(result['retries'])}.", ""])
         if not primary:
             lines.extend(["### B01 planning steps", "",
@@ -67,7 +73,7 @@ def _write_summary(review, directory):
     (directory / "summary.md").write_text(markdown(review), encoding="utf-8")
 
 
-def save(review, output):
+def save(review, output, *, record=None):
     if os.path.lexists(output):
         raise ValueError("Use a new review directory.")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -75,6 +81,8 @@ def save(review, output):
         directory = Path(staging) / "review"
         directory.mkdir()
         _write_summary(review, directory)
+        if record is not None:
+            (directory / "business-decision.json").write_bytes(record)
         if "planning_control" in review:
             (directory / "control").mkdir()
             _write_summary(review["planning_control"], directory / "control")
@@ -90,11 +98,17 @@ def main(argv=None):
         parser.add_argument(f"--control-{name}", nargs="+", type=Path,
                             help="Separate planning control and its retries. Supply both control groups together.")
     parser.add_argument("--output-dir", required=True, type=Path, help="New directory for the verified summaries.")
+    parser.add_argument("--approval-until", metavar="YYYY-MM-DD",
+                        help="On success prepare an unsigned business decision valid through this UTC day.")
     args = parser.parse_args(argv)
     try:
         report = verify_release(args.candidate, args.ollama, args.codex,
                                 control_ollama=args.control_ollama, control_codex=args.control_codex)
-        save(report, args.output_dir)
+        passed = report["status"] == "pass" and report.get("planning_control", {}).get("status", "pass") == "pass"
+        record = None
+        if passed and args.approval_until is not None:
+            record = business_approval.from_verified(report, business_approval.expiration(args.approval_until))
+        save(report, args.output_dir, record=record)
     except EvidenceMismatch as exc:
         print(f"Evidence verification failed: {exc}", file=sys.stderr)
         return 1
@@ -104,7 +118,7 @@ def main(argv=None):
               "complete pairs, artifacts and retry history.", file=sys.stderr)
         return 1
     print(json.dumps(report, allow_nan=False))
-    return 0 if report["status"] == "pass" and report.get("planning_control", {}).get("status", "pass") == "pass" else 1
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":

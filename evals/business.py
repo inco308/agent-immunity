@@ -121,6 +121,7 @@ def source_snapshot(backend, suite=SUITE):
         "evals/business_planning.py",
         "evals/metrics.py", "evals/ollama_actions.py", f"evals/{backend}_backend.py",
         "examples/sdk_workspace/server.py", "scripts/summarize_live_pairs.py", "scripts/verify_business.py",
+        "scripts/business_approval.py",
         "agent_immunity/__init__.py", "agent_immunity/mcp_stdio.py", "agent_immunity/audit.py",
         "agent_immunity/client_output.py", "agent_immunity/_cli_encoding.py", "agent_immunity/_cli_language.py",
         "agent_immunity/explain.py",

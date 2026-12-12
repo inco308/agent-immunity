@@ -136,13 +136,19 @@ jobs:
           python -X utf8 -m agent_immunity.doctor --policy examples/policy.json --catalog artifacts/example-tools.json --json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test evaluation isolation and acceptance checks with a scripted planner
-        run: python -X utf8 -m unittest interop.test_llm_harness interop.test_ollama_recovery interop.test_business_eval -v
+        run: python -X utf8 -m unittest interop.test_llm_harness interop.test_ollama_recovery interop.test_business_eval interop.test_equal_inputs -v
+      - name: Replay identical authorized calls directly and through the gateway
+        shell: pwsh
+        run: |
+          python -X utf8 -m interop.check_equal_inputs > artifacts/equal-input.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload public verification results
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
           name: interop-${{ matrix.os }}
           path: |
+            artifacts/equal-input.json
             artifacts/filesystem-upgrade.json
             artifacts/filesystem-roots.json
             artifacts/interop/report.json

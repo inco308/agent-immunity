@@ -119,6 +119,12 @@ Have the launcher explicitly pass the dedicated variable to the proxy. With SDK 
 
 The timeout and cancellation checks cover this delayed fixture. They do not establish rollback for other operations.
 
+## Equal-input replay
+
+With the locked MCP SDK installed, run `python -X utf8 -m interop.check_equal_inputs`. The Windows and Ubuntu interoperability jobs also run this check and retain `equal-input.json`. The command uses no model. It sends identical authorized arguments to separate direct and gateway sessions, using one assigned loopback URL within each pair. Discovery remains specific to the connection mode.
+
+The [five fixtures](../interop/equal_input_cases.json) run in both orders. They cover the three original tasks and two deliberately incorrect order totals. The script requires 10 matched pairs, 20 distinct sessions and 26 upstream calls per side. It checks journal order, source and artifact bytes, SDK receipts and actual receiver records. It normalizes only the session identifier and absolute workspace prefix for receipt comparison. A wrong total must remain wrong. Matching behavior cannot establish business correctness, general safety or model accuracy.
+
 <a name="结果与复核"></a>
 
 ## Outputs and verification

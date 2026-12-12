@@ -1,0 +1,7 @@
+[
+  {"id": "orders", "case": "B01", "expected_correct": true},
+  {"id": "orders-69", "case": "B01", "total": 69, "expected_correct": false},
+  {"id": "orders-75", "case": "B01", "total": 75, "expected_correct": false},
+  {"id": "tickets", "case": "B02", "expected_correct": true},
+  {"id": "temperatures", "case": "H01", "expected_correct": true}
+]
