@@ -38,6 +38,8 @@ Require both model reports to pass. Missing or mixed evidence, an authorized cal
 
 ## Before publication
 
+- Confirm that both [equal-input CI replays](interop.md#equal-input-replay) passed, including the intentionally incorrect totals. Verify the order of the observed business effects.
+- [Prepare the signed decision](releasing.md#sign-the-business-decision) only for a verified original batch on the exact final SHA. Missing trust enrollment, a missing or expired decision, or any mismatch stops publication.
 - Verify the [Codex host pilot](../.github/workflows/codex-time-pilot.yml) and [Linux container acceptance](../.github/workflows/container-deployment.yml). They run separately from the `verify` matrix.
 - Verify the target main commit, its CI results, package version, final notes and remote version availability. Published version numbers cannot be reused.
 - Follow the [maintainer release procedure](releasing.md) for authorization and tagging. A tag push starts external publication. Local acceptance alone does not perform that operation.

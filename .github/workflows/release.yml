@@ -37,6 +37,8 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag_object: ${{ steps.meta.outputs.tag_object }}
+      approval_sha256: ${{ steps.business.outputs.approval_sha256 }}
+      approval_expires: ${{ steps.business.outputs.expires_at }}
       notes_sha256: ${{ steps.meta.outputs.notes_sha256 }}
       dist_sha256: ${{ steps.packages.outputs.dist_sha256 }}
     steps:
@@ -96,6 +98,11 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           tag_object=$(git rev-parse "refs/tags/$RELEASE_TAG")
           echo "tag_object=$tag_object" | tee -a "$GITHUB_OUTPUT"
+      - name: Verify the signed business decision for the release commit
+        id: business
+        env:
+          BUSINESS_APPROVAL: ${{ vars.AGENT_IMMUNITY_BUSINESS_APPROVAL }}
+        run: python -B -X utf8 -m scripts.business_approval check
       - name: Install the build frontend
         run: python -m pip install build==1.6.1
       - name: Build the sdist and its wheel
@@ -191,6 +198,26 @@ jobs:
         run: |
           mkdir upload
           cp dist/agent_immunity-*.whl dist/agent_immunity-*.tar.gz upload/
+      - &verify-business-window
+        name: Recheck business approval digest and expiry
+        env:
+          BUSINESS_APPROVAL: ${{ vars.AGENT_IMMUNITY_BUSINESS_APPROVAL }}
+          EXPECTED_APPROVAL: ${{ needs.build.outputs.approval_sha256 }}
+          APPROVAL_EXPIRES: ${{ needs.build.outputs.approval_expires }}
+        shell: bash
+        run: |
+          # Do not depend on errexit for compound commands on older Bash versions.
+          if [[ -z "$BUSINESS_APPROVAL" || ! "$EXPECTED_APPROVAL" =~ ^[a-f0-9]{64}$ || ! "$APPROVAL_EXPIRES" =~ ^[1-9][0-9]{0,11}$ ]]; then
+            echo "Missing or malformed business approval." >&2
+            exit 1
+          fi
+          if [[ "$OSTYPE" == darwin* ]]; then checksum=(shasum -a 256); else checksum=(sha256sum); fi
+          actual=$(printf '%s' "$BUSINESS_APPROVAL" | "${checksum[@]}") || exit 1
+          now=$(date -u +%s) || exit 1
+          if [[ "${actual%% *}" != "$EXPECTED_APPROVAL" || ! "$now" =~ ^[1-9][0-9]{0,11}$ ]] || (( now >= APPROVAL_EXPIRES )); then
+            echo "Changed or expired business approval." >&2
+            exit 1
+          fi
       - &verify-tag-object
         name: Verify the remote annotated tag before publication
         env:
@@ -242,6 +269,7 @@ jobs:
           checksum=(sha256sum)
           if [[ "$OSTYPE" == darwin* ]]; then checksum=(shasum -a 256); fi
           printf '%s  %s\n' "$NOTES_SHA256" "$RUNNER_TEMP/release-notes.md" | "${checksum[@]}" --check --strict
+      - *verify-business-window
       - *verify-tag-object
       - name: Create the GitHub Release with distribution files
         # Attach the two distributions and SHA256SUMS. Scope GH_TOKEN to the tag check and release steps.

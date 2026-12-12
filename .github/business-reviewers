@@ -1,0 +1,4 @@
+# OpenSSH allowed signers for release business reviews.
+# Enroll reviewed public signing keys on main. An empty list approves nobody.
+# Use the principal business-review and the namespace business-v1@agent-immunity.
+# See docs/releasing.md for enrollment, signing and revocation.

@@ -75,6 +75,38 @@ A repository administrator creates the `pypi` environment under **Settings → E
 
 Trusted Publishing binds the upload identity to the owner, repository, workflow filename and environment. The workflow exchanges an OIDC identity for short-lived upload credentials. It stores no long-lived `PYPI_TOKEN`. If the workflow filename or environment changes, update the PyPI registration. A required environment reviewer can verify the commit, build source and digests before allowing publication.
 
+## Sign the business decision
+
+The release workflow checks an approval for the exact tagged commit before building either distribution. An empty [reviewer list](../.github/business-reviewers) disables publication. Enroll a designated reviewer's public signing key on protected `main` through a reviewed change. Keep private keys outside the repository and GitHub Actions. The list uses the [OpenSSH allowed signers format](https://man.openbsd.org/ssh-keygen#ALLOWED_SIGNERS). Replace the placeholder with the public key material.
+
+```text
+business-review namespaces="business-v1@agent-immunity" ssh-ed25519 PUBLIC_KEY_BASE64
+```
+
+1. Confirm the final release date, version, clean main commit and successful main push. Collect both original model batches for this commit using the [frozen candidate procedure](llm-evaluation.md#review-a-frozen-candidate). Retain the matching evidence directories and all attempts. Investigate unresolved failures and any contrary evidence from the planning control.
+2. On that checkout, run the verifier with a fresh output directory and an explicit UTC validity date. Substitute the full SHA and the last authorized date. Append any diagnosed pair replacements in order after their original report.
+
+```sh
+python -m scripts.verify_business --candidate FULL_CANDIDATE_SHA --ollama artifacts/llm-eval/candidate/qwen.json --codex artifacts/llm-eval/candidate/codex.json --output-dir artifacts/llm-eval/review-for-signing --approval-until YYYY-MM-DD
+```
+
+3. Inspect the verified primary summary, original evidence, model identities, ordering and any shared calculation errors. A blocked command emits no signable record. Do not sign synthetic runs or an unexplained discrepancy. The unsigned decision contains the primary suite, repository, version, SHA, issue and expiry times, both model identities, per-pair verdicts, source and raw report digests, and a digest of the canonical primary review. It omits raw tool results and local paths. Signing authorizes exactly those bytes through the end of the specified UTC day.
+4. An enrolled reviewer signs locally with [OpenSSH](https://man.openbsd.org/ssh-keygen). Keep the canonical file unchanged, including the final LF. In a POSIX shell set `REVIEW_KEY` to the authorized signing key path. The packaging command verifies the detached signature against the local reviewer file before writing a new envelope.
+
+```sh
+decision=artifacts/llm-eval/review-for-signing/business-decision.json
+ssh-keygen -Y sign -f "$REVIEW_KEY" -n business-v1@agent-immunity "$decision"
+python -m scripts.business_approval package "$decision" "$decision.sig" artifacts/llm-eval/business-approval.json
+```
+
+5. Only after review, store the compact, non-secret envelope in the repository's [Actions configuration variable](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-variables) using the [GitHub CLI](https://cli.github.com/manual/gh_variable_set). The record stays outside the candidate tree, so recording approval does not change the tested SHA.
+
+```sh
+gh variable set AGENT_IMMUNITY_BUSINESS_APPROVAL --repo inco308/agent-immunity < artifacts/llm-eval/business-approval.json
+```
+
+The build reads the trust list from the fetched `origin/main` and verifies the signature, namespace, repository, tag version, exact commit, matrix and expiry. Both publication jobs check the supplied envelope against the build digest and check expiry again after any waiting period. The release runner has no private model evidence. A reviewer must verify provenance before signing. Protect the workflow and reviewer list through repository review. A valid signature cannot detect a later unpublished failure for the same SHA. If evidence is superseded or a key is revoked, cancel queued and active release runs, remove the variable and remove revoked keys from main. Reverify the candidate before signing again. Do not rely on a variable update to change an in-flight job.
+
 <a name="每次发行的步骤"></a>
 
 ## Publish an approved release
@@ -83,7 +115,7 @@ Trusted Publishing binds the upload identity to the owner, repository, workflow 
 2. Check both version declarations. For a final release use the final version, with no `a1` or `rc1` suffix. An intentional prerelease must have matching package, tag and changelog versions. Ordinary pip resolution generally excludes prereleases by default.
 3. Add the unique heading `## [0.3.0] - YYYY-MM-DD` with the actual release date. Move delivered items from `[Unreleased]` into that section and leave future plans under `[Unreleased]`. Remove draft markers such as `Pending release` and `Not yet released`. Run `python -X utf8 scripts/check_release_notes.py 0.3.0` and record the notes digest.
 4. Review the finalization PR, wait for `verify`, and merge. For local verification, follow the [build rehearsal](#local-build-rehearsal).
-5. Wait for the new **main push** `verify` to succeed and copy its full commit SHA. Make the annotated tag only after approval. Pushing it starts publication. Replace `VERIFIED_COMMIT_SHA` below with that SHA.
+5. Wait for the new **main push** `verify` to succeed and copy its full commit SHA. [Sign the business decision](#sign-the-business-decision) for this same SHA. Make the annotated tag only after approval. Pushing it starts publication. Replace `VERIFIED_COMMIT_SHA` below with that SHA.
 
    ```sh
    git fetch origin main
@@ -118,9 +150,9 @@ Trusted Publishing binds the upload identity to the owner, repository, workflow 
 
 | Job | Runner and permissions | Actions |
 | --- | --- | --- |
-| `build` | Ubuntu, Python 3.12. `contents: read`, `actions: read`, `id-token: write`, `attestations: write` | Check out the annotated tag with full history and no stored checkout credentials. Verify the main push, versions and notes. Build the sdist and wheel. Validate them, attest the release files and save `dist` and `release-notes` artifacts. |
-| `publish-pypi` | Ubuntu. `contents: read`, `id-token: write` | Verify the PyPI version is absent. Download `dist` and verify its manifest and package hashes. Stage just the wheel and sdist, recheck the remote tag and upload using Trusted Publishing. |
-| `github-release` | Ubuntu. `contents: write` | Check out the tag, confirm the commit, download `dist` and `release-notes`, verify their digests, recheck the annotated tag and create a Release with three attachments. |
+| `build` | Ubuntu, Python 3.12. `contents: read`, `actions: read`, `id-token: write`, `attestations: write` | Check out the annotated tag with full history and no stored checkout credentials. Verify the main push, versions, notes and signed business decision. Build the sdist and wheel. Validate them, attest the release files and save `dist` and `release-notes` artifacts. |
+| `publish-pypi` | Ubuntu. `contents: read`, `id-token: write` | Verify the PyPI version is absent. Download `dist` and verify its manifest and package hashes. Stage just the wheel and sdist, recheck approval validity and the remote tag and upload using Trusted Publishing. |
+| `github-release` | Ubuntu. `contents: write` | Check out the tag, confirm the commit, download `dist` and `release-notes`, verify their digests, recheck approval validity and the annotated tag and create a Release with three attachments. |
 
 `scripts/check_dist.py` verifies archive names and members, SPDX license metadata and text, matching package versions, Python requirements and dependencies. It independently installs the wheel and sdist, exercises installed commands and writes `dist/SHA256SUMS`. The release build records the SHA-256 of that manifest and of the extracted notes as job outputs. Both publishing jobs check the downloaded manifest against its build digest, then check both packages against that manifest. Only the wheel and sdist belong in the PyPI upload directory. The manifest remains available on GitHub.
 

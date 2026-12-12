@@ -122,6 +122,43 @@ class ReleaseGateTests(unittest.TestCase):
         self.check_step(script, False, API_EXIT="1")
         self.check_step(script, False, CURRENT_TAG="", BUILT_TAG="")
 
+    def test_approval_must_still_match_at_publication(self):
+        # Bash 3.2 may continue after a failed compound command even with errexit.
+        # Append a successful command so an implicit exit status cannot protect the test.
+        step = step_script("Recheck business approval digest and expiry")
+        scripts = (step, "set +e\n" + step + "\ntrue\n")
+        value = '{"signed":"test envelope"}'
+        valid = {"BUSINESS_APPROVAL": value, "EXPECTED_APPROVAL": sha256(value.encode()).hexdigest(),
+                 "APPROVAL_EXPIRES": "4102444800"}
+        for script in scripts:
+            self.check_step(script, True, **valid)
+            for change in ({"BUSINESS_APPROVAL": ""}, {"BUSINESS_APPROVAL": value + " "},
+                           {"EXPECTED_APPROVAL": "a" * 64}, {"EXPECTED_APPROVAL": ""},
+                           {"APPROVAL_EXPIRES": ""}, {"APPROVAL_EXPIRES": "1"}, {"APPROVAL_EXPIRES": "2+4102444800"}):
+                with self.subTest(change=change):
+                    self.check_step(script, False, **{**valid, **change})
+            for fail in ("date() { return 1; }", "date() { echo invalid; }",
+                         "sha256sum() { return 1; }; shasum() { return 1; }"):
+                with self.subTest(failure=fail):
+                    self.check_step(fail + "\n" + script, False, **valid)
+
+    def test_signed_decision_required_before_build_and_both_publishers(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        build, rest = workflow.split("  publish-pypi:", 1)
+        pypi, github = rest.split("  github-release:", 1)
+        verify = "python -B -X utf8 -m scripts.business_approval check"
+        self.assertEqual(workflow.count(verify), 1)
+        self.assertLess(build.index("Verify the main commit and CI result"), build.index(verify))
+        self.assertLess(build.index(verify), build.index("Install the build frontend"))
+        self.assertEqual(workflow.count("vars.AGENT_IMMUNITY_BUSINESS_APPROVAL"), 2)
+        self.assertIn("steps.business.outputs.approval_sha256", build)
+        self.assertIn("steps.business.outputs.expires_at", build)
+        self.assertIn("needs.build.outputs.approval_sha256", pypi)
+        self.assertIn("needs.build.outputs.approval_expires", pypi)
+        self.assertLess(pypi.index("- &verify-business-window"), pypi.index("pypa/gh-action-pypi-publish@"))
+        self.assertLess(github.index("- *verify-business-window"), github.index("gh release create"))
+        self.assertNotIn("continue-on-error", workflow)
+
     def test_only_confirmed_missing_version_can_publish(self):
         script = step_script("Check that the PyPI version is available")
         for status, code in (("404", "0"), ("200", "0"), ("503", "0"), ("000", "7"), ("404", "28")):
