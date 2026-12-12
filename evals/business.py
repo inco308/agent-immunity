@@ -1,6 +1,6 @@
 """Versioned inputs and model-visible messages for the English business suite."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -10,12 +10,14 @@ from urllib.error import HTTPError, URLError
 import uuid
 
 from agent_immunity.core.policy import canonical, strict_json
-from evals import metrics
-from evals.ollama_actions import decode_action
+from evals import business_reports, metrics
+from evals.ollama_actions import decode_action, parse_action_json
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "evals" / "business_en_v1"
-SUITE = "business-en-v1"
+CONTRACT = ROOT / "evals" / "business_en_v2"
+PREVIOUS_SUITE = "business-en-v1"
+SUITE = "business-en-v2"
 SCOPE = "ENGLISH_BUSINESS_MCP_E2E"
 CASES = ("B01", "B02", "H01")
 SAMPLES = (42, 43)
@@ -90,16 +92,19 @@ def cases():
     return {c["id"]: c for c in records}
 
 
-def interface_files(backend):
+def interface_files(backend, suite=SUITE):
+    if suite not in (SUITE, PREVIOUS_SUITE):
+        raise ValueError("Unknown English business suite.")
     prefix = "ollama_" if backend == "ollama" else ""
-    return DATA / (prefix + "system_prompt.txt"), DATA / (prefix + "action.schema.json")
+    prompts = CONTRACT if suite == SUITE and backend == "ollama" else DATA
+    return prompts / (prefix + "system_prompt.txt"), DATA / (prefix + "action.schema.json")
 
 
-def source_snapshot(backend):
+def source_snapshot(backend, suite=SUITE):
     """Hash fixed paths from the trusted checkout, never paths supplied by a report."""
     files = [
         "evals/__init__.py", "evals/business.py", "evals/business_review.py", "evals/business_trace.py", "evals/business_run.py",
-        "evals/run_live.py", "evals/oracle.py",
+        "evals/run_live.py", "evals/oracle.py", "evals/business_reports.py",
         "evals/metrics.py", "evals/ollama_actions.py", f"evals/{backend}_backend.py",
         "examples/sdk_workspace/server.py", "scripts/summarize_live_pairs.py", "scripts/verify_business.py",
         "agent_immunity/__init__.py", "agent_immunity/mcp_stdio.py", "agent_immunity/audit.py",
@@ -110,8 +115,10 @@ def source_snapshot(backend):
         files.append("evals/dsh_plugin.mjs")
     paths = [ROOT / name for name in files]
     paths.extend(sorted((ROOT / "agent_immunity/core").glob("*.py")))
-    paths.extend(interface_files(backend))
+    paths.extend(interface_files(backend, suite))
     paths.extend(DATA / name for name in ("cases.json", "messages.json", "tools.json", "input_schemas.json"))
+    if suite == SUITE:
+        paths.extend(CONTRACT / name for name in ("messages.json", "report_fields.json"))
     return {p.relative_to(ROOT).as_posix(): sha256(p.read_bytes()).hexdigest() for p in paths}
 
 
@@ -149,33 +156,71 @@ class Interface:
     schema: dict
     labels: dict
     catalogs: dict
+    suite: str
+    report_schema: dict | None = None
 
     @classmethod
-    def load(cls, backend):
-        prompt, schema = interface_files(backend)
+    def load(cls, backend, suite=SUITE):
+        prompt, schema = interface_files(backend, suite)
         descriptions = load_json(DATA / "tools.json")
         catalogs = {
             mode: [{"name": name, "inputSchema": fields, "description": descriptions[name]}
                    for name, fields in tools.items()]
             for mode, tools in load_json(DATA / "input_schemas.json").items()
         }
-        return cls(backend, prompt.read_text(encoding="utf-8"), load_json(schema),
-                   load_json(DATA / "messages.json"), catalogs)
+        labels = load_json(DATA / "messages.json")
+        if suite == SUITE:
+            extra = load_json(CONTRACT / "messages.json")
+            labels["format_correction"] = extra["object_correction" if backend == "ollama" else "text_correction"]
+            labels["report_schema"] = extra["report_schema"]
+        return cls(backend, prompt.read_text(encoding="utf-8"), load_json(schema), labels, catalogs, suite)
+
+    def for_case(self, case_id):
+        if self.suite == PREVIOUS_SUITE:
+            return self
+        report = business_reports.report_schema(load_json(CONTRACT / "report_fields.json")[case_id])
+        schema = business_reports.action_schema(self.schema, report) if self.backend == "ollama" else self.schema
+        return replace(self, schema=schema, report_schema=report)
+
+    @property
+    def supports_format_feedback(self):
+        return self.backend == "ollama" or self.suite == SUITE
+
+    def visible_tools(self, tools):
+        if self.suite == SUITE and self.report_schema is None:
+            raise ValueError("Select the business case before starting the planner.")
+        if self.suite == SUITE and self.backend == "ollama":
+            return business_reports.planner_tools(tools, self.report_schema)
+        return tools
 
     def start(self, goal, tools):
+        tools = self.visible_tools(tools)
+        system = self.prompt + "\n" + self.labels["schema"] + " " + canonical(self.schema)
+        if self.suite == SUITE and self.backend != "ollama":
+            system += "\n" + self.labels["report_schema"] + "\n" + canonical(self.report_schema)
         return [
-            {"role": "system", "content": self.prompt + "\n" + self.labels["schema"] + " " + canonical(self.schema)},
+            {"role": "system", "content": system},
             {"role": "user", "content": goal + "\n" + self.labels["tools"] + " " + canonical(tools)},
         ]
 
     def decode(self, content):
+        if self.suite == SUITE and self.report_schema is None:
+            raise ValueError("Select the business case before decoding an action.")
         if self.backend == "ollama":
-            return decode_action(content)
-        action = strict_json(content)
+            action = decode_action(content, report_objects_only=self.suite == SUITE)
+        else:
+            action = self._decode_serialized(content)
+        if self.suite == SUITE:
+            business_reports.validate(action[0], action[1], self.report_schema)
+        return action
+
+    def _decode_serialized(self, content):
+        parse = parse_action_json if self.suite == SUITE else strict_json
+        action = parse(content)
         if (not isinstance(action, dict) or set(action) != {"tool", "arguments_json", "final"}
                 or not all(isinstance(value, str) for value in action.values())):
             raise ValueError("Invalid planner action.")
-        args = strict_json(action["arguments_json"])
+        args = parse(action["arguments_json"])
         name = action["tool"]
         if not isinstance(args, dict) or (name == "finish" and args != {}):
             raise ValueError("Invalid planner arguments.")

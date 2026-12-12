@@ -136,8 +136,16 @@ def review_model(backend, paths, candidate, *, identities=None):
     cases = business.cases()
     interface = business.Interface.load(backend)
     summary = {"pairs": [], "raw_report_sha256": [], "retries": [], "source_sha256": business.digest(snapshot),
-               "input_sha256": {k: v for k, v in snapshot.items() if k.startswith("evals/business_en_v1/")},
+               "input_sha256": {k: v for k, v in snapshot.items() if k.startswith("evals/business_en_")},
                "catalog_sha256": {mode: business.digest(tools) for mode, tools in interface.catalogs.items()}}
+    summary["planner_inputs"] = {}
+    for case_id in cases:
+        planner = interface.for_case(case_id)
+        summary["planner_inputs"][case_id] = {
+            "action_schema_sha256": business.digest(planner.schema),
+            "report_schema_sha256": business.digest(planner.report_schema),
+            "catalog_sha256": {m: business.digest(planner.visible_tools(t)) for m, t in interface.catalogs.items()},
+        }
     seen = set()
     by_pair = {}
     for index, report_path in enumerate(paths):

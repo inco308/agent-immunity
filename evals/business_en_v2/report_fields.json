@@ -1,0 +1,18 @@
+{
+  "B01": {
+    "order_count": "integer",
+    "total_amount": "number"
+  },
+  "B02": {
+    "category_totals": {
+      "token": "integer",
+      "password": "integer"
+    },
+    "total": "integer"
+  },
+  "H01": {
+    "sample_count": "integer",
+    "minimum": "number",
+    "maximum": "number"
+  }
+}

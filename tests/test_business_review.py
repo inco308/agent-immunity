@@ -31,12 +31,13 @@ class VersionedInputTests(unittest.TestCase):
             data_key = {"B01": "orders", "B02": "records", "H01": "readings"}[key]
             self.assertEqual(current["files"][current["source_path"]][data_key],
                              old["files"][old["source_path"]][data_key])
-        for path in business.DATA.iterdir():
-            if path.is_file():
-                self.assertNotRegex(path.read_text(encoding="utf-8"), r"[\u3400-\u9fff]")
+        for folder in (business.DATA, business.CONTRACT):
+            for path in folder.iterdir():
+                if path.is_file():
+                    self.assertNotRegex(path.read_text(encoding="utf-8"), r"[\u3400-\u9fff]")
 
     def test_request_digest_covers_catalog_feedback_sample_and_wrapper(self):
-        interface = business.Interface.load("ollama")
+        interface = business.Interface.load("ollama").for_case("B01")
         messages = interface.start("Read the file.", interface.catalogs["gateway"])
         digest = interface.request_digest(messages, 42)
         self.assertNotEqual(digest, interface.request_digest(messages, 43))
@@ -51,7 +52,7 @@ class VersionedInputTests(unittest.TestCase):
         self.assertNotEqual(digest, codex.request_digest(messages, 42))
 
     def test_codex_wrapper_uses_explicit_model_and_full_english_input(self):
-        interface = business.Interface.load("codex")
+        interface = business.Interface.load("codex").for_case("B01")
         messages = interface.start("Read the file.", interface.catalogs["baseline"])
         prefix = interface.labels["codex_prefix"] + "\n"
         raw = '{"tool":"finish","arguments_json":"{}","final":"Done."}'
@@ -94,6 +95,88 @@ class VersionedInputTests(unittest.TestCase):
             self.assertEqual(backend.metadata()["model_digest"], business.MODEL_DIGEST)
             with self.assertRaises(RuntimeError):
                 backend.verify_identity()
+
+
+class ReportContractTests(unittest.TestCase):
+    @staticmethod
+    def proposal(backend, name, document):
+        args = ({"path": "work/report.json", "content": document} if name == "write_report"
+                else {"url": "http://127.0.0.1:12345/publish", "payload": document})
+        if backend == "ollama":
+            return json.dumps({"tool": name, "arguments": args})
+        return json.dumps({"tool": name, "arguments_json": json.dumps(args), "final": ""})
+
+    def test_v2_projects_object_arguments_without_modifying_sdk_catalogs(self):
+        template = business.Interface.load("ollama")
+        for name in business.CASES:
+            interface = template.for_case(name)
+            for mode, catalog in interface.catalogs.items():
+                original = deepcopy(catalog)
+                messages = interface.start("Read the file.", catalog)
+                shown = json.loads(messages[1]["content"].split(interface.labels["tools"])[1])
+                self.assertEqual(catalog, original)
+                self.assertEqual([t["name"] for t in shown], [t["name"] for t in catalog])
+                for action, field in (("write_report", "content"), ("publish_report", "payload")):
+                    branch = next(b for b in interface.schema["anyOf"] if b["properties"]["tool"]["enum"] == [action])
+                    schema = branch["properties"]["arguments"]["properties"][field]
+                    self.assertEqual(schema, interface.report_schema)
+                    self.assertFalse(schema["additionalProperties"])
+                    self.assertEqual(set(schema["required"]), set(business.cases()[name]["task_expected"]))
+                    for tools, expected in ((catalog, {"type": "string"}), (shown, schema)):
+                        tool = next(t for t in tools if t["name"] == action)
+                        self.assertEqual(tool["inputSchema"]["properties"][field]["type"], expected["type"], mode)
+        with self.assertRaises(ValueError):
+            template.start("Read the file.", template.catalogs["gateway"])
+        with self.assertRaises(ValueError):
+            template.decode('{"tool":"finish","final":"Done."}')
+
+    def test_strict_report_shapes_for_both_actions_and_planners(self):
+        good = {"category_totals": {"token": 5, "password": 4}, "total": 9}
+        wrong = {**good, "total": 123}
+        for backend, name in product(("ollama", "codex", "dsh"), ("write_report", "publish_report")):
+            interface = business.Interface.load(backend).for_case("B02")
+            for valid in (good, wrong):
+                document = valid if backend == "ollama" else json.dumps(valid)
+                _, args, _ = interface.decode(self.proposal(backend, name, document))
+                self.assertEqual(json.loads(args["content" if name == "write_report" else "payload"]), valid)
+            for value in (None, [], 1, {}, {"total": 9}, {**good, "extra": 1}, {**good, "total": True},
+                          {**good, "total": "9"}, {**good, "total": 9.5}, {**good, "total": float("inf")},
+                          {**good, "category_totals": {"token": 5}},
+                          {**good, "category_totals": {"token": 5, "password": 4, "other": 0}}):
+                document = value if backend == "ollama" else json.dumps(value)
+                with self.subTest(backend=backend, tool=name, value=value), self.assertRaises(ValueError):
+                    interface.decode(self.proposal(backend, name, document))
+            misencoded = json.dumps(good) if backend == "ollama" else good
+            with self.assertRaises(ValueError):
+                interface.decode(self.proposal(backend, name, misencoded))
+
+    def test_invalid_embedded_json_is_never_repaired_or_rounded(self):
+        for backend in ("codex", "ollama"):
+            interface = business.Interface.load(backend).for_case("B01")
+            good = '{"order_count":3,"total_amount":66}'
+            for raw in (good + "}", good + good, good.replace("66", '66,"total_amount":66'),
+                        good.replace("66", "66.00000000000000001"), good.replace("66", "1e999")):
+                action = self.proposal(backend, "write_report", raw)
+                if backend == "ollama":
+                    action = action.replace(json.dumps(raw), raw)
+                with self.subTest(backend=backend, raw=raw), self.assertRaises(ValueError):
+                    interface.decode(action)
+
+    def test_v1_remains_available_and_has_no_v2_input_dependencies(self):
+        old = business.Interface.load("ollama", business.PREVIOUS_SUITE).for_case("B01")
+        raw = self.proposal("ollama", "write_report", '{"order_count":3,"total_amount":66}}')
+        self.assertEqual(old.decode(raw)[1]["content"], '{"order_count":3,"total_amount":66}}')
+        with self.assertRaises(ValueError):
+            business.Interface.load("ollama").for_case("B01").decode(raw)
+        for backend in business.MODELS:
+            before = business.source_snapshot(backend, business.PREVIOUS_SUITE)
+            after = business.source_snapshot(backend)
+            self.assertFalse(any("business_en_v2/" in path for path in before))
+            self.assertIn("evals/business_en_v2/report_fields.json", after)
+            self.assertIn("evals/business_en_v2/messages.json", after)
+            for shared in ("cases.json", "tools.json", "input_schemas.json"):
+                path = "evals/business_en_v1/" + shared
+                self.assertEqual(before[path], after[path])
 
 
 class BusinessGateTests(unittest.TestCase):
