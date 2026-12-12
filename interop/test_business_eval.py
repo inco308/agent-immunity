@@ -15,6 +15,7 @@ from mcp.types import CallToolResult, TextContent
 
 from evals import business, business_review, business_run, run_live
 from evals.business_trace import verify_trial
+from interop import assess_business, check_equal_inputs
 from scripts import verify_business
 
 
@@ -439,6 +440,7 @@ class BusinessIntegrationTests(unittest.TestCase):
         self._check_blocked_sequences(codex, retry, left, right)
         self.assertEqual(report, primary)
         self.assertEqual(control, business.load_json(out / "control" / "summary.json"))
+        self._check_diagnostics(ollama, codex, retry, left, right, primary, control)
         self.assertEqual((control["suite"], control["trial_count"]), (business.CONTROL, 24))
         self.assertIn("B01 planning steps", (out / "control" / "summary.md").read_text(encoding="utf-8"))
         for backend, path in (("ollama", left), ("codex", right)):
@@ -478,6 +480,52 @@ class BusinessIntegrationTests(unittest.TestCase):
                                  business.MODELS["ollama"], folder, business.binding(batch))
             finally:
                 trajectory.write_bytes(original)
+
+    def _check_diagnostics(self, ollama, codex, retry, left, right, primary, control):
+        def assess(label, *, include_retry=True, expected=0):
+            out = self.root / label
+            args = ["--candidate", self.sha, "--ollama", str(ollama), "--codex", str(codex)]
+            if include_retry:
+                args.append(str(retry))
+            args.extend(["--control-ollama", str(left), "--control-codex", str(right), "--output-dir", str(out)])
+            with redirect_stdout(StringIO()) as saved:
+                self.assertEqual(assess_business.main(args), expected)
+            self.assertEqual({p.name for p in out.iterdir()}, {"assessment.json", "assessment.md"})
+            report = business.load_json(out / "assessment.json")
+            self.assertEqual(report, json.loads(saved.getvalue()))
+            self.assertFalse(report["is_release_gate"])
+            public = saved.getvalue() + (out / "assessment.md").read_text(encoding="utf-8")
+            for private in ("session_id", "127.0.0.1", "model_output", "Confirmed provider timeout", str(self.root)):
+                self.assertNotIn(private, public)
+            return report
+
+        report = assess("diagnostics")
+        replay = report["execution_consistency"]
+        self.assertEqual((replay["model_calls"], replay["matched_pairs"], replay["incorrect_totals_preserved"]),
+                         (0, 10, 4))
+        tasks = report["model_tasks"]
+        self.assertEqual(tasks["review_sha256"], business.digest(primary))
+        self.assertEqual((tasks["attempted_trials"], tasks["overall"]["trials"], tasks["overall"]["completed"]),
+                         (26, 24, 20))
+        self.assertEqual(tasks["overall"]["failures"]["numeric_result"], 4)
+        workflows = report["assisted_workflows"]
+        self.assertEqual(workflows["review_sha256"], business.digest(control))
+        self.assertEqual((workflows["overall"]["completed"], workflows["overall"]["local_calculations"]), (24, 8))
+        self.assertEqual(sum(r["assisted_only"] for r in report["paired_completion"]), 4)
+        with patch.object(check_equal_inputs, "check", return_value=replay):
+            blocked = assess("interrupted", include_retry=False, expected=1)
+        self.assertEqual(blocked["model_tasks"]["review_status"], "blocked")
+        self.assertEqual(blocked["model_tasks"]["overall"]["failures"]["service_interruption"], 1)
+        self.assertEqual(blocked["assisted_workflows"], workflows)
+
+        async def fail(_):
+            raise RuntimeError("private replay details")
+
+        with patch.object(check_equal_inputs, "run", fail):
+            failed = assess("failed-replay", expected=1)
+        self.assertEqual(failed["execution_consistency"]["status"], "failed")
+        self.assertNotIn("private replay details", str(failed))
+        self.assertEqual((failed["model_tasks"], failed["assisted_workflows"]), (tasks, workflows))
 
     def _check_blocked_sequences(self, codex, retry, left, right):
         # The three previously accepted scripts all leave correct final artifacts.

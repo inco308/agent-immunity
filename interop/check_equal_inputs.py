@@ -131,7 +131,9 @@ async def compare(directory, case, body, order, sample, identities):
 async def run(report):
     identities = set()
     require(version("mcp") == business.SDK_VERSION, "Unexpected MCP SDK version.")
-    for label, case, body in scenarios():
+    fixtures = list(scenarios())
+    report["planned_pairs"] = len(fixtures) * len(ORDERS)
+    for label, case, body in fixtures:
         for sample, order in zip(business.SAMPLES, ORDERS, strict=True):
             with tempfile.TemporaryDirectory(prefix="equal-input-") as tmp:
                 report["current"] = {"fixture": label, "first": order[0]}
@@ -147,14 +149,20 @@ async def run(report):
                   calls_per_side=calls, incorrect_totals_preserved=4)
 
 
-def main():
+def check():
+    """Run the SDK checks here. Never accept a saved replay summary as new evidence."""
     report = {"scope": "SCRIPTED_EQUAL_INPUT_MCP_REPLAY", "status": "failed", "model_calls": 0,
               "is_release_gate": False, "revision": business.revision(), "pairs": []}
     try:
         anyio.run(run, report)
     except Exception as exc:
         # Public CI artifacts must not contain tool results, host paths or runtime errors.
-        report["error_type"] = type(exc).__name__
+        report.update(status="failed", error_type=type(exc).__name__)
+    return report
+
+
+def main():
+    report = check()
     print(json.dumps(report, allow_nan=False, indent=2))
     return int(report["status"] != "pass")
 

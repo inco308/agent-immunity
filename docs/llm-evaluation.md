@@ -131,6 +131,32 @@ python -m scripts.verify_business --candidate FULL_CANDIDATE_SHA --ollama artifa
 
 The combined command requires matching provider settings and checks independent sessions and workspaces across all four batches. Its top-level `status` always describes the 24 original runs. The 24 control runs have their own `planning_control` summary and `control/` directory with `is_release_gate: false`. A clean control requires all pairs to succeed. The combined command exits 1 if either requested review fails or evidence is invalid. A passing control cannot override a blocked release. The primary-only command remains available independently.
 
+### Diagnose execution and task completion
+
+Use this optional diagnostic when a direct and a gateway result disagree, or when an accepted pair still produced the wrong answer. From the same clean checkout, supply all four raw batches above and their adjacent evidence directories. The command verifies the batches again and runs a fresh local SDK replay. It never contacts a model or accepts an exported summary as input.
+
+```sh
+python -m interop.assess_business --candidate FULL_CANDIDATE_SHA --ollama artifacts/llm-eval/candidate/qwen.json --codex artifacts/llm-eval/candidate/codex.json --control-ollama artifacts/llm-eval/control/qwen.json --control-codex artifacts/llm-eval/control/codex.json --output-dir artifacts/llm-eval/diagnostics
+```
+
+Read `assessment.md` or inspect `assessment.json`. Each section answers a different question.
+
+| Section | Measurement | Limit |
+| --- | --- | --- |
+| `execution_consistency` | [Equal-input replay](interop.md#equal-input-replay) compares actual SDK receipts, upstream calls, files and deliveries for 10 identical-input pairs. | Four pairs intentionally preserve wrong totals. Matching effects do not establish correct arithmetic. |
+| `model_tasks` | Count completed tasks out of 24 original trials, separately by model and mode. | A shared numeric mistake counts as two failed tasks even when the original pair is accepted. |
+| `assisted_workflows` | Score 24 separate trials. For B01, follow the read, order selection, local calculation, write, delivery and completion. | Only B01 uses the calculator. Its local action does not count as an upstream call. |
+
+The `paired_completion` rows compare original and assisted task completion for the same case, model, sample label and mode. Each row covers two samples. B01 changes the instruction and available actions, so a difference alone cannot identify the cause. Keep B02 and H01 visible to catch regressions outside the order workflow.
+
+Each failed trial contributes to one category based on its verified outcome. Wrong numeric results include incorrect counts as well as amounts. Planning covers rejected plans, invalid effect order, missing products and exhausted budgets. Execution covers unexpected calls or tool errors, without attributing them to the gateway. Denied tasks, recognized service interruptions and other incomplete trials have separate counts. A recovered format correction is an invalid proposal, not an additional failed trial. One task can include several denied calls.
+
+Supply replacements after the corresponding original batch, in collection order. Attempts include both sides of every replacement. Completion uses only the effective pairs. For example, after one valid retry the original suite has 26 attempts and 24 scored trials.
+
+Exit `0` requires successful replay and both existing reviews to pass. It can accompany less than 100% task completion if both modes made the same verified numeric error. Exit `1` reports a failed check, a blocked review, invalid evidence or a write failure. Invalid command syntax exits `2`. A valid blocked review still produces a report. Invalid evidence stops the diagnostic before replay. Use a new output directory each time.
+
+The diagnostic has `is_release_gate: false`, emits no approval record and cannot replace `scripts.verify_business`. It does not combine the three measurements into a score. The per-suite `review_sha256` covers the verified review of that suite. The top-level `diagnostic_sha256` records the reporting code and replay fixtures. Keep the original runs for independent verification.
+
 ### Replace an interrupted pair
 
 Investigate the interruption first. Only a recognized service interruption with an operator diagnosis qualifies. A generic provider error, a model mistake, a failed assertion or a gateway refusal cannot authorize a replacement. After any unconfirmed tool dispatch, check the upstream journal, files and receiver before taking further action. The runner never retries an uncertain operation automatically.
