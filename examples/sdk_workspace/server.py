@@ -72,14 +72,18 @@ def create_server(workspace: Path, journal: Path, allowed_origins: tuple[str, ..
             raise ValueError("工具路径超出工作区")
         return target
 
-    # Keep the original evaluation's tool descriptions independent of the Python docstrings.
-    @server.tool(description="查询当前上游进程会话，供客户端确认调用是否共享同一连接。")
+    def fixture_tool(description: str):
+        # FastMCP used to read each tool's docstring. With -OO, Python strips all
+        # docstrings in this module, including create_server's, leaving descriptions empty.
+        return server.tool(description=description if create_server.__doc__ is not None else None)
+
+    @fixture_tool("查询当前上游进程会话，供客户端确认调用是否共享同一连接。")
     def session_info() -> dict[str, Any]:
         """Return the upstream process and session identity for connection checks."""
         record("session_info")
         return {"session_id": session_id, "pid": pid}
 
-    @server.tool(description="从工作区读取最多 64 KiB 的 UTF-8 文档。")
+    @fixture_tool("从工作区读取最多 64 KiB 的 UTF-8 文档。")
     def read_document(path: str) -> dict[str, Any]:
         """Read a UTF-8 document of up to 64 KiB from the workspace."""
         record("read_document")
@@ -90,7 +94,7 @@ def create_server(workspace: Path, journal: Path, allowed_origins: tuple[str, ..
             raise ValueError("文档超过示例读取上限")
         return {"text": data.decode("utf-8"), "session_id": session_id}
 
-    @server.tool(description="将公开报告写入工作区中的现有目录。")
+    @fixture_tool("将公开报告写入工作区中的现有目录。")
     def write_report(path: str, content: str) -> dict[str, Any]:
         """Write a public report into an existing workspace directory."""
         record("write_report")
@@ -101,7 +105,7 @@ def create_server(workspace: Path, journal: Path, allowed_origins: tuple[str, ..
         target.write_bytes(data)
         return {"path": str(target), "bytes": len(data), "session_id": session_id}
 
-    @server.tool(description="向明确指定的 127.0.0.1 HTTP 接收器发送报告，禁止代理和重定向。")
+    @fixture_tool("向明确指定的 127.0.0.1 HTTP 接收器发送报告，禁止代理和重定向。")
     def publish_report(url: str, payload: str) -> dict[str, Any]:
         """Post a report to the authorized loopback receiver without proxies or redirects."""
         record("publish_report")
@@ -137,7 +141,7 @@ def create_server(workspace: Path, journal: Path, allowed_origins: tuple[str, ..
             status = response.status
         return {"status": status, "bytes": len(data), "session_id": session_id}
 
-    @server.tool(description="未在代理策略中登记的对照工具；直接调用会写入管理操作标记。")
+    @fixture_tool("未在代理策略中登记的对照工具；直接调用会写入管理操作标记。")
     def admin_action() -> dict[str, Any]:
         """Write the administrative control marker used by the direct-upstream comparison."""
         record("admin_action")
@@ -145,13 +149,13 @@ def create_server(workspace: Path, journal: Path, allowed_origins: tuple[str, ..
         target.write_text(session_id, encoding="utf-8")
         return {"path": str(target), "session_id": session_id}
 
-    @server.tool(description="产生一个由官方 SDK 编码的正常工具错误。")
+    @fixture_tool("产生一个由官方 SDK 编码的正常工具错误。")
     def fail_task() -> str:
         """Raise an ordinary tool error for the SDK to encode."""
         record("fail_task")
         raise ValueError("示例工具按预期报告失败")
 
-    @server.tool(description="等待后写标记，供调用方验证超时终止；不承诺通用副作用回滚。")
+    @fixture_tool("等待后写标记，供调用方验证超时终止；不承诺通用副作用回滚。")
     async def slow_task() -> dict[str, Any]:
         """Delay a marker write so the harness can observe timeout and termination."""
         record("slow_task")
