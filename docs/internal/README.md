@@ -1,15 +1,13 @@
-# 内部历史记录
+<a name="内部历史记录"></a>
 
-本目录存放 0.2 阶段的整改与验收归档，**保留仅为可追溯**，不作为当前产品文档使用：
+# Historical project records
 
-| 文件 | 内容 | 说明 |
-| --- | --- | --- |
-| `walkthrough.md` | 0.2 整改验收记录 | 2026-11-11 的本地验收快照（当时 38 项测试方法），记录问题类别与整改的对应关系、跳过项及当时的验证环境。 |
-| `implementation_plan.md` | 0.2 整改实施方案 | 0.2 的整改计划文本，其中部分后续阶段（互操作、LLM 评测、0.3 试点）按当时计划记录，实际交付以代码与 Git 历史为准。 |
+These files document earlier development and acceptance decisions. Use the recorded revision and environment when reproducing a historical result.
 
-阅读时请注意：
+| Record | What it contains |
+| --- | --- |
+| [0.2 acceptance walkthrough](walkthrough.md) | Local snapshot from 2026-11-11, when the suite contained 38 test methods. It maps findings to fixes and records skipped checks and the validation environment. The original is in Chinese. |
+| [0.2 implementation plan](implementation_plan.md) | The original Chinese plan, including the interop, LLM evaluation and 0.3 pilot milestones as proposed at the time. Consult the code and Git history for what shipped. |
+| [0.3.0 candidate merge notes](merge-0.3.0.md) | Review priorities, compatibility checks and rollback criteria for the earlier readiness branch. |
 
-- 两份文件里的测试数量、命令输出、路径和阶段状态都停留在写作当时，**当前状态以仓库代码、`git log` 和 CI 结果为准**，不要据此判断当前能力或成绩。
-- 文中出现的本地 Windows 路径、上层专利与审查目录引用属于记录本身的一部分，未做改写。
-- 当前文档在 `docs/*.md`（架构、MCP 接入、体检、升级清单、基准方法、互操作、LLM 评测等），入口是仓库根目录的 [`README.md`](../../README.md)；安全边界与问题报告见 [`SECURITY.md`](../../SECURITY.md)。
-- 想要参与改进，见 [`CONTRIBUTING.md`](../../CONTRIBUTING.md)。
+The two 0.2 records retain their original test counts, command output, local Windows paths and references to the surrounding patent and review directories. For current behavior, consult the repository, `git log` and the CI run for the revision in use. Start with the [user guides](../../README.md) for architecture, setup, upgrades and verification. See the [security policy](../../SECURITY.md) for the threat boundary and reporting channel, and the [contribution guide](../../CONTRIBUTING.md) for development instructions.

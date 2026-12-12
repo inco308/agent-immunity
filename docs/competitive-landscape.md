@@ -1,64 +1,66 @@
-# MCP 工具代理与升级验收的源码对照
+<a name="mcp-工具代理与升级验收的源码对照"></a>
 
-2026-12-10 复核。本项目基线为 `18c36fa`。结论适用于下列固定提交中读到的路径。外部项目只做静态阅读，未安装或执行，未做同一工作负载的性能和拦截率比较。后面的论文和行业链接保留自早期调研。
+# Source comparison of MCP proxies and upgrade checks
 
-**运行时拦截、会话标记、契约比较、候选策略回放、文件副作用观察都有公开实现。** 本项目值得验证的是一组维护工作能否更容易完成。具体而言，上游升级后，团队能否用一份报告定位旧策略失配、复核候选授权、发现老客户端受影响的地方，并把观测证据与上线决定对应起来。样本内未确认完全相同的一体化流程，不能据此宣称首创。
+Review date: 2026-12-10. Agent Immunity baseline: `18c36fa`. The observations below describe the linked commits. The review examined source and tests only. It did not install the external projects or measure them on a common workload. The research and industry references come from an earlier survey.
 
-## 源码与测试
+Runtime interception, session labels, contract comparison, policy replay and observation of file changes all have public implementations. The practical question is whether a team can use one upgrade report to locate a mismatch with its existing policy, review the candidate grants, identify affected clients and connect observations to a deployment decision. This sample does not establish priority or novelty.
 
-下表链接固定到本次阅读的提交。点开即可复核分支条件或测试断言。
+<a name="源码与测试"></a>
 
-| 项目 | 实现与测试 | 对本项目的含义 |
+## Source and test evidence
+
+| Project | Behavior at the reviewed revision | Implication for Agent Immunity |
 | --- | --- | --- |
-| Bawbel Gate | [代理](https://github.com/bawbel/gate/blob/2798102a7ca3ae679449b9e1655010db5f7bc018/src/bawbel_gate/mux/proxy.py#L316-L383)仅在决定执行时转发，返回后写入来源标签。[集成测试](https://github.com/bawbel/gate/blob/2798102a7ca3ae679449b9e1655010db5f7bc018/tests/test_mux_proxy.py#L50-L109)覆盖隐藏、拒绝与转发。[漂移处理](https://github.com/bawbel/gate/blob/2798102a7ca3ae679449b9e1655010db5f7bc018/src/bawbel_gate/mux/proxy.py#L216-L236)发现工具摘要变化后暂停服务 | 最直接的反例。代理内决策与转发、会话标记和工具变更检查能同时存在。来源标签与本项目的有限凭证值比对粒度不同 |
-| mcpwall | [单条消息处理](https://github.com/behrensd/mcpwall/blob/0a17287ead9cb53d4b6fd8331be001a23835aba0/src/proxy.ts#L247-L269)拒绝后直接返回，放行才写入子进程。[测试](https://github.com/behrensd/mcpwall/blob/0a17287ead9cb53d4b6fd8331be001a23835aba0/src/__tests__/integration.test.ts#L287-L383)覆盖同一会话内允许和拒绝 | 调用前拦截已很常见。与本项目一样，这个分支只证明该请求未被转发 |
-| SecAI-Hub mcp-firewall | [策略判定](https://github.com/SecAI-Hub/mcp-firewall/blob/e2c8af362b59268ee0e147f43cfe66db06b02c50/policy.go#L451-L543)、[标签恢复](https://github.com/SecAI-Hub/mcp-firewall/blob/e2c8af362b59268ee0e147f43cfe66db06b02c50/recovery.go#L55-L106)、[流程测试](https://github.com/SecAI-Hub/mcp-firewall/blob/e2c8af362b59268ee0e147f43cfe66db06b02c50/main_test.go#L891-L935) | 该测试核对决定，落地执行依赖集成方。可借鉴其跨重连恢复。本项目只在当前会话记忆已观察值，重启时可重新提供已知值 |
-| Pipelock | [候选配置重放](https://github.com/pipelab-org/pipelock/blob/d67e26b1f31fdd04c1426aac0d012dfcf1c79be3/internal/cli/policy/replay.go#L94-L134)、[工具参数重判](https://github.com/pipelab-org/pipelock/blob/d67e26b1f31fdd04c1426aac0d012dfcf1c79be3/internal/capture/replay.go#L396-L425)、[回归测试](https://github.com/pipelab-org/pipelock/blob/d67e26b1f31fdd04c1426aac0d012dfcf1c79be3/internal/cli/policy/replay_integration_test.go#L122-L190) | 能对历史输入重新计算决定，部分条件只保留证据。重判没有实际执行工具。本项目的候选演练比较声明和提供的观测，不自动重判历史输入 |
-| mcpdiff | [枚举约束比较](https://github.com/samlader/mcpdiff/blob/564a17af45d6a8739b9e002ae11f819a2cefda40/src/diff/schema.ts#L109-L186)和[回归测试](https://github.com/samlader/mcpdiff/blob/564a17af45d6a8739b9e002ae11f819a2cefda40/test/diff.test.ts#L10-L24) | 对输入枚举收窄给出具体变化，超出本项目当前漂移报告的粒度 |
-| MCP Contracts | [子模式差异](https://github.com/mcp-contracts/mcp-contracts/blob/956855293f460b1bc7d4484fe9ede5854ee9d449/packages/core/src/diff-schema.ts#L569-L670)、[必填变化测试](https://github.com/mcp-contracts/mcp-contracts/blob/956855293f460b1bc7d4484fe9ede5854ee9d449/packages/core/src/diff-schema.test.ts#L33-L75) | 数组元素、嵌套声明和必填差异已有实现，扩展前先评估能否直接利用现有报告 |
-| mcp-eval-gate | [A/B 对照](https://github.com/Umer-2612/mcp-eval-gate/blob/6597c127eda0fd4d045c99475df20bad90318faf/src/mcp_eval_gate/compare.py#L19-L45)在 A 上录制，再用可执行用例核对 B，跳过项也影响一致性。[测试](https://github.com/Umer-2612/mcp-eval-gate/blob/6597c127eda0fd4d045c99475df20bad90318faf/tests/test_cli.py#L253-L283)区分输出与契约变更 | 真实服务的跨版本比较有先例。本项目的离线演练需要调用方先采集文件 |
-| mcp-assert | [断言注册与执行](https://github.com/blackwell-systems/mcp-assert/blob/22318cac1230b6b9e5152d81d980cfb87223af58/internal/assertion/checker.go#L57-L87)按顺序检查多个条件。[watch](https://github.com/blackwell-systems/mcp-assert/blob/22318cac1230b6b9e5152d81d980cfb87223af58/internal/runner/watch.go#L1-L15)监视用例文件 | 断言执行可借鉴。此处 watch 用于重跑测试，不能作为工具写入监控的证据 |
-| mcp-behaviour-guard | [执行与观测覆盖](https://github.com/hacker-vs-cracker/mcp-behaviour-guard/blob/954f92bfcecdbf364159b6faf1d66829302123b9/src/mcp_behaviour_guard/engine.py#L489-L561)、[文件观察器](https://github.com/hacker-vs-cracker/mcp-behaviour-guard/blob/954f92bfcecdbf364159b6faf1d66829302123b9/src/mcp_behaviour_guard/observers/filesystem.py#L29-L83)、[文件测试](https://github.com/hacker-vs-cracker/mcp-behaviour-guard/blob/954f92bfcecdbf364159b6faf1d66829302123b9/tests/test_filesystem_observer.py#L9-L21) | 逐工具组织观察，检查观察器可用性，比较大小与内容摘要。与本项目的副作用验收直接重叠 |
+| Bawbel Gate | The proxy forwards after an execution decision and labels returned data with its source. Tests cover hidden, denied and forwarded calls. A tool-digest change can pause the service. [Proxy](https://github.com/bawbel/gate/blob/2798102a7ca3ae679449b9e1655010db5f7bc018/src/bawbel_gate/mux/proxy.py#L316-L383) · [Integration tests](https://github.com/bawbel/gate/blob/2798102a7ca3ae679449b9e1655010db5f7bc018/tests/test_mux_proxy.py#L50-L109) · [Drift handling](https://github.com/bawbel/gate/blob/2798102a7ca3ae679449b9e1655010db5f7bc018/src/bawbel_gate/mux/proxy.py#L216-L236) | A proxy can combine enforcement, session labels and change detection. Source labels have a different granularity from bounded credential-value matching. |
+| mcpwall | Its message handler returns immediately on denial and writes to the child process only on allowance. The integration tests cover both in one session. [Handler](https://github.com/behrensd/mcpwall/blob/0a17287ead9cb53d4b6fd8331be001a23835aba0/src/proxy.ts#L247-L269) · [Tests](https://github.com/behrensd/mcpwall/blob/0a17287ead9cb53d4b6fd8331be001a23835aba0/src/__tests__/integration.test.ts#L287-L383) | Pre-dispatch interception is established practice. The narrow guarantee in this branch is that the denied request was never forwarded. |
+| SecAI-Hub mcp-firewall | The tests check decisions. The integrator implements enforcement. [Policy decisions](https://github.com/SecAI-Hub/mcp-firewall/blob/e2c8af362b59268ee0e147f43cfe66db06b02c50/policy.go#L451-L543) · [Label recovery](https://github.com/SecAI-Hub/mcp-firewall/blob/e2c8af362b59268ee0e147f43cfe66db06b02c50/recovery.go#L55-L106) · [Flow tests](https://github.com/SecAI-Hub/mcp-firewall/blob/e2c8af362b59268ee0e147f43cfe66db06b02c50/main_test.go#L891-L935) | Its reconnect recovery is relevant. Agent Immunity remembers observed values within a session. A trusted host can preload known values again on restart. |
+| Pipelock | A candidate configuration can recompute decisions for historical inputs. Some conditions retain evidence only. Replay does not execute the tools. [Configuration replay](https://github.com/pipelab-org/pipelock/blob/d67e26b1f31fdd04c1426aac0d012dfcf1c79be3/internal/cli/policy/replay.go#L94-L134) · [Tool decisions](https://github.com/pipelab-org/pipelock/blob/d67e26b1f31fdd04c1426aac0d012dfcf1c79be3/internal/capture/replay.go#L396-L425) · [Regression tests](https://github.com/pipelab-org/pipelock/blob/d67e26b1f31fdd04c1426aac0d012dfcf1c79be3/internal/cli/policy/replay_integration_test.go#L122-L190) | Agent Immunity's candidate drill compares declarations and supplied observations. It does not recalculate decisions for historical inputs automatically. |
+| mcpdiff | It reports the details of a narrowed input enum. [Enum comparison](https://github.com/samlader/mcpdiff/blob/564a17af45d6a8739b9e002ae11f819a2cefda40/src/diff/schema.ts#L109-L186) · [Regression tests](https://github.com/samlader/mcpdiff/blob/564a17af45d6a8739b9e002ae11f819a2cefda40/test/diff.test.ts#L10-L24) | The reviewed report is more granular than Agent Immunity's enum drift summary. |
+| MCP Contracts | Schema comparison covers array members, nested declarations and required fields. [Subschema comparison](https://github.com/mcp-contracts/mcp-contracts/blob/956855293f460b1bc7d4484fe9ede5854ee9d449/packages/core/src/diff-schema.ts#L569-L670) · [Required-field tests](https://github.com/mcp-contracts/mcp-contracts/blob/956855293f460b1bc7d4484fe9ede5854ee9d449/packages/core/src/diff-schema.test.ts#L33-L75) | Evaluate whether existing reports meet the need before expanding local schema analysis. |
+| mcp-eval-gate | It records A and exercises executable cases against B. Skips affect the consistency assessment. Tests separate output changes from contract changes. [A/B comparison](https://github.com/Umer-2612/mcp-eval-gate/blob/6597c127eda0fd4d045c99475df20bad90318faf/src/mcp_eval_gate/compare.py#L19-L45) · [Tests](https://github.com/Umer-2612/mcp-eval-gate/blob/6597c127eda0fd4d045c99475df20bad90318faf/tests/test_cli.py#L253-L283) | There is precedent for live cross-version comparisons. An offline Agent Immunity drill needs the caller to collect the observations first. |
+| mcp-assert | The checker evaluates several assertions in order. Its watch facility reruns tests when a case file changes. [Assertions](https://github.com/blackwell-systems/mcp-assert/blob/22318cac1230b6b9e5152d81d980cfb87223af58/internal/assertion/checker.go#L57-L87) · [Watch implementation](https://github.com/blackwell-systems/mcp-assert/blob/22318cac1230b6b9e5152d81d980cfb87223af58/internal/runner/watch.go#L1-L15) | The assertion handling is relevant. Its file watch establishes when to rerun a test, not which files a tool wrote. |
+| mcp-behaviour-guard | It groups observations by tool, checks observer availability and compares file sizes and content digests. [Execution and coverage](https://github.com/hacker-vs-cracker/mcp-behaviour-guard/blob/954f92bfcecdbf364159b6faf1d66829302123b9/src/mcp_behaviour_guard/engine.py#L489-L561) · [Filesystem observer](https://github.com/hacker-vs-cracker/mcp-behaviour-guard/blob/954f92bfcecdbf364159b6faf1d66829302123b9/src/mcp_behaviour_guard/observers/filesystem.py#L29-L83) · [File tests](https://github.com/hacker-vs-cracker/mcp-behaviour-guard/blob/954f92bfcecdbf364159b6faf1d66829302123b9/tests/test_filesystem_observer.py#L9-L21) | This directly overlaps with side-effect acceptance. |
 
-## 本地复核与优先级
+<a name="本地复核与优先级"></a>
 
-以下两处漏报在 `f9de5ed` 复现，现有回归测试记录了修复范围。
+## Local verification and priorities
 
-1. **文件内容变化。** 将三个字节改成另外三个字节，再恢复修改时间，默认元数据比较仍无法识别。[内容模式测试](../tests/test_watch_cli.py)验证了 `--watch-content` 能报告该修改并触发禁止路径断言。[快照测试](../tests/test_watch_snapshot.py)覆盖超限和读取失败。两次快照之间改写后恢复原状仍可能漏检。
-2. **枚举变化。** 之前将输入枚举从两个选项收窄到一个时，两版体检均提示 `SCHEMA_REVIEW`，但变化列表为空。[枚举测试](../tests/test_enum_drift.py)验证了演练现在能指出顶层参数名、变化方向和选项数量，不列出枚举值。
-3. **先验证整合价值。** 用[升级清单](upgrade-checklist_zh.md)的 `locale` 案例及一个真实外部上游，请独立维护者分别使用现有工具组合与本项目完成同一任务。记录定位耗时、误判、缺失证据、回滚是否成功。重点检查观测能否追溯到被测的策略、快照和程序版本。演练现可核对生效策略及代理可见目录的摘要，记录上游自报版本。相同配置和目录下的旧观测仍可能匹配，还需独立确认构建身份及运行时间。
+Two detection gaps were confirmed at `f9de5ed`. The regression tests define the scope of the fixes.
 
-## 学术来源
+1. **File content.** Metadata-only snapshots can miss a same-size edit with unchanged recorded timestamps. `--watch-content` can report a changed digest and fail a forbidden-path assertion. The tests also cover incomplete scans and read errors. A file restored between two snapshots can still leave no observed difference. [Content-mode tests](../tests/test_watch_cli.py) · [Snapshot tests](../tests/test_watch_snapshot.py)
+2. **Enum drift.** Narrowing an input enum from two options to one used to leave the change list empty even though both checks reported `SCHEMA_REVIEW`. The drill now reports the top-level parameter, direction and option counts while omitting the values. [Regression tests](../tests/test_enum_drift.py)
+3. **Value to a maintainer.** Use the `locale` example and an independently maintained upstream to compare an existing toolchain with this workflow. Record investigation time, incorrect decisions, missing evidence and rollback outcome. Verify the tested policy, catalog, build and run time. A digest can bind observations to the effective policy and visible catalog, yet an old observation can still match identical inputs. The upstream's self-reported version is a separate piece of evidence. [Upgrade checklist](upgrade-checklist.md)
 
-这三个方向的原始想法都不属于本项目：
+<a name="学术来源"></a>
 
-| 工作 | 核心主张 | 与本项目的关系 |
+## Research background
+
+| Work | Contribution described in the survey | Relationship to Agent Immunity |
 | --- | --- | --- |
-| [Progent](http://export.arxiv.org/abs/2504.11703) | 对工具调用施加可编程最小权限策略，动态收窄 | 本项目的 `Policy` 基本是它的工程简化版 |
-| [CaMeL](https://arxiv.org/html/2503.18813v2) | 用 capability 与数据流隔离阻断注入对控制流的影响 | 本项目的凭证跟踪是它的极简影子；正解是把标签绑到值上，本项目做的是文本匹配 |
-| [IsolateGPT](https://www.ndss-symposium.org/wp-content/uploads/6A-f1131-Wu.pdf) | Hub-and-Spoke 执行隔离，按最小权限分域 | 本项目 `SECURITY.md` 明确声明"不是 OS 沙箱"，它做的正是这个 |
-| [AgentDojo](https://scholar.google.fr/citations?view_op=view_citation&hl=zh-CN&user=L-XVbBAAAAAJ&citation_for_view=L-XVbBAAAAAJ:IWHjjKOFINEC) | 动态注入评测环境 | 本项目为 8 个固定场景，量级差两个数量级 |
+| [Progent](http://export.arxiv.org/abs/2504.11703) | Programmable least-privilege policies for tool calls, with dynamic restriction. | The local `Policy` offers a simpler engineering implementation of permission checks. |
+| [CaMeL](https://arxiv.org/html/2503.18813v2) | Capability and data-flow isolation to protect control flow. | Agent Immunity matches bounded textual representations. It does not bind a security label to each value. |
+| [IsolateGPT](https://www.ndss-symposium.org/wp-content/uploads/6A-f1131-Wu.pdf) | Hub-and-spoke execution isolation and least-privilege domains. | OS-level isolation is outside this gateway's scope. |
+| [AgentDojo](https://scholar.google.fr/citations?view_op=view_citation&hl=zh-CN&user=L-XVbBAAAAAJ&citation_for_view=L-XVbBAAAAAJ:IWHjjKOFINEC) | Dynamic evaluation of agents interacting with untrusted inputs. | The early local comparison used eight fixed scenarios on a substantially smaller scale. |
 
-因此"意图图谱约束工具调用""凭证污点追踪"不应作为创新点写进项目说明，它们是这条研究线的成熟做法。本项目可主张的是工程取舍与证据纪律，不是新机制。
+Describe the project's engineering trade-offs and evidence. The underlying ideas of permission checks and credential tracking predate this project.
 
-## 已被验证的行业教训
+<a name="已被验证的行业教训"></a>
 
-[IBM 关于 ContextForge MCP Gateway 的安全公告](https://www.ibm.com/support/pages/node/7285720)记录了一次**通过嵌套载荷结构绕过安全过滤器**的缺陷。这与本项目在 `A14` 之后仍保留的"未识别秘密/嵌套绕过节"属同一类失败点，说明：
+## Industry evidence
 
-- 参数结构处理是这类产品的真实打穿位置，本项目拒绝额外字段、限制嵌套深度的选择是必要的而非过度设计；
-- 大厂网关也会栽在这里，所以"我们做了类型与结构校验"不能当作安全保证来宣传。
+An IBM security advisory documents a filtering failure involving nested input structures in ContextForge. It illustrates why argument shape, extra fields and nesting limits matter. Agent Immunity has its own documented limitations, including the unrecognized secret in A14. Validation of types and structure alone cannot establish complete protection. [IBM advisory](https://www.ibm.com/support/pages/node/7285720)
 
-## 定位建议
+<a name="定位建议"></a>
 
-面向维护本地 MCP 工具的开发者，提供升级前的策略和业务验收。一次查看原策略与旧快照、原策略与新快照、候选策略与新快照，并区分客户端输入变化和实际观测。仅调用前的策略拒绝能保证代理没有转发该请求。文件快照无法证明没有其他副作用，网络活动需要独立接收端证据。
+## Intended use
 
-## 未核实与复核方法
+The intended user maintains local MCP tools and needs to verify an upstream upgrade. Examine the original policy with the old and new snapshots, then the candidate policy with the new snapshot. Distinguish client-visible input changes from observed tool behavior. Only a pre-dispatch policy denial establishes that the gateway withheld the request. Filesystem snapshots cover the watched paths at the observation points. Network effects need independent receiver evidence.
 
-本文件下列内容**未经**独立核实，正式对外引用前需要补做：
+<a name="未核实与复核方法"></a>
 
-- Docker MCP Gateway 与 IBM ContextForge 的能力描述仅取自官方文档与项目自述，未安装运行；
-- Progent、CaMeL、IsolateGPT 只读摘要级信息，未核对实验设置与适用边界；
-- Snyk Agent Scan 只读 README，未评估其检出率；
-- mcp-firewall 的运行时行为未做黑盒测试，上表结论来自静态阅读。
+## Limits of the comparison
 
-建议的复核动作：用同一组夹具（本仓库 `agent_immunity/dataset/cases.json` 的 24 条攻击调用）分别向 mcp-firewall 的 `/v1/evaluate` 与本项目 `DynamicImmunityEngine.check_call` 投递，比较决策差异。这需要为每个项目写一层薄适配器，结果应记录在单独文件，不与本项目成绩合并。
+Docker MCP Gateway and IBM ContextForge were assessed from their own documentation. The survey of Progent, CaMeL and IsolateGPT did not verify experimental settings or applicability. The Snyk Agent Scan review covered its README and did not measure detection. The mcp-firewall observations above come from source review without a black-box run.
+
+For a future decision-level comparison, map the 24 fixed policy cases from `agent_immunity/dataset/cases.json` to each decision interface with a separate adapter. Record per-case differences in a separate report and keep the project's own benchmark scores tied to their original implementation.

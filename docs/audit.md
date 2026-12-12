@@ -1,68 +1,79 @@
-# 判定审计
+<a name="判定审计"></a>
 
-代理可以可选地把每次判定追加写入本地 JSONL：
+# Decision audit log
+
+Enable the optional JSONL log when you need a local record of gateway decisions.
 
 ```text
 agent-immunity --policy policy.json --audit artifacts/audit.jsonl -- python upstream.py
 ```
 
-默认关闭。启用后，`--audit-max-bytes`（默认 8 MiB）与 `--audit-max-records`（默认 100000）限制文件增长。
+Auditing defaults to off. When enabled, `--audit-max-bytes` (8 MiB by default) and `--audit-max-records` (100000 by default) bound file growth.
 
-## 记录什么
+<a name="记录什么"></a>
 
-每行一个 JSON 对象，字段固定：
+## Record format
+
+Each line is one JSON object.
 
 ```json
 {"v": 1, "seq": 1, "ts": 1795617565.479583, "event": "completion",
  "tool": "python_version", "code": "COMPLETED", "completed": true}
 ```
 
-| 字段 | 含义 |
+| Field | Meaning |
 | --- | --- |
-| `v` | 记录格式版本，当前为 1 |
-| `seq` | 序号，重启后从文件尾续接 |
-| `ts` | Unix 时间戳 |
-| `event` | `decision`（拒绝）、`completion`（完成）、`abort`（中止） |
-| `tool` | 策略登记的工具名；未登记的工具记为 `<unregistered>` |
-| `code` | 固定诊断码，例如 `ALLOW`、`UNKNOWN_TOOL`、`SENSITIVE_FLOW`、`TOOL_ERROR` |
-| `completed` | 该工具调用是否成功完成 |
+| `v` | Record format version, currently 1. |
+| `seq` | Sequence number. The writer resumes from a valid sequence at the end of the file. If it cannot recover that value, the next record starts at 1. |
+| `ts` | Unix timestamp. |
+| `event` | `decision` for a denial, `completion` when the tool returns, or `abort` for an interrupted call. |
+| `tool` | Registered tool name, or `<unregistered>` for a tool absent from the policy. |
+| `code` | Diagnostic code, such as `UNKNOWN_TOOL`, `SENSITIVE_FLOW` or `TOOL_ERROR`. See the event type for the phase. |
+| `completed` | Whether the tool call completed successfully. |
 
-**不记录**：工具参数、工具返回值、用户目标、策略里的路径与 origin、上游 stderr。字段是白名单，多余内容不会被写进去。凭证候选本身也不会落盘——被 `SENSITIVE_FLOW` 拒绝的调用只留诊断码。
+The writer allows only these fields. It omits arguments, results, user goals, configured paths and origins, upstream stderr and matched credential values. A `SENSITIVE_FLOW` record identifies the reason for the denial without storing the value that triggered it.
 
-## 写不进去时怎么办
+<a name="写不进去时怎么办"></a>
 
-按失败关闭处理：
+## Write failures
 
-| 情况 | 行为 |
+| Failure | Gateway behavior |
 | --- | --- |
-| 启动时打不开文件（目录不存在、无权限） | 拒绝启动，退出码 2，并说明原因 |
-| 运行中写入失败（磁盘满、句柄失效） | 拒绝该次调用（`AUDIT_UNAVAILABLE`）并结束会话；后续调用返回 `SESSION_CLOSED` |
-| 达到大小或条数上限 | 同上 |
+| The gateway cannot open the file at startup, for example because the directory is missing or inaccessible. | Startup stops with exit code `2` and a diagnostic. |
+| A write fails while recording a pre-dispatch denial or a normal completion. | The gateway reports `AUDIT_UNAVAILABLE` and closes the session. A subsequent engine call receives `SESSION_CLOSED`. |
+| A write fails while recording cleanup after an abort or an untrackable result. | The engine closes the session and preserves the original failure outcome. |
+| The file reaches its byte or record limit. | The same failure handling applies. |
 
-理由：日志出现缺口之后，事后核对就无法区分"没发生"与"没记下来"。如果更希望"审计失败也不要中断业务"，就不要开启这个选项——目前没有降级模式。
+An audit failure before dispatch prevents the call from reaching the upstream. An audit failure at completion can follow an operation that already took effect. Check its actual status before retrying. The gateway closes the session once a gap in the record would make later decisions ambiguous. Operators who need the gateway to continue through a log outage can leave auditing disabled.
 
-## 边界（不要当成合规审计）
+<a name="边界不要当成合规审计"></a>
 
-- **不防篡改**：没有哈希链、没有签名、没有远程汇聚。能写文件的人也能改日志。
-- **不保证不丢**：每行只 `flush`、不 `fsync`，掉电或强杀可能丢尾部若干行。
-- **不是完整取证**：只记判定，不记参数与结果。要还原"它到底写了什么文件"，需要另配宿主侧日志或文件系统审计。
-- **单进程单文件**：不做并发写入协调，不支持多实例共用同一文件。
-- **不覆盖上游自身行为**：上游在被调用内部执行的读写、联网不在判定日志范围内。
+## Evidence limits
 
-需要链式审计与决策回执的场景，应选择专门做决策服务的实现——对照见[定位重合的项目与产品](competitive-landscape.md)。
+- Anyone with write access can modify the file. The log has no hash chain, signature or remote collector.
+- The writer flushes each line. Power loss or forced termination can lose recent records because the writer does not call `fsync`.
+- To identify the exact file or data a tool wrote, use host or filesystem auditing. Gateway records describe decisions.
+- Give each gateway process its own file. Multiple writers have no coordination.
+- Reads, writes and network activity inside an upstream tool require separate observation.
 
-## 与内存事件的关系
+For implementations with chained auditing and decision receipts, see the [comparison of related projects](competitive-landscape.md).
 
-引擎内部本来就有有界内存事件队列（`policy.max_events`），用于运行期自检。审计是同一批字段的持久化副本，不改变任何判定逻辑：开启审计不会放行或拒绝任何原本不会被放行或拒绝的调用，唯一影响是审计不可用时的失败关闭。
+<a name="与内存事件的关系"></a>
 
-## 核对方法
+## Relationship to in-memory events
 
-```text
-# 某次会话里被拒绝了哪些调用、以什么码
+The engine keeps a bounded in-memory queue for runtime inspection (`policy.max_events`). The file persists the corresponding decision events. Logging leaves ordinary policy decisions unchanged while the writer is available.
+
+<a name="核对方法"></a>
+
+## Inspect the log
+
+```sh
+# Look up pre-dispatch denials.
 grep '"event": "decision"' artifacts/audit.jsonl
 
-# 出现过的诊断码分布
-python -c "import json,sys,collections; print(collections.Counter(json.loads(l)['code'] for l in open('artifacts/audit.jsonl')))"
+# Count each diagnostic code.
+python -c "import collections,json; print(collections.Counter(json.loads(line)['code'] for line in open('artifacts/audit.jsonl', encoding='utf-8')))"
 ```
 
-日志里没有参数值，所以它能回答"谁被拒、为什么拒"，不能回答"它想写哪个文件"。后者需要你去核对上游或宿主的日志，或用 `agent-immunity-probe --watch` 做会话前后的文件快照，见[升级前验收清单](upgrade-checklist_zh.md)第 7 步。
+Use the tool label and code to identify the recorded decision. The log omits request IDs, session IDs and arguments, so identical calls can produce indistinguishable entries. To investigate a particular write, use host or upstream records with request-level correlation, or use `agent-immunity-probe --watch` to compare directory snapshots. See [step 7 of the upgrade checklist](upgrade-checklist.md#7-verify-side-effects).

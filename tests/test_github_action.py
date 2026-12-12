@@ -1,7 +1,7 @@
-"""action.yml 的导入隔离、step summary 转义和基线模式的失败阈值。
+"""Verify import isolation, Markdown summary escaping and the baseline failure threshold in action.yml.
 
-composite action 的步骤不会被仓库自己的 CI 执行，所以这里把脚本原样抽出来运行：
-summary 那段是 heredoc 里的 Python，gate 那段是 bash（宿主没有可用的 bash 时跳过）。
+The repository's CI tests the composite action by extracting its scripts verbatim.
+The summary uses a Python heredoc. The gate tests use Bash when it is available.
 """
 
 import contextlib
@@ -27,7 +27,7 @@ CHECK = "Check policy against upstream catalog"
 
 
 def runner_bash():
-    # Windows 的 bash.exe 可能是 WSL 启动器，优先使用能访问宿主路径的 Git Bash。
+    # Prefer Git Bash on Windows so the shell can access host paths directly.
     if os.name == "nt" and (git := shutil.which("git")):
         bash = Path(git).parents[1] / "bin/bash.exe"
         if bash.is_file():
@@ -40,7 +40,7 @@ RUNNER = [BASH, "--noprofile", "--norc", "-e", "-o", "pipefail", "-c"]
 
 
 def summary_source():
-    """heredoc 里的 Python；YAML 块标量会去掉缩进，这里用 dedent 还原。"""
+    """Remove the YAML indentation to recover the Python heredoc as the runner sees it."""
     text = ACTION.read_text(encoding="utf-8")
     body = text.split("<<'PY'", 1)[1].split("\n", 1)[1]
     return textwrap.dedent(body.split("\n        PY\n", 1)[0])
@@ -53,7 +53,7 @@ def step_script(name):
 
 
 def unescaped_specials(line):
-    """行内没有被反斜杠转义的 Markdown 特殊字符；竖线由 unescaped_pipes 单独核对。"""
+    """Find unescaped Markdown punctuation in a line. Table delimiters are checked separately."""
     return re.findall(r"(?<!\\)[\[\]()`!<>]", line)
 
 
@@ -86,17 +86,17 @@ class StepSummaryTests(unittest.TestCase):
                           "field": "f", "message": "m"}],
         })
         rows = [line for line in output.splitlines() if line.startswith("| ")]
-        # 换行不能冲出表格行：表头、分隔行与一条数据行。
+        # Newlines in the data must leave only the header, separator and one data row.
         self.assertEqual(len(rows), 3)
         for row in rows:
-            # 八个列：行首行尾各一个竖线，加七个分隔符。
+            # Eight columns need seven separators and two outer pipes.
             self.assertEqual(unescaped_pipes(row), 9, row)
         self.assertIn("https", rows[2])
         self.assertIn("x row", rows[2])
         for row in rows:
             self.assertEqual(unescaped_specials(row), [], row)
-        # 不可信文本不能打开代码跨度：GFM 在代码跨度内不处理反斜杠转义，
-        # 因此全文不能出现未转义的反引号。
+        # A backtick in untrusted text must stay escaped because GFM stops interpreting
+        # backslash escapes inside code spans.
         self.assertEqual(re.findall(r"(?<!\\)`", output), [])
 
     def test_hostile_threshold_cannot_break_out_of_an_inline_slot(self):
@@ -111,6 +111,7 @@ class StepSummaryTests(unittest.TestCase):
         self.assertEqual(unescaped_pipes(line), 0, line)
 
     def test_baseline_comparison_and_capabilities_are_visible(self):
+        # An older report can contain a Chinese scope note alongside stable field names.
         output = self.render({
             "schema_version": 1, "scope": "policy", "status": "review", "registered_tools": 1,
             "hidden_tools": None,
@@ -127,8 +128,8 @@ class StepSummaryTests(unittest.TestCase):
         self.assertIn("Not compared:", output)
         self.assertIn("untrusted", output)
         self.assertIn("never", output)
-        # 只报条数的诊断必须在摘要里给出条数与策略角色，否则读者看不到报告里已有的信息。
-        # 诊断码里的下划线会被转义，因此按不含标点的片段定位这一行。
+        # Keep the count and policy role from the report visible in the summary.
+        # Find the row using a fragment without underscores, which Markdown escapes.
         row = next(line for line in output.splitlines() if "EXEC" in line)
         self.assertIn("Count", output)
         self.assertIn("| 2 |", row)
@@ -146,13 +147,13 @@ class StepSummaryTests(unittest.TestCase):
 
 class CheckStepTests(unittest.TestCase):
     def test_all_python_commands_use_isolated_mode(self):
-        # 安装探测、两种安装来源、CLI、报告读取和摘要均在调用方的目录下启动。
+        # The backend probe, both install modes, CLI, report parser and summary start in the caller's directory.
         for step in ("Install agent-immunity", CHECK, "Write step summary"):
             commands = re.findall(r"\bpython ([-\w]+)", step_script(step))
             self.assertTrue(commands, step)
             self.assertEqual(set(commands), {"-I"}, step)
 
-    @unittest.skipUnless(BASH, "需要 bash 执行 action 步骤")
+    @unittest.skipUnless(BASH, "Bash is required to run the action steps")
     def test_untrusted_checkout_cannot_replace_checker_or_json(self):
         with temporary_directory() as root:
             work = Path(root) / "untrusted"
@@ -160,9 +161,9 @@ class CheckStepTests(unittest.TestCase):
             probe = subprocess.run([*RUNNER, "test -x " + shlex.quote(Path(sys.executable).as_posix())],
                                    cwd=work, capture_output=True, check=False)
             if probe.returncode != 0:
-                self.skipTest("当前 bash 无法访问测试目录")
+                self.skipTest("The current Bash cannot access the test directory")
 
-            # 将真实代码放进独立解释器的安装目录，无需联网或预装本项目。
+            # Use a copy of the package in an isolated interpreter without an index or an existing installation.
             env = Path(root) / "env"
             venv.create(env, with_pip=False)
             python = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -184,7 +185,7 @@ class CheckStepTests(unittest.TestCase):
             (work / "new.json").write_text(json.dumps(policy), encoding="utf-8")
             script = f'python() {{ {shlex.quote(python.as_posix())} "$@"; }}\n' + step_script(CHECK)
             script += '\nexport AI_REPORT="$report" AI_MODE="$mode"\n' + step_script("Write step summary")
-            # GitHub 显式 shell: bash 会启用 -e。非零诊断也必须先写报告和输出，再交给门禁。
+            # GitHub invokes Bash with -e. A nonzero diagnostic must still write the report and outputs before the gate runs.
             for candidate, status, code in [("new.json", "review", 2), ("missing.json", "error", 1),
                                             ("old.json", "pass", 0)]:
                 with self.subTest(status=status):
@@ -214,7 +215,7 @@ class CheckStepTests(unittest.TestCase):
         self.assertIn('--baseline "$AI_BASELINE"', script)
 
 
-@unittest.skipUnless(BASH, "需要 bash 才能执行 action 的 gate 步骤")
+@unittest.skipUnless(BASH, "Bash is required to run the action gate")
 class FailOnGateTests(unittest.TestCase):
     def setUp(self):
         self.temporary = temporary_directory()
@@ -224,20 +225,20 @@ class FailOnGateTests(unittest.TestCase):
         probe = subprocess.run([*RUNNER, f"test -s {shlex.quote(str(self.report))}"],
                                check=False, capture_output=True)
         if probe.returncode != 0:
-            self.skipTest("当前 bash 看不到宿主临时目录（可能是 WSL）")
+            self.skipTest("The current Bash cannot access the host temporary directory")
 
     def gate(self, **overrides):
         values = {"AI_MODE": "policy", "AI_STATUS": "pass", "AI_CLI_EXIT": "0",
                   "AI_FAIL_ON": "error", "AI_BASELINE_FAIL_ON": "review",
                   "AI_REPORT": str(self.report)}
         values.update({key: str(value) for key, value in overrides.items()})
-        # 不依赖宿主 bash 是否继承 Windows 环境变量，直接在脚本前导出。
+        # Export the test values explicitly for shells that do not inherit the Windows environment.
         exports = "".join(f"export {key}={shlex.quote(value)}\n" for key, value in values.items())
         return subprocess.run([*RUNNER, exports + step_script(GATE)], check=False,
                               capture_output=True, text=True, encoding="utf-8", errors="replace")
 
     def test_loosened_policy_fails_the_job_by_default_in_baseline_mode(self):
-        # 比较诊断全是 review 严重度；沿用 fail-on: error 会让放宽的授权永远不阻断。
+        # Comparison findings have review severity, so the baseline threshold must catch a widened grant.
         result = self.gate(AI_MODE="baseline", AI_STATUS="review")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("status review", result.stdout)

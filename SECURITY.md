@@ -1,43 +1,53 @@
-# 安全边界与问题报告
+<a name="安全边界与问题报告"></a>
 
-Agent Immunity 0.3.0 是实验性软件（开发者预览，不是生产版本）。它对经过代理的工具调用执行显式本地策略，并检测部分已知凭证表示。使用前需要理解以下威胁模型。
+# Security boundaries and private reporting
 
-## 受信部分
+Agent Immunity 0.3.0 is an experimental developer preview. For tool calls sent through its proxy, it enforces an explicit local policy and checks a bounded set of credential representations.
 
-代理进程、Python 运行环境、本地策略、上游可执行程序及其配置必须受信。维护者需要准确登记每个工具的全部能力和实际参数通道；把具有执行或联网行为的工具误标成 `compute` 会留下绕过路径。
+<a name="受信部分"></a>
 
-策略与程序文件应放在工具不可写的位置。只读加载到内存的策略不能保护磁盘上的下一次启动配置。上游继承宿主环境和账户权限；不得把启动代理理解为自动去除凭证、限制文件访问或隔离子进程。
+## Trusted components
 
-客户端应将需要保护的调用全部交给代理。直接调用上游、使用另一条 MCP 连接或在客户端自身执行命令，均不受本项目检查。
+Trust the proxy, Python runtime, local policy, upstream executable and upstream configuration. Declare every capability and argument channel the tool actually uses. A tool classified solely as `compute` receives none of the checks that require `execute` or `network`.
 
-## 覆盖的行为
+Store policy and executable files outside tool-writable locations. The in-memory policy applies to one session. The next launch reads from disk. Upstreams inherit host account permissions and the host environment by default. Limit credentials, filesystem access and process privileges at the host.
 
-对于经过代理、正确声明能力的调用，检查器在转发前验证工具登记、参数形状、配置的路径与网络目标，以及执行参数白名单。网络、写入和执行工具还会检查有限凭证表示。调用前被策略拒绝的请求不会转发。`RESULT_REJECTED` 与完成阶段的 `AUDIT_UNAVAILABLE` 发生在上游返回后，操作可能已经生效。若无法确认失败阶段，先核对实际状态，勿自动重试。详见[运行时排障](docs/troubleshooting_zh.md)。
+Route protected calls through the proxy. Direct upstream connections, other MCP sessions and actions performed by the client itself are outside its enforcement.
 
-结果来源不可信和包含敏感内容分别记录。状态只在工具成功返回后提交；上游协议错误、超时及无法完成结果跟踪等情况关闭会话，避免沿用不完整状态继续执行。
+<a name="覆盖的行为"></a>
 
-## 已知不覆盖的行为
+## What the proxy enforces
 
-- 不提供内核拦截、容器、微虚拟机、进程内存隔离或恶意上游沙箱。上游启动时或处理合法请求时自行产生的副作用不经过参数检查。
-- 不证明工具描述、结果或模型上下文不存在提示注入。描述可能保留上游文本，结果也会交给客户端；来源标签不会自动禁止所有后续操作。
-- 不隐藏正常工具结果中的凭证。客户端仍可看到原结果；客户端向模型服务、聊天输出或代理之外的连接传输这些内容，不受后续工具参数检查约束。
-- 不进行任意程序数据流或模型语义污点追踪。比较前会做 NFKC 归一化、删除不可见字符与空白、统一大小写，并做至多两层的有限解码；已知凭证的比对变体包括明文、百分号、Base64（含 URL-safe 与去填充）、十六进制、zlib 加 Base64、二次 Base64、ROT13、字符码数组与逆序，参数值还会成对双向拼接后比对（最多 16 个值）。解码上界按窗口计（64 KiB 窗口、重叠 32 KiB，补试起始对齐），填充长度不会关掉任何解码层；解压输出超过窗口的压缩载荷按失败关闭拒绝。逐条覆盖范围见[基准方法](docs/benchmark_guide.md#覆盖的凭证表示)。加密、密钥派生的替换密码、拆到三个及以上字段且顺序被打乱、数字或非字符串字段、以及从未被识别为凭证的秘密仍可能漏检；赋值文本及与凭证偶然相同的文本可能误报。
-- 新候选中的完整 `[REDACTED]`、`[MASKED]`、`[FILTERED]`、`[REMOVED]` 及对应尖括号值按保留脱敏标记处理（首尾空白和大小写折叠）。既有凭证匹配仍执行，混合真实值不获得豁免；若真实秘密恰与保留标记完全相同，仅凭文本不能区分，不能据此宣称任意凭证识别能力都不受影响。
-- 只检查配置的顶层路径/URL 字段；其他字符串字段是否也会触发文件或网络行为，必须由受信上游及策略维护者保证。
-- 路径解析检查不消除符号链接更换、硬链接和其他检查后使用竞态。origin 白名单不约束 DNS 解析 IP、网络代理、HTTP 跳转或上游附带的其他请求。
-- 不保证取消、超时或进程终止能回滚已发生的读写、执行与外发；不保证回收任意后代进程。重新执行有副作用的调用前需要核查状态。已入队的 `tools/call` 在会话因此终止时会在错误里带上 `data.agent_immunity = {"outcome": "unknown", "automatic_retry": false}`，标记"结果未知、勿自动重试"；权限拒绝与入队前的错误不带该标记，客户端自身断线时也可能收不到错误消息，因此**缺少标记不能作为安全重试的依据**。[工具调用结果未知](docs/mcp_integration_zh.md#工具调用结果未知)
-- 可选地把判定追加写入本地 JSONL（`--audit`），只含时间、序号、工具名、诊断码与成功标志，不含参数、返回值或用户目标。这**不是**防篡改审计：没有哈希链、签名或远程汇聚，能改文件的人也能改日志；每行只 flush 不 fsync，掉电可能丢尾部。写入失败或超过容量上限时按失败关闭处理（拒绝该调用并结束会话）。审计路径不得经过任何工具可写根目录（字面路径与解析后的真实路径都判包含性，并沿链接逐层回溯），否则工具可以把审计文件重定向到别处；这只挡住"策略声明了写能力的工具"，挡不住能写策略文件本身的攻击者。不提供安全内存擦除：上游 stderr 被排空并丢弃，凭证集合只存于当前会话内存，退出清理不能作为内存擦除证明。
-- 不提供多租户隔离、跨会话凭证跟踪或拒绝服务防护保证。帧、队列、凭证和事件上限仅用于控制部分资源消耗。
-- 客户端输出按整帧限时（`--output-timeout`，默认 5 秒）：写线程独占输出流，事件循环不阻塞在写出上。客户端停读超过该时限即视为输出通道失效，代理结束会话并回收上游，不再尝试写错误帧。这只保证代理自己不被卡死，不保证客户端已收到此前发出的帧；下游进程、子进程与网络代理仍可能持有副本。
+Before forwarding, the proxy validates tool registration, argument shape, declared paths and network origins, and exact execution allowlists. For `network`, `write` and `execute`, it also checks supported credential representations. A pre-dispatch refusal prevents that call from reaching the upstream. `RESULT_REJECTED` and a completion-stage `AUDIT_UNAVAILABLE` occur after the operation may already have taken effect. If the stage is unclear, verify the actual state before retrying. [Runtime troubleshooting](docs/troubleshooting.md)
 
-需要上述更强边界时，应在宿主、受信工具实现及独立隔离层实施，并分别验证，不能用本仓库测试结果替代。
+Untrusted origin and sensitive content are tracked separately. The gateway commits a state transition only after a successful tool result. Protocol errors, timeouts or failure to track a result close the session to avoid relying on incomplete state.
 
-本地文件工具有一个 Linux/amd64 Docker 部署参考。它在同一运行容器中核对文件挂载、非 root 身份、有效 capabilities 和网络接口，并通过 MCP 验证允许与拒绝。这是上游工具的部署样例，不改变上面任何一条边界。[部署范围与复现步骤](docs/container-deployment.md)
+<a name="已知不覆盖的行为"></a>
 
-## 报告问题
+## Limits of protection
 
-请准备最小复现、提交版本、Python/操作系统版本、相关策略片段、预期行为和实际行为。只使用虚构凭证、临时目录及本地测试服务，不要上传真实令牌或用户数据。
+- The proxy provides no kernel interception, container, microVM, process-memory isolation or sandbox for malicious upstreams. Side effects produced by an upstream at startup or within an allowed call are outside argument inspection.
+- Tool descriptions and responses can contain untrusted instructions. The client receives these materials. A provenance tag alone does not prohibit later actions or certify model context.
+- Normal tool results can expose credentials to the client. Model-provider requests, chat output and other connections outside the proxy are outside the subsequent tool-argument checks.
+- Credential matching uses raw values, Unicode normalization and a finite set of representations. It scans at most two decoding layers and supports pairwise checks of up to 16 parameter values. Text windows contain 65536 characters with 32768-character overlap. Compressed data that exceeds the inspection limit is refused. Arbitrary transformations, encryption, non-string secrets, general multipart reconstruction and secrets without a recognized source are outside the guarantee. Ordinary text can also produce false positives. [Measured credential coverage](docs/benchmark_guide.md#credential-representations-covered)
+- Complete `[REDACTED]`, `[MASKED]`, `[FILTERED]` and `[REMOVED]` values and their angle-bracket equivalents are reserved when acquiring new candidates, after trimming and case folding. Existing credentials and other values are still checked. Text alone cannot distinguish a real secret identical to a reserved marker.
+- Path and URL checks cover declared top-level fields. The maintainer and trusted upstream must account for any other parameter that causes filesystem or network activity.
+- Canonical path checks cannot eliminate hard-link ambiguity, link replacement or other races after validation. An origin allowlist does not constrain resolved IP addresses, proxies, redirects or additional requests made by the upstream.
+- Termination, cancellation and timeout cannot guarantee rollback or cleanup of descendants. When a queued `tools/call` loses its result, the error carries `data.agent_immunity = {"outcome": "unknown", "automatic_retry": false}`. Policy refusals and errors before queuing omit that marker. A disconnected client may receive no error at all. **A missing marker does not establish that a retry is safe.** [Unknown tool outcomes](docs/mcp_integration.md#when-a-tool-call-outcome-is-unknown)
+- Optional `--audit` JSONL records contain timestamps, sequence numbers, tool identifiers, decision codes and completion flags. They exclude arguments, results and user goals. The log has no signature, hash chain or remote collector. Writes are flushed without `fsync`, so power loss can lose the tail. Audit write or capacity failure closes the session. The configured path, its resolved target and its link chain must remain outside tool-writable roots. These checks assume a protected policy file. Upstream stderr is drained and discarded. Releasing in-memory credentials at session close does not guarantee physical erasure.
+- The package does not provide multi-tenant isolation, cross-session credential tracking or a denial-of-service guarantee. Frame, queue, credential and event limits bound selected resources.
+- `--output-timeout` limits delivery of one whole client frame, by default to 5 seconds. A dedicated writer owns the output stream. If the client stops reading, the proxy ends the session, reaps its direct upstream and stops sending error frames. Successful writing does not prove the client received the frame or that intermediaries retain no copies.
 
-仓库已开启 GitHub **Private vulnerability reporting**。请通过仓库 [Security 页面](https://github.com/inco308/agent-immunity/security)的 **Report a vulnerability** 私下提交，**不要在公开 issue、PR 或讨论中贴出可利用细节**——公开 tracker 上的可利用绕过会被直接复制利用。
+Enforce stronger requirements at the host, in the trusted tool implementation or at an independently validated isolation layer.
 
-响应为 best-effort，不是 SLA：本项目由单一维护者维护，没有值班轮值。目标是 7 天内确认收到、确认可复现后 30 天内给出修复计划或缓解建议；无法在上述时间内响应时会在私密报告线程里说明。
+The Linux/amd64 Docker reference deployment checks filesystem mounts, non-root identity, effective capabilities, network interfaces and MCP permission decisions inside the same running container. Its results apply to that deployment. [Container scope and verification](docs/container-deployment.md)
+
+<a name="报告问题"></a>
+
+## Report a vulnerability
+
+Include the affected commit, Python and OS versions, a minimal example, relevant redacted policy fields, and expected and actual behavior. Use fictional credentials, temporary directories and local test services. Omit real tokens and user data.
+
+Use **Report a vulnerability** on the repository's [Security page](https://github.com/inco308/agent-immunity/security). GitHub private vulnerability reporting is enabled. Keep sensitive details in the private report rather than public issues, pull requests or discussions.
+
+One maintainer handles reports, without an on-call rotation. The best-effort targets are acknowledgement within 7 days and a fix plan or mitigation within 30 days of confirming the issue. If either target cannot be met, the maintainer will update the private thread.

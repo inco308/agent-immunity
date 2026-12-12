@@ -1,32 +1,42 @@
-# 0.3.0 候选分支合并说明
+<a name="030-候选分支合并说明"></a>
 
-建议标题为「增加 MCP 上游升级验收，完善本地代理接入和发布检查」。
+# 0.3.0 readiness branch merge notes
 
-审阅分支为 `release/0.3.0-readiness`，目标为 `main`。2026-12-10 核对时，远端主线指向 `84795e5d02eda0e22e88011cc39c8d519a06e967`。提交审阅时重新核对基线和实际差异，避免把其他分支的发行状态说明带入候选版。
+The suggested PR title was “Add MCP upstream upgrade checks and improve local proxy setup and release verification.”
 
-## 变更目的
+The review compared `release/0.3.0-readiness` with `main`. On 2026-12-10 the remote baseline was `84795e5d02eda0e22e88011cc39c8d519a06e967`. For any subsequent review, verify both revisions and the actual diff before carrying release status forward.
 
-上游的输入目录可以保持不变，返回字段却已经改变。现在维护者能用同一份调用清单比较两个受信版本，先检查策略，再核对实际返回、代理判定和指定目录的文件变化。旧的独立采集与离线演练命令仍可使用。
+<a name="变更目的"></a>
 
-## 建议审阅顺序
+## Purpose
 
-| 重点 | 看哪些文件 | 验收条件 |
+An upstream can change its results while its input catalog remains identical. Maintainers can use one manifest to compare two trusted versions, check a policy and then compare observed results, gateway decisions and changes in named directories. The separate capture and offline drill commands remain available.
+
+<a name="建议审阅顺序"></a>
+
+## Suggested review order
+
+| Area | Review | Acceptance criterion |
 | --- | --- | --- |
-| 实际执行和重试风险 | [升级入口](../../agent_immunity/upgrade.py)、[演练](../../agent_immunity/drill.py) | 目录体检出错时不发业务请求。部分执行失败后不自动重试。两版均执行失败不能因结果相同而通过 |
-| 证据可信范围 | [采集](../../agent_immunity/probe.py)、[证据核对](../../agent_immunity/evidence.py)、[双入口回归](../../tests/test_upgrade_cli.py) | 在相同观测上核对离线严格验收与一键升级：两侧快照完整且其他检查通过时退出 0；任一侧截断时退出 1 并标明旧观测或新观测。禁止路径断言只检查新版。来源摘要不能证明上游安装包身份和观测时间 |
-| 代理行为与兼容性 | [接入说明](../mcp_integration.md)、[识别边界](../architecture.md) | 确认权限变更、敏感文本标记和重连预置值的影响。仅调用前的策略拒绝阻止转发 |
-| 维护与发布 | [质量检查](../../.github/workflows/ci.yml)、[发行流程](../releasing.md) | 全仓 Ruff、运行时类型检查与中高等级安全扫描通过。构建和上传前复核版本及产物，合并时不推送标签 |
+| Upstream execution and retries | [Upgrade command](../../agent_immunity/upgrade.py), [drill](../../agent_immunity/drill.py) | A failed catalog preflight prevents business calls. A partially executed run does not retry automatically. Identical failures on both sides must not produce a pass. |
+| Evidence quality | [Probe](../../agent_immunity/probe.py), [evidence checks](../../agent_immunity/evidence.py), [CLI regressions](../../tests/test_upgrade_cli.py) | Offline strict mode and the one-command upgrade return `0` on the same complete snapshots when all checks pass. Either truncated snapshot returns `1` and identifies the old or new observation. Forbidden-path assertions apply to the candidate. Digests cannot authenticate an installed upstream or date an observation. |
+| Proxy behavior and compatibility | [Client setup](../mcp_integration.md), [policy and tracking](../architecture.md) | Review grant changes, sensitive text sources and values preloaded on reconnect. Only a pre-dispatch refusal prevents forwarding. |
+| Maintenance and release | [CI](../../.github/workflows/ci.yml), [release guide](../releasing.md) | Run repository-wide Ruff checks, runtime type checks and the medium/high severity security gate. Verify the version and artifacts before upload. A merge does not require a tag. |
 
-## 兼容性与回退
+<a name="兼容性与回退"></a>
 
-- 主线已有 `0.3.0` 版本号。候选说明集中在[变更记录](../../CHANGELOG.md)的待发布小节，正式定稿前保留草稿检查失败的预期。
-- 核心仍只依赖 Python 3.10+ 标准库。源码构建需要 `setuptools>=77.0.3`，真实采集需要可选的 `mcp==1.30.0`。旧观测在普通离线模式下可读取，严格模式需要重新采集代理证据。
-- 调用清单中的重复 JSON 键、无效 ID 与不可发送的数值会被拒绝。升级命令真实执行两版调用，需使用独立测试数据，并将原始报告保存在受控目录。
-- 切换前保留原上游可执行文件、策略、客户端配置和数据备份。需要回退时恢复这些配置，断开旧会话后重新连接并复验。切回程序版本无法撤销已经发生的写入或外发，需单独核对业务状态。
+## Compatibility and rollback
 
-## 交给维护者的检查项
+- At review time, `main` already declared `0.3.0`. The candidate notes belonged in the pending version section of the [changelog](../../CHANGELOG.md). The release gate should fail until the notes are finalized.
+- The core uses the Python 3.10+ standard library. Building from source requires `setuptools>=77.0.3`. Live capture optionally uses `mcp==1.30.0`. Ordinary offline mode reads older observations. Strict mode requires recaptured proxy evidence when that evidence is absent.
+- Call manifests reject duplicate JSON keys, invalid IDs and values that cannot be sent. The upgrade command executes actual calls on both versions. Use independent test data and restrict access to raw reports.
+- Keep the previous executable, policy, client configuration and data backup. On rollback, restore the configuration, disconnect the old session, reconnect and repeat acceptance. Restoring an executable cannot undo a previous write or send.
 
-- [ ] 在 PR 中记录本次提交 SHA、基线、运行平台、跳过项和实际作业链接。按[候选版本检查表](../release-checklist.md)核对两个发行包和双语上手示例。
-- [ ] 对照[时区服务](../../results/upgrades/2026-12-10/time-upgrade.json)与[文件服务](../../results/upgrades/2026-12-10/filesystem-upgrade.json)的预期结果。前者应提示新增两个字段，后者应通过。历史[模型报告](../../results/llm/2026-12-10/README.md)只适用于其注明的提交。
-- [ ] 复核本次 PR 的跨平台测试、SDK、Codex 宿主与 Linux 容器检查。合并后对目标提交重新核对主线推送结果，发行工作流自动查询的范围仅为 `ci.yml`。
-- [ ] 正式发布前，由维护者核实包归属、目标版本和标签可用性、环境审批与最终说明。发布后才更新下载链接和 `Unreleased` 比较基准。
+<a name="交给维护者的检查项"></a>
+
+## Maintainer checklist
+
+- [ ] Record the candidate SHA, baseline, platforms, skipped checks and job links in the PR. Follow the [candidate checklist](../release-checklist.md) for both distributions and the bilingual getting-started examples.
+- [ ] Compare the [time server](../../results/upgrades/2026-12-10/time-upgrade.json) and [filesystem server](../../results/upgrades/2026-12-10/filesystem-upgrade.json) with their recorded outcomes. The former should flag two added fields and the latter should pass. The [historical model report](../../results/llm/2026-12-10/README.md) applies to its stated revision.
+- [ ] Review the cross-platform suite, SDK integration, Codex host and Linux container results. After merge, check the actual `main` push at the merge SHA. The release workflow's automatic CI lookup covers `ci.yml`.
+- [ ] Before release, check package ownership, version and tag availability, environment approval and final notes. Update download links and the `Unreleased` comparison base after publication.

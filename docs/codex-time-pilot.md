@@ -1,24 +1,30 @@
-# 在 Codex 中安装、升级和回退时区工具
+<a name="在-codex-中安装升级和回退时区工具"></a>
 
-本试点把 Codex CLI 的 MCP 宿主连接到已安装的 Agent Immunity wheel，再连接独立维护的 Python 包 `mcp-server-time`。适合在推广第三方工具升级前验证三件事：宿主实际看到了哪些工具、业务结果是否来自所选版本、回退是否能恢复原配置。[上游项目](https://github.com/modelcontextprotocol/servers/tree/850b1542e2a800369f627232f256f1e4ecb15e54/src/time) · [OpenAI 官方 App Server 文档](https://developers.openai.com/codex/app-server/)
+# Install, upgrade and roll back a time tool in Codex
 
-## 这次试用的配置
+This pilot connects the Codex CLI MCP host to an installed Agent Immunity wheel and the independently maintained `mcp-server-time` package. Before rolling out an upstream upgrade, use it to check which tools the host discovers, whether business results match the selected version and whether rollback restores the original configuration. [Upstream source](https://github.com/modelcontextprotocol/servers/tree/850b1542e2a800369f627232f256f1e4ecb15e54/src/time) · [Codex App Server documentation](https://developers.openai.com/codex/app-server/)
 
-| 组件 | 选择 |
+<a name="这次试用的配置"></a>
+
+## Tested configuration
+
+| Component | Selection |
 | --- | --- |
-| 编码宿主 | Codex CLI 0.167.0-alpha.3.2，App Server stdio 接口 |
-| 网关 | 从当前提交构建并安装 0.3.0 wheel |
-| 上游初始与回退版本 | mcp-server-time 2025.8.4，[发行文件](https://pypi.org/project/mcp-server-time/2025.8.4/) |
-| 上游升级版本 | mcp-server-time 2025.9.25，[发行文件](https://pypi.org/project/mcp-server-time/2025.9.25/) |
-| 协议与环境 | MCP 2025-06-18，Python 3.12，上游 Python SDK 1.30.0 |
+| Coding host | Codex CLI 0.167.0-alpha.3.2, App Server stdio interface |
+| Gateway | 0.3.0 wheel built from the checkout under test |
+| Initial and rollback upstream | mcp-server-time 2025.8.4. [Distribution](https://pypi.org/project/mcp-server-time/2025.8.4/) |
+| Upgraded upstream | mcp-server-time 2025.9.25. [Distribution](https://pypi.org/project/mcp-server-time/2025.9.25/) |
+| Protocol and environment | MCP 2025-06-18, Python 3.12, upstream Python SDK 1.30.0 |
 
-两个版本都能把 UTC 的 09:00 换算为东京 18:00，时差为 +9.0h。新版在源和目的时间上都提供 `day_of_week`，旧版没有该字段。这是本次选择这对历史版本的原因。包版本和业务结果形状共同用来判断实际运行的版本。
+Both versions convert 09:00 UTC to 18:00 in Tokyo with an offset of +9.0h. The newer release adds `day_of_week` to the source and destination times. Checking the package identity and the shape of the result helps distinguish these historical versions.
 
-本地策略只登记 `convert_time`，并设置每个会话仅允许一次转换，以便检查权限。直接上游还提供 `get_current_time`，宿主通过代理只会发现前者。同一会话内第二次提交相同的、参数合法的转换，应收到 `TRANSITION_DENIED`。时区工具的实际返回值和网关的保留元数据分别用于验收。[试点策略](../pilot/codex_time/policy.json)
+The local policy registers only `convert_time` and permits one conversion per session. The direct upstream also offers `get_current_time`. The proxied host sees the conversion tool alone. A second valid conversion in the same session should receive `TRANSITION_DENIED`. The pilot checks the tool result and the reserved decision metadata separately. [Pilot policy](../pilot/codex_time/policy.json)
 
-## 从干净环境复现
+<a name="从干净环境复现"></a>
 
-以下命令适用于仓库根目录、Python 3.12 和 Node 24。宿主演练使用独立测试账号或 GitHub 托管 runner。个人账号可先用 `--preflight-only` 检查实际安装的第三方目录与策略，避免自动演练连到已有 MCP 服务。
+## Reproduce the pilot in a clean environment
+
+Run from the repository root with Python 3.12 and Node 24. Use a dedicated test account or a GitHub-hosted runner for the host exercise. On a personal account, `--preflight-only` checks the installed third-party catalogs and policy without connecting the automated host to existing MCP registrations.
 
 ```bash
 python -m pip wheel --no-deps --wheel-dir artifacts/pilot-wheels .
@@ -27,16 +33,18 @@ npm ci --prefix pilot/codex_time --ignore-scripts --no-audit --no-fund
 python -X utf8 -m pilot.codex_time.run --codex pilot/codex_time/node_modules/.bin/codex --environment artifacts/pilot-env/environment.json --output-dir artifacts/time-pilot-run
 ```
 
-Windows 的 `--codex` 可指向相同版本的 `codex.exe`。每次演练使用新的输出目录，配置和数据都写入这次的项目。安装程序为网关、旧上游、新上游各建虚拟环境，校验上游 wheel 哈希、依赖一致性和 Python 包实际导入位置。准备失败时，已有的环境描述仍可使用。
+On Windows, `--codex` can point to the matching `codex.exe`. Choose a fresh output directory for each run. Configuration and data stay in that run's project. The preparer creates separate environments for the gateway and the two upstream versions. It checks upstream wheel hashes, dependency consistency and Python import locations. A failed preparation leaves the previous environment description usable.
 
-运行器先向两个上游采集工具目录，再用已安装的策略检查器核对兼容性。两份检查通过后，运行器确认测试账号的 MCP 注册表为空，在本次演练的 Git 项目创建 `host-project/.codex/config.toml`。文件只有一条 `mcp_servers.time_pilot` 赋值，包含本阶段的网关命令及参数。
+The runner captures both upstream catalogs, then checks each with the installed policy checker. After both pass, it verifies that the test account has no MCP registrations and creates `host-project/.codex/config.toml` in the run's Git project. The file consists of one `mcp_servers.time_pilot` assignment containing the gateway command and arguments for that stage.
 
-每个阶段先把该文件的内容作为单个 `-c` 参数交给 `codex mcp get time_pilot --json`，核对宿主解析出的命令与参数，再把同一赋值传给新启动的 Codex App Server，通过临时线程发现和调用时区工具。配置的生效范围是这两个宿主进程。升级在项目内原子切换上游解释器，回退恢复初始文件字节，三个阶段分别验证业务返回和会话级拒绝。
+For each stage, the runner passes the file's contents as one `-c` argument to `codex mcp get time_pilot --json` and checks the host's parsed command and arguments. It passes the identical assignment to a new Codex App Server and uses a temporary thread to discover and call the tool. The assignment applies to those two processes. The upgrade atomically switches the upstream interpreter in the project. Rollback restores the original file bytes. All three stages check both the conversion and the session-level refusal.
 
-运行完成后，`report.json` 含各阶段版本、工具名、UTC/东京转换结果、星期字段是否存在、拒绝码、配置摘要和耗时。初始与回退的配置摘要应一致，升级摘要应与它们不同。任一阶段发生异常时，运行器记录 `failed` 和失败类型，恢复最近通过验收的项目配置，并返回非零。如果首次验收就失败，则移除本次尚未通过验收的配置；若恢复本身失败，报告另记 `rollback_error_type`。文件恢复后仍要重新连接进行业务验收。
+`report.json` records versions, tool names, the UTC/Tokyo conversion, presence of weekday fields, refusal codes, configuration digests and durations. Initial and rollback digests should match and differ from the upgrade digest. On failure, the runner records `failed` and the failure type, restores the most recent accepted project configuration and exits nonzero. If the first stage fails, it removes the unaccepted configuration. A failed restore records `rollback_error_type`. Reconnect after restoring files and repeat the business check.
 
-## 在平时使用的编码宿主中接入
+<a name="在平时使用的编码宿主中接入"></a>
 
-在自己的受信项目里，先确认演练配置中的绝对路径与本机安装一致。若项目尚无 `time_pilot` 登记，将演练生成的 `mcp_servers.time_pilot` 赋值放到项目 `.codex/config.toml` 文件开头、首个 TOML 表头之前。若项目已有同名登记，先保存原配置，再更新该项的 `command` 和 `args`。打开工作区，在 Codex 的 MCP 工具列表确认 `time_pilot.convert_time` 可用，用同一时区转换例子验证返回值。升级后重新连接，回退时恢复旧配置和上一版本的已验证虚拟环境。[Codex MCP 配置说明](https://developers.openai.com/codex/mcp/)
+## Connect the tool to your usual coding host
 
-自动验收从宿主的线程级 MCP 接口发起调用，覆盖发现、实际工具连接和策略拒绝。它没有运行模型规划或验证每种 IDE 图形界面，也没有收集外部团队的采用数据。项目的下一阶段需要独立使用者实际走完上述安装和升级流程。
+Check that the absolute paths from the pilot refer to the intended local installations. If the trusted project has no `time_pilot` entry, place the generated `mcp_servers.time_pilot` assignment at the start of the project's `.codex/config.toml`, before the first TOML table header. If the entry already exists, save the old configuration before updating its `command` and `args`. Open the workspace, verify that the host lists `time_pilot.convert_time`, then run the conversion above. Reconnect after an upgrade. To roll back, restore the previous configuration and its verified virtual environment. [Codex MCP configuration](https://developers.openai.com/codex/mcp/)
+
+The automated check exercises discovery, the real tool connection and a policy refusal through the host's thread-level MCP interface. Its evidence covers neither model planning nor every IDE interface. Independent installation and upgrade by an external user remain to be tested.

@@ -1,56 +1,66 @@
-# 从本地 MCP 工具到可部署的 Agent 安全产品
+<a name="从本地-mcp-工具到可部署的-agent-安全产品"></a>
 
-2026-12-09。当前已验证的用户路径是一个客户端经 stdio 代理调用一个受信上游。工具白名单、部分参数约束、有限凭证匹配已有跨平台和独立 SDK 证据。真实模型评测只在固定模型配置下跑过小样本，逐轮记录与各自声明的局限见[评测说明](llm-evaluation.md)与[快照](../results/llm/)，本文件不引用其中的任务完成率数字。产品采用、长期可靠性和独立安全审查仍待验证。[威胁模型](../SECURITY.md)
+# Roadmap for deploying the local MCP gateway
 
-## 用户与现有选择
+This roadmap dates from 2026-12-09. The verified user path connects one client over stdio to one trusted upstream. Cross-platform tests and an independent SDK exercise tool allowlists, selected argument constraints and bounded credential matching. The real-model studies used small samples and fixed model configurations. Their per-run records and limitations are documented separately. Adoption, long-term reliability and independent security review still require evidence. [Evaluation methods](llm-evaluation.md) · [Snapshots](../results/llm/) · [Threat model](../SECURITY.md)
 
-首批试点对象可以是维护两三个本地 MCP 工具、已经用 CI 测试变更的团队。他们要解决的具体问题是升级一个上游之后，怎样在交付给同事之前发现策略失配，以及怎样确认禁止的调用确实没有写文件或发请求。这是待验证的用户假设。
+<a name="用户与现有选择"></a>
 
-| 用户需要 | 已有选择和公开能力 | 对本项目的产品决策 |
+## Intended users and existing options
+
+An initial pilot could involve a team that maintains two or three local MCP tools and tests changes in CI. The task is to discover policy mismatches after an upstream upgrade and verify whether a denied request produced a file or network effect before handing the upgrade to colleagues. Demand for this workflow remains a hypothesis.
+
+| Need | Existing option in the survey | Project decision |
 | --- | --- | --- |
-| 管理本机工具进程与凭证 | Docker MCP Gateway 提供容器化运行、按服务注入凭证和调用跟踪。[官方说明](https://docs.docker.com/ai/mcp-catalog-and-toolkit/mcp-gateway/) | 优先尝试与现有隔离层组合，用副作用测试验证具体部署。 |
-| 管理多团队、多服务 | IBM ContextForge 提供服务注册、聚合、集中管理和可扩展插件。[项目说明](https://github.com/IBM/mcp-context-forge) · [插件目录](https://ibm.github.io/mcp-context-forge/using/plugins/plugins/) | 先验证一份策略在多个工具间复用的维护成本，再决定是否需要集中控制服务。 |
-| 单个编辑器里的操作确认 | VS Code 提供代理工具审批设置。[官方文档](https://code.visualstudio.com/docs/agents/run/approvals) | 试点应将接入时间、误报和策略可复用性与宿主原有审批及直接在工具中校验参数的方案比较。 |
-| 需要默认拒绝与版本化策略，但不想自己实现决策 | `SecAI-Hub/mcp-firewall` 默认拒绝 server/tool/参数，带会话污点、链式审计与 Ed25519 决策回执；它只做决策，明确要求集成方保证拒绝被执行。[已读源码对照](competitive-landscape.md) | 不重复造决策服务。代理内决策和转发已有其他开源实现，优先验证升级对照与实际观测能否降低维护成本，而审计持久化、身份角色与污点跨连接存活是已知落后项，需在部署说明中写明。 |
-| 需要按最小权限约束工具调用 | Progent 提出对工具调用的可编程权限控制与动态收窄。[论文](http://export.arxiv.org/abs/2504.11703) | 策略模型对齐该思路，说明文档不宣称原创机制。 |
-| 需要在上线前发现组件风险 | Snyk Agent Scan（原 mcp-scan）发现 agent、MCP server 与技能并扫描注入与漏洞，不参与运行时。[项目说明](https://github.com/snyk/agent-scan) | 与扫描器互补：扫描回答"有没有风险组件"，本项目回答"这次升级是否让已有策略失效"。 |
+| Manage local processes and credentials | Docker MCP Gateway provides containerized execution, per-service credentials and call tracing. [Documentation](https://docs.docker.com/ai/mcp-catalog-and-toolkit/mcp-gateway/) | Combine with an existing isolation layer first. Verify the actual deployment with side-effect checks. |
+| Manage services across teams | IBM ContextForge provides registration, aggregation, centralized management and plugins. [Project](https://github.com/IBM/mcp-context-forge) · [Plugins](https://ibm.github.io/mcp-context-forge/using/plugins/plugins/) | Measure the cost of reusing a policy across tools before designing a central control service. |
+| Confirm actions in an editor | VS Code provides tool approval settings. [Documentation](https://code.visualstudio.com/docs/agents/run/approvals) | Compare setup time, false denials and policy reuse with built-in approval and with validation inside the tool. |
+| Apply default-deny, versioned policy | SecAI-Hub mcp-firewall makes decisions for servers, tools and arguments, with session taint, chained auditing and Ed25519 receipts. The integrator is responsible for enforcement. [Source comparison](competitive-landscape.md) | Other gateways already combine decisions and forwarding. Test whether upgrade comparisons and observations reduce maintenance work. Document limits on persistent auditing, roles and credential tracking across connections. |
+| Restrict individual tool calls | Progent describes programmable least-privilege control and dynamic restriction. [Paper](http://export.arxiv.org/abs/2504.11703) | Treat this as a precedent for the policy model. |
+| Inspect components before deployment | Snyk Agent Scan, formerly mcp-scan, scans agents, MCP servers and skills for injection and vulnerabilities. [Project](https://github.com/snyk/agent-scan) | Component scanning complements checking whether an upstream upgrade still fits an existing policy. |
 
-定位对照、证据等级与尚未核实的条目见[定位重合的项目与产品](competitive-landscape.md)。
+The [source comparison](competitive-landscape.md) distinguishes static review, test evidence and claims that still need verification.
 
-## 交付与验收
+<a name="交付与验收"></a>
 
-以下数字是拟定的阶段验收条件。表中“待验证”需要保留测试记录或获得试点方同意公开的反馈。
+## Delivery and acceptance
 
-| 阶段 | 交付 | 退出条件 |
+The following are proposed milestones. Claims marked for validation require test records or feedback that pilot participants have agreed to share.
+
+| Stage | Deliverable | Exit criterion |
 | --- | --- | --- |
-| 开发者预览 | 离线策略检查、独立上游目录采集、带校验和的 wheel 与 sdist | 新环境从发行文件安装并运行代理、检查器和基准。缺工具、参数类型漂移和未知约束均有可复现诊断。本轮由 CI 验收。[使用说明](doctor_zh.md) |
-| 真实客户端试点 | 一个常用编码宿主的版本化接入样例、一个项目之外维护的上游、升级与回退说明 | 从干净环境完成授权调用和预期拒绝，升级前后各执行一次。记录每个版本、配置耗时、实际文件或网络结果。已有 Inspector 互操作作为基础。 |
-| 可运维的团队部署 | 默认脱敏的审计事件、故障可诊断性、背压与关闭处理、最小权限部署参考 | 慢客户端、上游崩溃和日志存储故障均有有界行为。对审计样本进行凭证泄漏检查，并演练一次回滚与事件调查。 |
-| 更广的强制执行边界 | 分离策略判断与执行适配器，新增主机或容器执行边界，再评估远程 MCP、身份与租户策略 | 每个入口能验证身份、策略版本和实际路径。独立检查工具能否绕过代理直接访问资源。跨会话需要生命周期、撤销及租户隔离设计，避免落盘共享原始凭证。 |
-| 稳定发行 | 版本支持矩阵、迁移与弃用政策、受保护的发行流程、签名或来源证明、安全响应联系人 | 第三方从公开版本独立安装、验证来源、升级和回退。至少一次外部安全复核，公开已知问题与修复状态。 |
+| Developer preview | Offline policy checks, independent catalog capture, wheel and sdist with checksums | Install the artifacts in a clean environment and run the proxy, checker and benchmark. Missing tools, type drift and unsupported constraints produce reproducible diagnostics. CI covers this stage. [Checker guide](doctor.md) |
+| Real-client pilot | A versioned integration for a commonly used coding host, an external upstream, and upgrade and rollback instructions | Run an authorized call and an expected refusal before and after upgrade from a clean environment. Record versions, setup time and actual file or network outcomes. The existing Inspector integration provides a starting point. |
+| Team deployment | Redacted auditing by default, diagnostics, bounded shutdown and backpressure handling, and a least-privilege deployment reference | Demonstrate bounded behavior for a slow client, crashed upstream and unavailable audit storage. Inspect audit samples for credentials and rehearse rollback and incident investigation. |
+| Broader enforcement | Separate policy decisions from execution adapters and add a host or container boundary before assessing remote MCP, identities and tenant policy | Verify identity, policy version and execution path at every entry point. Independently assess direct resource access outside the gateway. Cross-session tracking needs explicit lifecycle, revocation and tenant isolation. Keep raw credentials out of shared persistent storage. |
+| Stable release | Support matrix, migration and deprecation policy, protected publishing, signatures or provenance, and a security contact | An independent party installs the public version, checks provenance, upgrades and rolls back. Obtain at least one external security review and publish known issues and fix status. |
 
-"可运维的团队部署"阶段的"最小权限部署参考"已有一个 [Linux Docker 参考样例](container-deployment.md)，用于核对容器内的文件访问限制和宿主上的实际产物。脱敏审计、背压和故障处理仍按上表分别验收。
+The [Linux Docker example](container-deployment.md) exercises the least-privilege deployment reference using container file-access checks and artifacts observed on the host. The remaining team-deployment criteria need their own evidence.
 
-## 2026-12-10 开发预览审计
+<a name="2026-12-10-开发预览审计"></a>
 
-审计基线为 `a65d29a`。当前最适合试用的是**本地受信 MCP 服务的策略核对和升级验收**。核心用户路径是用一份已知策略核对工具快照，发现变化后检查候选策略，再用固定调用确认业务结果和文件变化。此轮没有新增命令或运行时依赖。
+## Developer preview audit of 2026-12-10
 
-| 优先级 | 发现与本轮处理 | 复核入口 |
+The audit used `a65d29a`. The best-supported use was policy checking and upgrade acceptance for a trusted local MCP server. Start with a known policy and catalog, review candidate grants when the catalog changes, then verify real results and file changes with fixed calls. The audit introduced no new command or runtime dependency.
+
+| Priority | Finding and resolution | Verification |
 | --- | --- | --- |
-| 高 | 旧演练可将缺少监控记录当成没有文件变化，重复调用 ID 还会覆盖先前结果。现在从同一份观测建立索引并检查副作用，拒绝缺证据和重复 ID | [演练证据回归](../tests/test_drill_evidence.py) |
-| 高 | 组合断言可能只核对第一项，布尔值和数值也可能被视为相等。现在逐项判断，普通文本报告保留失败原因 | [业务与副作用验收](upgrade-checklist_zh.md) |
-| 高 | 贡献说明曾将所有拒绝等同于没有副作用。已区分转发前拒绝、结果被拒和结果未知 | [安全边界](../SECURITY.md)、[排障](troubleshooting_zh.md) |
-| 中 | 安装包不含仓库示例，交互式初始化不能覆盖已有草稿。首页已区分两种入口和新文件要求 | [中文首页](../README_zh.md) |
-| 中 | 两个发布作业对远端标签的复核时点不一致。现在复用同一步骤，恢复时另核对两个发行文件 | [发行流程](releasing.md)、[发行回归](../tests/test_release.py) |
+| High | A missing watch record could appear to show no change, and duplicate call IDs could overwrite observations. The drill now indexes and checks the same observation and rejects missing evidence and duplicate IDs. | [Evidence regressions](../tests/test_drill_evidence.py) |
+| High | Combined assertions could stop after the first clause and conflate booleans with numbers. The drill checks each clause and preserves the failure reason in text reports. | [Business and side-effect checks](upgrade-checklist.md) |
+| High | Earlier contribution guidance treated every denial as proof of no side effects. The guides distinguish refusals before forwarding, rejected results and unknown outcomes. | [Security](../SECURITY.md) · [Troubleshooting](troubleshooting.md) |
+| Medium | The packages omit repository examples and interactive initialization cannot replace an existing draft. The READMEs identify the two starting points and require a new output file. | [English README](../README.md) · [Chinese README](../README_zh.md) |
+| Medium | The two publishing jobs rechecked the remote tag at different points. They now share a check, and the recovery path also verifies both distribution files. | [Release guide](releasing.md) · [Regression tests](../tests/test_release.py) |
 
-**维护取舍。** 保留离线体检、调用观测和升级演练的独立入口。三者分别处理声明、实际调用和交付判断。优先消除同一文件重复读取、多个入口使用不同规则等可复现问题。后续若继续扩展演练，先把观测解析和断言判断从命令行输出中分离，并用相同样本固定 JSON、退出码及失败原因。
+Keep the standalone commands for offline preflight, observing calls and evaluating an upgrade. They serve different stages of the review. Fix reproducible inconsistencies, such as reading the same file twice or applying different rules in different entry points. If the drill grows, separate observation parsing and assertion evaluation from console rendering. Reuse the same samples to verify JSON, exit codes and failure reasons.
 
-**仍待验证。** 本地检查无法替代目标提交的跨平台 CI、容器验收和第三方试用。发布前按[检查表](release-checklist.md)核对。邀请未参与开发的人从安装包运行演示，再用一个独立上游完成升级与回滚，记录耗时、误判和需要人工解释的步骤。A14 的漏检和 W11 的默认放行仍见[评测说明](benchmark_guide.md)。文件监控只比较快照，不能证明两次快照之间没有短暂写入。
+For each release, check cross-platform CI, containers and third-party trials against the actual candidate. An independent maintainer should be able to install the package and upgrade and roll back an external upstream. Record elapsed time, incorrect decisions and steps that need explanation. The A14 miss and W11's default allowance remain part of the evidence. File snapshots cannot establish whether a temporary write occurred between observations. [Candidate checklist](release-checklist.md) · [Benchmark guide](benchmark_guide.md)
 
-## 如何验证认可度
+<a name="如何验证认可度"></a>
 
-第一阶段的采用目标是两支与维护者独立的团队自行装通，其中至少一支在下一版本仍使用并完成升级。收集首次成功所需时间、受保护的调用总数、经用户核对的误拒数及退出试点原因。仅在试点方同意时公布其名称和案例。下载、星标和市场邀约可以帮助找到访谈对象，无法单独回答是否有人持续使用。
+## Measuring adoption
 
-开发者可通过仓库 issue 提供操作系统、宿主/上游版本、脱敏策略和预期结果。安全问题按 [SECURITY.md](../SECURITY.md) 报告。首个参考部署选用 Codex CLI 与第三方时区工具，已有版本锁、三阶段运行入口和失败回退检查。后续可从两项验收推进：独立团队按文档试用该部署，以及给维护者提供默认脱敏的调用审计。[试点说明与复现步骤](codex-time-pilot.md)
+The first adoption target is two teams independent of the maintainers completing installation, with at least one still using the project and completing an upgrade in the next version. Record time to first success, protected calls, user-confirmed false denials and reasons for leaving the pilot. Obtain consent before publishing a team's name or case. Downloads, stars and invitations can help identify interviewees.
 
-发行之后的动作、可引用的产物顺序与分发渠道见[立项与分发清单](launch-playbook.md)；它只列维护者要执行的步骤，不改变本文件的能力边界与验收条件。
+Developers can report their operating system, host and upstream versions, sanitized policy and expected result in an issue. Follow the private reporting instructions for security findings. The first reference deployment pairs Codex CLI with a third-party time server, with pinned versions, three lifecycle stages and recovery checks. The December plan proposed an independent team trial and redacted call auditing. The gateway now offers an opt-in log with a fixed field list. Team-level operational acceptance and adoption remain open. [Security reporting](../SECURITY.md) · [Pilot instructions](codex-time-pilot.md) · [Audit log](audit.md)
+
+The [launch checklist](launch-playbook.md) covers post-release artifacts and distribution channels. Use the stage criteria above to assess capability and adoption.

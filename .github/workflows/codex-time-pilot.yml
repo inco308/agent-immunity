@@ -21,15 +21,15 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "24.22.1"
-      - name: 安装锁定的 Codex CLI
+      - name: Install the pinned Codex CLI
         run: npm ci --prefix pilot/codex_time --ignore-scripts --no-audit --no-fund
-      - name: 从本提交构建网关并准备两个第三方版本
+      - name: Build the gateway from this commit and prepare both upstream versions
         shell: bash
         run: |
           set -euo pipefail
           python -m pip wheel --no-deps --wheel-dir artifacts/pilot-wheels .
           python -X utf8 pilot/codex_time/prepare.py --root artifacts/pilot-env --wheel artifacts/pilot-wheels/*.whl
-      - name: 验证两个时区工具版本与源码代理的兼容性
+      - name: Check both time server versions against the gateway in this checkout
         shell: python
         run: |
           import json
@@ -45,20 +45,20 @@ jobs:
               subprocess.run([env["previous"], "-I", "-B", "interop/check_time_upgrade.py",
                               "--previous", env["previous"], "--candidate", env["candidate"]],
                              stdout=out, timeout=240, check=True)
-      - name: 保存时区工具兼容性结果
+      - name: Upload time server compatibility results
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
           name: time-compatibility
           path: artifacts/time-*.json
           if-no-files-found: warn
-      - name: Codex 宿主安装、升级和回退
+      - name: Test installation, upgrade and rollback in Codex
         run: >-
           python -X utf8 -m pilot.codex_time.run
           --codex pilot/codex_time/node_modules/.bin/codex
           --environment artifacts/pilot-env/environment.json
           --output-dir artifacts/codex-time-lifecycle
-      - name: 保存阶段证据
+      - name: Upload the lifecycle report
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:

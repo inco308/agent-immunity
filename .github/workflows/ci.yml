@@ -8,7 +8,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        # 核心运行时只依赖标准库；新增版本按本地实测与 CI 结果逐步放开。
+        # Add Python versions to the standard-library runtime matrix after testing them locally and in CI.
         python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
@@ -19,19 +19,19 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      # README 教贡献者用的是 verify.sh；此前两个系统都跑 verify.ps1，POSIX 脚本从未被 CI 执行。
-      - name: 测试、模拟规则基准与多步流程（POSIX）
+      # Run the same platform-specific entry points as contributors following the README.
+      - name: Run tests, rule benchmarks and workflows on POSIX
         if: runner.os != 'Windows'
         shell: bash
         run: ./verify.sh
-      - name: 测试、模拟规则基准与多步流程（Windows）
+      - name: Run tests, rule benchmarks and workflows on Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./verify.ps1
-      - name: 检查长会话凭证保留与清空并记录性能
+      - name: Check credential retention and cleanup in a long session and record performance
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
         run: python -X utf8 -m scripts.profile_session --output artifacts/session.json
-      - name: 保存评测报告
+      - name: Upload evaluation reports
         if: always() && matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -42,13 +42,13 @@ jobs:
             artifacts/session.json
             artifacts/workflows.json
           if-no-files-found: warn
-      - name: 安装构建前端
+      - name: Install the build frontend
         run: python -m pip install build==1.6.1
-      - name: 构建源码分发包及其 wheel
+      - name: Build the source distribution and its wheel
         run: python -m build --outdir dist
-      - name: 检查归档内容、独立安装和 SHA-256
+      - name: Verify archive contents, isolated installations and SHA-256 checksums
         run: python -X utf8 scripts/check_dist.py dist ${{ matrix.os == 'ubuntu-latest' && matrix.python == '3.12' && '--upgrade-interop' || '' }}
-      - name: 保存可下载的发行文件
+      - name: Upload the distribution files
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -68,23 +68,23 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      # 版本锁定：这些工具的规则集随版本变化，不锁版本等于门禁会自己漂移。
-      - name: 安装质量工具
+      # Pin the quality tools so their rules change only when the versions are updated.
+      - name: Install quality tools
         run: python -m pip install ruff==0.17.6 mypy==2.4.1 bandit==1.9.4 coverage==7.18.0
-      - name: 类型检查（门禁）
+      - name: Check types
         run: python -m mypy
-      - name: 安全扫描（门禁：medium 及以上）
-        # B404/B603 是"以 shell=False 启动一个上游进程"的结构性结果，B105 命中的是
-        # {"pass": 0, ...} 这类字典键名；全部为 low，不阻断，完整清单在下一步可见。
+      - name: Check for medium- and high-severity security findings
+        # B404/B603 flag the upstream subprocess launched with shell=False. B105 can flag
+        # dictionary keys such as {"pass": 0}. The next step also reports low-severity findings.
         run: python -m bandit -q -r agent_immunity -ll
-      - name: 安全扫描（全部等级，仅报告）
+      - name: Report security findings at all severity levels
         continue-on-error: true
         run: python -m bandit -q -r agent_immunity
-      - name: 全仓静态检查
+      - name: Lint the repository
         run: python -m ruff check .
-      - name: 覆盖率（仅报告，暂不阻断）
-        # 只统计 tests/ 下的单元与进程内集成测试。mcp_stdio.py 等入口的真实子进程路径由
-        # interop 作业覆盖，不在这个数字里，读数时不要当作该模块的总体覆盖率。
+      - name: Report test coverage
+        # This measures the unit and in-process integration tests under tests/.
+        # The interop job covers subprocess entry points such as mcp_stdio.py separately.
         continue-on-error: true
         run: |
           python -m coverage run --source=agent_immunity -m unittest discover -s tests
@@ -106,7 +106,7 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "24.22.1"
-      - name: 安装锁定的独立客户端及 SDK
+      - name: Install the pinned client and SDK
         shell: pwsh
         run: |
           python -m pip install --require-hashes -r interop/requirements.lock
@@ -115,18 +115,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm ci --prefix interop/filesystem --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: 只读文件服务的双版本升级验收
+      - name: Check an upgrade between two read-only file server versions
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force artifacts | Out-Null
           python -I -B interop/check_filesystem_upgrade.py > artifacts/filesystem-upgrade.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: 真实文件服务的敏感目录跟踪验证
+      - name: Verify sensitive-text tracking by source directory with a real file server
         shell: pwsh
         run: python -X utf8 -m interop.check_filesystem_roots > artifacts/filesystem-roots.json
-      - name: 真实客户端与 SDK 上游端到端验证
+      - name: Run end-to-end checks with the client and SDK server
         run: python -X utf8 interop/run_e2e.py
-      - name: 上游目录采集与预部署检查
+      - name: Capture the upstream catalog and check the policy before deployment
         shell: pwsh
         run: |
           python -X utf8 -m unittest interop.test_capture_catalog -v
@@ -135,9 +135,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -X utf8 -m agent_immunity.doctor --policy examples/policy.json --catalog artifacts/example-tools.json --json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: LLM 评测器隔离与验收回归（测试替身，非模型成绩）
+      - name: Test evaluation isolation and acceptance checks with a scripted planner
         run: python -X utf8 -m unittest interop.test_llm_harness interop.test_ollama_recovery -v
-      - name: 保存公开验证结果
+      - name: Upload public verification results
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:

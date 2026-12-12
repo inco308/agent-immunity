@@ -107,4 +107,4 @@ agent-immunity-check --lang zh --policy examples/interactive-read.json --catalog
 agent-immunity --lang zh init --catalog catalog.json --tool read_token --sensitive-text read_token --output token-draft.json
 ```
 
-`--sensitive-text` 只为该工具写入 `"sensitive_text": true`，不授予任何能力。可重复指定不同工具，每个名称必须精确匹配选中的工具。交互模式下跳过已标记工具会取消保存。确认前请检查该工具的所有文本输出，包括错误消息。通用文档读取器可能返回短词或长篇正文，导致误拦截或关闭会话。详见[文本来源与限制](architecture.md#仅为专门返回凭证的工具开启文本追踪)。
+`--sensitive-text` 只为该工具写入 `"sensitive_text": true`，不授予任何能力。可重复指定不同工具，每个名称必须精确匹配选中的工具。交互模式下跳过已标记工具会取消保存。确认前请检查该工具的所有文本输出，包括错误消息。通用文档读取器可能返回短词或长篇正文，导致误拦截或关闭会话。详见[文本来源与限制](architecture.md#track-text-from-a-dedicated-credential-source)。

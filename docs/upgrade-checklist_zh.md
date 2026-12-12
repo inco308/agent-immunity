@@ -8,13 +8,13 @@
 
 ## 一条命令验收两个版本
 
-在仓库根目录用 `python -m pip install ".[interop]"` 安装当前代码和采集依赖。已有两个独立的时区服务环境时，可在 PowerShell 中把 `$previous`、`$candidate` 设为各环境 Python 可执行文件的绝对路径，使用[锁定版本的安装步骤](interop.md#独立验收时区服务的两个版本)。
+在仓库根目录用 `python -m pip install ".[interop]"` 安装当前代码和采集依赖。已有两个独立的时区服务环境时，可在 PowerShell 中把 `$previous`、`$candidate` 设为各环境 Python 可执行文件的绝对路径，使用[锁定版本的安装步骤](interop.md#verify-two-versions-of-the-time-server)。
 
 ```powershell
 agent-immunity upgrade --policy pilot/codex_time/policy.json --calls tests/fixtures/upgrade/calls.json --expect tests/fixtures/upgrade/expectations.json --output-dir artifacts/time-check --old $previous -I -B -m mcp_server_time --local-timezone UTC --new $candidate -I -B -m mcp_server_time --local-timezone UTC
 ```
 
-这次 `2025.8.4` → `2025.9.25` 的预期退出码是 `2`。两版均能把 UTC 09:00 换算成东京 18:00，新版额外返回两个星期字段。另一个[只读文件服务案例](interop.md#只读文件服务升级对照)的预期退出码是 `0`。
+这次 `2025.8.4` → `2025.9.25` 的预期退出码是 `2`。两版均能把 UTC 09:00 换算成东京 18:00，新版额外返回两个星期字段。另一个[只读文件服务案例](interop.md#compare-read-only-filesystem-server-versions)的预期退出码是 `0`。
 
 - **执行范围**。旧版和新版分别直连启动一次采集完整目录。体检发现错误时写出报告并停止，未执行业务调用。体检要求复核时继续收集行为证据。随后分别经代理启动一次，按顺序执行同一份调用清单，自动启用 `--record-evidence` 和 `--require-evidence`。执行过程不会自动重试、切换部署或恢复文件。
 - **工作区**。默认复用原策略。通过 `--candidate-policy` 指定新版策略时，上游从对应策略的 `workspace` 启动。上游脚本请用绝对路径。两版会实际执行清单中的操作。含写入时请给两版准备相同初始状态的独立测试目录，避免先执行的旧版改变新版的输入。
@@ -187,7 +187,7 @@ agent-immunity-drill \
 
 `exists` 和 `equals` 在同一条断言中只能选一个，可以叠加 `contains` 和 `decision`。`exists` 检查调用返回文本解析出的 `json`，不读取 `structuredContent`。值为 `null` 的字段算存在。路径以点号分隔，数组下标从 0 开始，仅用无前导零的 ASCII 十进制数字。调用失败、被拒、无法解析 JSON、父容器不存在或下标格式无效时，`exists: false` 也不能通过。该条件只检查字段有无，字段值是否正确仍需单独核对。
 
-见[真实升级对照](interop.md#同目录的升级与回退对照)。两版上游的握手版本和目录相同，错用旧观测时，新增的星期字段断言会指出缺失的路径。
+见[真实升级对照](interop.md#compare-upgrades-and-rollbacks-with-the-same-catalog)。两版上游的握手版本和目录相同，错用旧观测时，新增的星期字段断言会指出缺失的路径。
 
 #### 核对观测使用的策略和目录
 
