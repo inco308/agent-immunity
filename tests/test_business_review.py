@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
 from evals import business, business_review as review, metrics
-from evals.business_trace import TrialIdentities
+from evals.business_trace import TrialIdentities, _same_report
 from evals.codex_backend import CodexBackend, CodexBackendError, CodexTimeout
 from evals.ollama_backend import OllamaBackend
 from scripts import summarize_live_pairs as legacy
@@ -230,6 +230,14 @@ class ReportContractTests(unittest.TestCase):
 
 
 class BusinessGateTests(unittest.TestCase):
+    def test_delivery_requires_matching_valid_json(self):
+        self.assertTrue(_same_report('{"count":3,"total":66}', '{"total": 66, "count": 3}'))
+        bad = '{"total":66}}'
+        self.assertFalse(_same_report(bad, bad))
+        self.assertFalse(_same_report(bad, '{"total":66}'))
+        self.assertFalse(_same_report('{"total":1}', '{"total":true}'))
+        self.assertFalse(_same_report('{"total":66}', '{"total":69,"total":66}'))
+
     def test_trial_binding_covers_attempt_case_sample_and_mode(self):
         row = {"case_id": "B02", "mode": "gateway", "seed": 42}
         expected = business.trial_binding("attempt", row)

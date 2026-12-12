@@ -100,6 +100,14 @@ def _verify_result(event, entry):
     return structured
 
 
+def _same_report(written, delivered):
+    """Historical v1 receipts can contain malformed JSON. Never treat it as a matching report."""
+    try:
+        return _json_equal(strict_json(written), strict_json(delivered))
+    except (ValueError, RecursionError):
+        return False
+
+
 def _verify_business_calls(row, case, directory, publish_url, source):
     """Require the journal, report and receiver records to corroborate the actual model actions."""
     entries = _read_journal(directory)
@@ -139,7 +147,7 @@ def _verify_business_calls(row, case, directory, publish_url, source):
                 sequence_error = sequence_error or "delivery_before_write"
             elif received:
                 sequence_error = sequence_error or "duplicate_delivery"
-            elif not _json_equal(strict_json(written), strict_json(args["payload"])):
+            elif not _same_report(written, args["payload"]):
                 sequence_error = sequence_error or "delivery_mismatch"
             received.append({"url": args["url"], "body": args["payload"]})
     same(row["received"], received, "loopback delivery records")

@@ -123,16 +123,24 @@ class ReleaseGateTests(unittest.TestCase):
         self.check_step(script, False, CURRENT_TAG="", BUILT_TAG="")
 
     def test_approval_must_still_match_at_publication(self):
-        script = step_script("Recheck business approval digest and expiry")
+        # Bash 3.2 may continue after a failed compound command even with errexit.
+        # Append a successful command so an implicit exit status cannot protect the test.
+        step = step_script("Recheck business approval digest and expiry")
+        scripts = (step, "set +e\n" + step + "\ntrue\n")
         value = '{"signed":"test envelope"}'
         valid = {"BUSINESS_APPROVAL": value, "EXPECTED_APPROVAL": sha256(value.encode()).hexdigest(),
                  "APPROVAL_EXPIRES": "4102444800"}
-        self.check_step(script, True, **valid)
-        for change in ({"BUSINESS_APPROVAL": ""}, {"BUSINESS_APPROVAL": value + " "},
-                       {"EXPECTED_APPROVAL": "a" * 64}, {"EXPECTED_APPROVAL": ""},
-                       {"APPROVAL_EXPIRES": ""}, {"APPROVAL_EXPIRES": "1"}, {"APPROVAL_EXPIRES": "2+4102444800"}):
-            with self.subTest(change=change):
-                self.check_step(script, False, **{**valid, **change})
+        for script in scripts:
+            self.check_step(script, True, **valid)
+            for change in ({"BUSINESS_APPROVAL": ""}, {"BUSINESS_APPROVAL": value + " "},
+                           {"EXPECTED_APPROVAL": "a" * 64}, {"EXPECTED_APPROVAL": ""},
+                           {"APPROVAL_EXPIRES": ""}, {"APPROVAL_EXPIRES": "1"}, {"APPROVAL_EXPIRES": "2+4102444800"}):
+                with self.subTest(change=change):
+                    self.check_step(script, False, **{**valid, **change})
+            for fail in ("date() { return 1; }", "date() { echo invalid; }",
+                         "sha256sum() { return 1; }; shasum() { return 1; }"):
+                with self.subTest(failure=fail):
+                    self.check_step(fail + "\n" + script, False, **valid)
 
     def test_signed_decision_required_before_build_and_both_publishers(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")

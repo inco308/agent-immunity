@@ -206,12 +206,18 @@ jobs:
           APPROVAL_EXPIRES: ${{ needs.build.outputs.approval_expires }}
         shell: bash
         run: |
-          [[ -n "$BUSINESS_APPROVAL" && "$EXPECTED_APPROVAL" =~ ^[a-f0-9]{64}$ ]]
-          [[ "$APPROVAL_EXPIRES" =~ ^[1-9][0-9]{0,11}$ ]]
+          # Do not depend on errexit for compound commands on older Bash versions.
+          if [[ -z "$BUSINESS_APPROVAL" || ! "$EXPECTED_APPROVAL" =~ ^[a-f0-9]{64}$ || ! "$APPROVAL_EXPIRES" =~ ^[1-9][0-9]{0,11}$ ]]; then
+            echo "Missing or malformed business approval." >&2
+            exit 1
+          fi
           if [[ "$OSTYPE" == darwin* ]]; then checksum=(shasum -a 256); else checksum=(sha256sum); fi
-          actual=$(printf '%s' "$BUSINESS_APPROVAL" | "${checksum[@]}")
-          [[ "${actual%% *}" == "$EXPECTED_APPROVAL" ]]
-          (( $(date -u +%s) < APPROVAL_EXPIRES ))
+          actual=$(printf '%s' "$BUSINESS_APPROVAL" | "${checksum[@]}") || exit 1
+          now=$(date -u +%s) || exit 1
+          if [[ "${actual%% *}" != "$EXPECTED_APPROVAL" || ! "$now" =~ ^[1-9][0-9]{0,11}$ ]] || (( now >= APPROVAL_EXPIRES )); then
+            echo "Changed or expired business approval." >&2
+            exit 1
+          fi
       - &verify-tag-object
         name: Verify the remote annotated tag before publication
         env:
