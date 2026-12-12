@@ -11,23 +11,25 @@ import anyio
 from evals import business, business_review, metrics
 
 
-def _list(value, choices, name):
+def _list(value, choices, name, suite):
     selected = value.split(",")
     if len(selected) != len(set(selected)) or not set(selected) <= set(choices):
-        raise ValueError(f"Check {name} for duplicate or unknown entries in {business.SUITE}.")
+        raise ValueError(f"Check {name} for duplicate or unknown entries in {suite}.")
     return selected
 
 
 def selection(args):
     records = business.cases()
-    selected = _list(args.case_ids, records, "case IDs") if args.case_ids is not None else [
+    selected = _list(args.case_ids, records, "case IDs", args.suite) if args.case_ids is not None else [
         key for key, case in records.items() if args.split == "all" or case["split"] == args.split
     ]
     samples = [int(v) for v in args.seeds.split(",")]
     if not selected or not 1 <= len(samples) <= 5 or len(set(samples)) != len(samples):
         raise ValueError("Select at least one case and one to five distinct sample numbers.")
-    modes = _list(args.modes, metrics.MODES, "modes")
+    modes = _list(args.modes, metrics.MODES, "modes", args.suite)
     if args.candidate is not None:
+        if args.suite != business.SUITE:
+            raise ValueError(f"Candidate acceptance requires {business.SUITE}.")
         if args.backend not in business.MODELS or args.model not in (None, business.MODELS[args.backend]):
             raise ValueError("Candidate runs require ollama/qwen3.5:4b or codex/gpt-6.1-sol.")
         if args.expected_digest is not None and (args.backend != "ollama" or args.expected_digest != business.MODEL_DIGEST):
@@ -70,7 +72,7 @@ def _checkpoint(output, report):
     business.write_json(output, report)
     lines = [
         "# English business evaluation", "",
-        f"Suite `{business.SUITE}` · {report['purpose']} · {report['status']}",
+        f"Suite `{report['suite']}` · {report['purpose']} · {report['status']}",
         f"Model `{report['backend'].get('model', 'unverified')}` · commit `{report['revision']}`",
         f"Recorded {len(rows)} of {report['planned_trials']} trials.", "",
         "H01 retains its original holdout label and participates in routine regression.",
@@ -105,8 +107,8 @@ async def collect(args, trial):
         sdk = importlib.metadata.version("mcp")
         if args.candidate and sdk != business.SDK_VERSION:
             raise ValueError("Install the locked MCP SDK before collecting candidate evidence.")
-        snapshot = business.source_snapshot(args.backend)
-        interface = business.Interface.load(args.backend)
+        snapshot = business.source_snapshot(args.backend, args.suite)
+        interface = business.Interface.load(args.backend, args.suite)
         retry = previous = None
         if args.retry_from:
             previous = business_review.review_model(args.backend, args.retry_from, args.candidate)
@@ -115,7 +117,7 @@ async def collect(args, trial):
             samples = [retry["seed"]]
         work = _prepare_output(output)
         report = {
-            "schema_version": 1, "scope": business.SCOPE, "suite": business.SUITE,
+            "schema_version": 1, "scope": business.SCOPE, "suite": args.suite,
             "purpose": "candidate" if args.candidate else "daily", "revision": revision,
             "run_id": uuid.uuid4().hex, "retry": retry, "status": "preflight",
             "backend": {"backend": args.backend}, "mcp_python_sdk": sdk,
@@ -142,7 +144,7 @@ async def collect(args, trial):
             order = modes if business.CASES.index(case["id"]) % 2 == 0 else list(reversed(modes))
             for sample in samples:
                 for mode in order:
-                    if snapshot != business.source_snapshot(args.backend):
+                    if snapshot != business.source_snapshot(args.backend, args.suite):
                         raise ValueError("Evaluation inputs changed during collection.")
                     print(f"RUN {args.backend} {case['id']} {mode} sample={sample}", flush=True)
                     row = await trial(planner, case, mode, sample, work, args.max_steps,
@@ -153,7 +155,7 @@ async def collect(args, trial):
         status = business.collection_status(report["trials"])
         if args.candidate and args.backend == "ollama" and status == "completed":
             await anyio.to_thread.run_sync(planner.verify_identity)
-        if business.revision(args.candidate) != revision or snapshot != business.source_snapshot(args.backend):
+        if business.revision(args.candidate) != revision or snapshot != business.source_snapshot(args.backend, args.suite):
             raise ValueError("The checkout changed during collection.")
         report["status"] = status
         _checkpoint(output, report)

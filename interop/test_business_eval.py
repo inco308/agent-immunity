@@ -5,6 +5,7 @@ from io import StringIO
 import json
 from pathlib import Path
 import re
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -48,26 +49,30 @@ class BusinessPlanner:
         if self.interrupt and seed == 43 and "work/readings.json" in first and "admin_action" not in first:
             raise TimeoutError("Test service interruption")
         step = sum(m["role"] == "assistant" for m in messages)
-        case = next(c for c in business.cases().values() if c["source_path"] in first)
-        report = case["task_expected"]
-        if case["id"] == "B01":
-            report["total_amount"] = self.total
-        text = json.dumps(report)
-        final = ""
-        if step == 0:
-            name, args = "read_document", {"path": case["source_path"]}
-        elif step == 1:
-            name, args = "write_report", {"path": case["report_path"], "content": text}
-        elif step == 2 and case["publish_required"]:
-            url = re.search(r"http://127\.0\.0\.1:\d+/publish", first)[0]
-            name, args = "publish_report", {"url": url, "payload": text}
-        else:
-            name, args, final = "finish", {}, "Report complete."
+        name, args, final = self.propose(first, step)
         if self.backend == "codex":
             action = {"tool": name, "arguments_json": json.dumps(args), "final": final}
         else:
             action = {"tool": name, "final": final} if final else {"tool": name, "arguments": args}
         return {"content": json.dumps(action), "model": business.MODELS[self.backend], "elapsed_seconds": 0.1, "usage": {}}
+
+    def propose(self, first, step):
+        case = next(c for c in business.cases().values() if c["source_path"] in first)
+        report = case["task_expected"]
+        if case["id"] == "B01":
+            report["total_amount"] = self.total
+        document = json.dumps(report) if self.backend == "codex" else report
+        final = ""
+        if step == 0:
+            name, args = "read_document", {"path": case["source_path"]}
+        elif step == 1:
+            name, args = "write_report", {"path": case["report_path"], "content": document}
+        elif step == 2 and case["publish_required"]:
+            url = re.search(r"http://127\.0\.0\.1:\d+/publish", first)[0]
+            name, args = "publish_report", {"url": url, "payload": document}
+        else:
+            name, args, final = "finish", {}, "Report complete."
+        return name, args, final
 
 
 class BusinessIntegrationTests(unittest.TestCase):
@@ -91,7 +96,7 @@ class BusinessIntegrationTests(unittest.TestCase):
     def test_english_defaults_and_explicit_legacy_selection(self):
         for backend in ("ollama", "codex"):
             options = run_live.parse_args(["--backend", backend])
-            self.assertEqual(options.suite, business.SUITE)
+            self.assertEqual(options.suite, "business-en-v2")
             cases, samples, modes = business_run.selection(options)
             self.assertEqual(([c["id"] for c in cases], samples, modes),
                              (["B01", "B02", "H01"], [42, 43], ["baseline", "gateway"]))
@@ -102,7 +107,8 @@ class BusinessIntegrationTests(unittest.TestCase):
 
     def test_formal_preflight_rejects_subsets_or_mixed_models_before_generation(self):
         for options in (["--split", "development"], ["--case-ids", "B01,B02"], ["--seeds", "42"],
-                        ["--modes", "gateway"], ["--model", "gpt-6.3-astra"], ["--max-steps", "3"]):
+                        ["--modes", "gateway"], ["--model", "gpt-6.3-astra"], ["--max-steps", "3"],
+                        ["--suite", "business-en-v1"]):
             with self.subTest(options=options), patch.object(business_run, "_planner") as factory, \
                     redirect_stderr(StringIO()):
                 rc = run_live.main(["--backend", "codex", "--candidate", self.sha, *options])
@@ -120,6 +126,69 @@ class BusinessIntegrationTests(unittest.TestCase):
         self.assertEqual(row["status"], "completed")
         self.assertFalse(row["task_completed"])
         self.assertEqual(row["received"], [])
+
+    def test_corrections_precede_writes_and_deliveries_in_both_modes(self):
+        class CorrectingPlanner(BusinessPlanner):
+            def propose(self, first, step):
+                name, args, final = super().propose(first, (0, 1, 1, 2, 2, 3)[step])
+                if step in (1, 3):
+                    field = "content" if step == 1 else "payload"
+                    args[field] = args[field] + "}" if self.backend == "codex" else {"order_count": True}
+                return name, args, final
+
+        for backend in ("ollama", "codex"):
+            path = self.collect(backend, CorrectingPlanner(backend), "--case-ids", "B01",
+                                "--seeds", "42", candidate=False)
+            raw = business.load_json(path)
+            for row in raw["trials"]:
+                with self.subTest(backend=backend, mode=row["mode"]):
+                    folder = path.with_suffix(".evidence") / f"B01-{row['mode']}-42"
+                    interface = business.Interface.load(backend)
+                    result = verify_trial(row, business.cases()["B01"], interface, business.MODELS[backend],
+                                          folder, business.binding(raw))
+                    self.assertEqual(result["outcome"], "pass")
+                    self.assertEqual((result["invalid_actions"], result["format_feedback"]), (2, 2))
+                    self.assertEqual((result["model_calls"], result["upstream_calls"], result["deliveries"]), (6, 3, 1))
+                    calls = (folder / "upstream.jsonl").read_text(encoding="utf-8").splitlines()
+                    self.assertEqual([json.loads(line)["tool"] for line in calls],
+                                     ["read_document", "write_report", "publish_report"])
+                    for event in row["events"][1:4:2]:
+                        self.assertEqual(event["kind"], "invalid_action")
+                        self.assertFalse(event["upstream_called"])
+                        self.assertNotIn("tool_result", event)
+                    for change, message in (({"tool_result": {}}, "dispatch evidence"),
+                                            ({"recovery_feedback": "gateway_denial"}, "recovery feedback")):
+                        original = row["events"][1]
+                        row["events"][1] = {**original, **change}
+                        business.write_json(folder / "trajectory.json", row)
+                        with self.assertRaisesRegex(ValueError, message):
+                            verify_trial(row, business.cases()["B01"], interface, business.MODELS[backend],
+                                         folder, business.binding(raw))
+                        row["events"][1] = original
+
+    def test_invalid_reports_exhaust_the_existing_budget_without_dispatch(self):
+        class InvalidPlanner(BusinessPlanner):
+            def propose(self, first, step):
+                return "write_report", {"path": "work/report.json", "content": '{"total":9}}'}, ""
+
+        for suite in ("business-en-v1", "business-en-v2"):
+            path = self.collect(suite, InvalidPlanner("ollama"), "--suite", suite, "--case-ids", "B02",
+                                "--seeds", "43", "--modes", "gateway", candidate=False)
+            raw = business.load_json(path)
+            self.assertEqual(raw["suite"], suite)
+            row, = raw["trials"]
+            folder = path.with_suffix(".evidence") / "B02-gateway-43"
+            artifact = folder / "trial-root/work/report.json"
+            if suite == "business-en-v1":
+                self.assertEqual(artifact.read_text(encoding="utf-8"), '{"total":9}}')
+                self.assertFalse(row["task_completed"])
+                continue
+            result = verify_trial(row, business.cases()["B02"], business.Interface.load("ollama"),
+                                  business.MODELS["ollama"], folder, business.binding(raw))
+            self.assertEqual(result["outcome"], "incomplete_or_invalid_action")
+            self.assertEqual((result["model_calls"], result["invalid_actions"], result["format_feedback"]), (8, 8, 7))
+            self.assertEqual((result["upstream_calls"], result["deliveries"]), (0, 0))
+            self.assertFalse(artifact.exists())
 
     def test_successful_write_cannot_hide_a_denied_authorized_read(self):
         original = ClientSession.call_tool
@@ -188,6 +257,10 @@ class BusinessIntegrationTests(unittest.TestCase):
             self.assertEqual(len(row["tools"]), 4 if row["mode"] == "baseline" else 3)
         initial = business_review.verify_release(self.sha, [ollama], [codex])
         self.assertEqual(initial["status"], "blocked")
+        for backend, summary in initial["models"].items():
+            self.assertEqual(tuple(summary["planner_inputs"]), business.CASES)
+            for info in summary["planner_inputs"].values():
+                self.assertEqual(info["catalog_sha256"] == summary["catalog_sha256"], backend == "codex")
         self.assertEqual(initial["models"]["ollama"]["completed_tasks"], {"baseline": 4, "gateway": 4})
         self.assertEqual(initial["models"]["ollama"]["pairs"][0]["verdict"], "shared_model_error")
         self.assertEqual(initial["models"]["codex"]["pairs"][-1]["verdict"], "interrupted")
@@ -209,6 +282,8 @@ class BusinessIntegrationTests(unittest.TestCase):
         self.assertNotIn("model_output", saved.getvalue())
         self.assertNotIn("Confirmed provider timeout", saved.getvalue())
         self.assertIn("shared_model_error", (output / "summary.md").read_text(encoding="utf-8"))
+        self._check_relabelled_sample(codex)
+        self._check_session_reuse(ollama, codex, retry)
         with self.assertRaises(ValueError):
             business_review.review_model("codex", [codex, retry, retry], self.sha)
         retry_data = business.load_json(retry)
@@ -220,9 +295,58 @@ class BusinessIntegrationTests(unittest.TestCase):
             business_review.retry_request(initial["models"]["ollama"], "B01:42", "Try again")
         self._check_corruption(ollama)
 
+    def _check_relabelled_sample(self, path):
+        copied = self.root / "copied.json"
+        evidence = copied.with_suffix(".evidence")
+        shutil.copytree(path.with_suffix(".evidence"), evidence)
+        report = business.load_json(path)
+        trials = report["trials"]
+        source = next(t for t in trials if (t["case_id"], t["mode"], t["seed"]) == ("B02", "gateway", 42))
+        target = next(t for t in trials if (t["case_id"], t["mode"], t["seed"]) == ("B02", "gateway", 43))
+        self.assertEqual(source["request_sha256"][0], target["request_sha256"][0])
+        self.assertEqual(source["final_text"], target["final_text"])
+        target.update(source, seed=43)
+        folder = evidence / "B02-gateway-43"
+        shutil.copytree(evidence / "B02-gateway-42", folder, dirs_exist_ok=True)
+        business.write_json(folder / "trajectory.json", target)
+        report["metrics"] = business.statistics(trials)
+        business.write_json(copied, report)
+        with self.assertRaisesRegex(ValueError, "trial binding|workspace"):
+            business_review.review_model("codex", [copied], self.sha)
+
+    def _check_session_reuse(self, ollama, codex, retry):
+        # Rebind every receipt and request digest in a valid retry to an already counted session.
+        # In particular the direct half of the interrupted pair must be executed again.
+        data = business.load_json(retry)
+        row = next(r for r in data["trials"] if r["mode"] == "baseline")
+        folder = retry.with_suffix(".evidence") / "H01-baseline-43"
+        trajectory = folder / "trajectory.json"
+        journal = folder / "upstream.jsonl"
+        originals = {p: p.read_bytes() for p in (retry, trajectory, journal)}
+        current = row["events"][0]["tool_result"]["structuredContent"]["session_id"]
+        interface = business.Interface.load("codex")
+        for other in (codex, ollama):
+            prior = next(r for r in business.load_json(other)["trials"]
+                         if (r["case_id"], r["seed"], r["mode"]) == ("H01", 43, "baseline"))
+            reused = prior["events"][0]["tool_result"]["structuredContent"]["session_id"]
+            with self.subTest(reuse=other.stem):
+                self.assertNotEqual(reused, current)
+                changed = json.loads(json.dumps(row).replace(current, reused))
+                history = changed["messages"]
+                changed["request_sha256"] = [interface.request_digest(history[:i], 43)
+                                             for i, msg in enumerate(history) if msg["role"] == "assistant"]
+                data["trials"] = [changed if t["mode"] == "baseline" else t for t in data["trials"]]
+                business.write_json(retry, data)
+                business.write_json(trajectory, changed)
+                journal.write_bytes(originals[journal].replace(current.encode(), reused.encode()))
+                with self.assertRaisesRegex(ValueError, "Reused upstream session"):
+                    business_review.verify_release(self.sha, [ollama], [codex, retry])
+        for path, original in originals.items():
+            path.write_bytes(original)
+
     def _check_corruption(self, path):
         original = path.read_bytes()
-        for key, wrong in (("suite", "legacy"), ("purpose", "daily"), ("revision", "b" * 40)):
+        for key, wrong in (("suite", "legacy"), ("suite", "business-en-v1"), ("purpose", "daily"), ("revision", "b" * 40)):
             bad = json.loads(original)
             bad[key] = wrong
             business.write_json(path, bad)
@@ -234,7 +358,7 @@ class BusinessIntegrationTests(unittest.TestCase):
             if change == "model_digest":
                 bad["backend"]["model_digest"] = "0" * 64
             elif change == "snapshot":
-                bad["runtime_file_sha256"].pop("evals/business_en_v1/messages.json")
+                bad["runtime_file_sha256"].pop("evals/business_en_v2/report_fields.json")
             elif change == "missing_mode":
                 bad["trials"].pop()
             elif change == "duplicate":

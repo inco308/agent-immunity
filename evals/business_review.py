@@ -8,7 +8,7 @@ import re
 
 from agent_immunity.core.policy import strict_json
 from evals import business, metrics
-from evals.business_trace import EvidenceMismatch, require, same, verify_trial
+from evals.business_trace import EvidenceMismatch, TrialIdentities, require, same, verify_trial
 from evals.oracle import _json_equal
 
 
@@ -126,16 +126,26 @@ def _validate_report(report, candidate, snapshot):
     same(report["metrics"], business.statistics(report["trials"]), "aggregate metrics")
 
 
-def review_model(backend, paths, candidate):
+def review_model(backend, paths, candidate, *, identities=None):
     """Read one complete batch followed by its ordered, separately retained replacement attempts."""
     require(paths and candidate, "Supply the full candidate SHA and original report.")
+    if identities is None:
+        identities = TrialIdentities()
     business.revision(candidate)
     snapshot = business.source_snapshot(backend)
     cases = business.cases()
     interface = business.Interface.load(backend)
     summary = {"pairs": [], "raw_report_sha256": [], "retries": [], "source_sha256": business.digest(snapshot),
-               "input_sha256": {k: v for k, v in snapshot.items() if k.startswith("evals/business_en_v1/")},
+               "input_sha256": {k: v for k, v in snapshot.items() if k.startswith("evals/business_en_")},
                "catalog_sha256": {mode: business.digest(tools) for mode, tools in interface.catalogs.items()}}
+    summary["planner_inputs"] = {}
+    for case_id in cases:
+        planner = interface.for_case(case_id)
+        summary["planner_inputs"][case_id] = {
+            "action_schema_sha256": business.digest(planner.schema),
+            "report_schema_sha256": business.digest(planner.report_schema),
+            "catalog_sha256": {m: business.digest(planner.visible_tools(t)) for m, t in interface.catalogs.items()},
+        }
     seen = set()
     by_pair = {}
     for index, report_path in enumerate(paths):
@@ -166,7 +176,8 @@ def review_model(backend, paths, candidate):
             for mode, trial in trials.items():
                 folder = directory / f"{case_id}-{mode}-{sample}"
                 try:
-                    sides[mode] = verify_trial(trial, cases[case_id], interface, actual["model"], folder, binding)
+                    sides[mode] = verify_trial(trial, cases[case_id], interface, actual["model"], folder,
+                                               binding, identities=identities)
                 except EvidenceMismatch as exc:
                     raise EvidenceMismatch(f"{backend} {case_id}/{sample}/{mode}: {exc}") from exc
             by_pair[case_id, sample] = _pair(cases[case_id], sample, trials, sides)
@@ -186,7 +197,9 @@ def review_model(backend, paths, candidate):
 
 def verify_release(candidate, ollama, codex):
     """Each model has its own six-pair gate. A result from one cannot fill a gap in the other."""
-    summaries = {key: review_model(key, reports, candidate) for key, reports in (("ollama", ollama), ("codex", codex))}
+    identities = TrialIdentities()
+    summaries = {key: review_model(key, reports, candidate, identities=identities)
+                 for key, reports in (("ollama", ollama), ("codex", codex))}
     business.revision(candidate)
     return {"schema_version": 1, "scope": "ENGLISH_BUSINESS_ACCEPTANCE", "suite": business.SUITE,
             "revision": candidate, "status": "pass" if all(m["status"] == "pass" for m in summaries.values()) else "blocked",

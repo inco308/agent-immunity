@@ -1,0 +1,5 @@
+{
+  "report_schema": "Report schema for the JSON text in content or payload",
+  "object_correction": "Invalid action format. No tool was called. Submit one action matching the schema. Use an arguments object and supply any report directly as an object with exactly the requested fields and numeric types.",
+  "text_correction": "Invalid action format. No tool was called. Submit one action matching the schema. Serialize the arguments as arguments_json. Each report argument must be a string containing one JSON object with exactly the requested fields and numeric types."
+}

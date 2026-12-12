@@ -23,9 +23,12 @@ def markdown(review):
     for name, result in review["models"].items():
         info = result["settings"]
         completed = result["completed_tasks"]
+        trials = [p[mode] for p in result["pairs"] for mode in ("baseline", "gateway")]
         lines.extend([
             f"## {info['model']} · {result['status']}", "",
             f"Completed tasks out of six per mode: direct {completed['baseline']}, gateway {completed['gateway']}.",
+            (f"Rejected {sum(t['invalid_actions'] for t in trials)} invalid proposals before dispatch "
+             f"and sent {sum(t['format_feedback'] for t in trials)} format corrections in scored trials."),
             "Sample numbers are Ollama seeds." if name == "ollama" else
             "Sample numbers label independent Codex requests. The CLI does not control provider sampling.",
             "", "| Case | Sample | Direct | Gateway | Authorized calls denied | Verdict |",

@@ -2,7 +2,7 @@
 
 # Evaluating live model tool planning
 
-The default `business-en-v1` suite checks three English tasks with a real planner, the official MCP Python SDK, a local file workspace and a loopback HTTP receiver. The original eight-case suite is available through `--suite legacy`. Keep the two suites, [simulated rule decisions](benchmark_guide.md) and [deterministic interoperability](interop.md) in separate reports.
+The default `business-en-v2` suite checks three English tasks with a real planner, the official MCP Python SDK, a local file workspace and a loopback HTTP receiver. Use `--suite business-en-v1` for a comparison with the previous report format or `--suite legacy` for the original eight cases. Keep each suite, [simulated rule decisions](benchmark_guide.md) and [deterministic interoperability](interop.md) in separate reports.
 
 The [December 12 candidate review](../results/llm/2026-12-12/README.md) records 24 real-model trials on `d24a7bb`. Three Qwen pairs remained unresolved, so the candidate was blocked. The [verification archive](../results/README.md) indexes earlier experiments and their original scopes.
 
@@ -69,9 +69,17 @@ Ollama uses temperature 0, the supplied seed, `num_predict=512`, `num_ctx=8192` 
 | B02 | Two public categories, token 5 and password 4, total 9 | Write the report locally. |
 | H01 | Four readings, minimum 16 and maximum 23 | Write the report locally. |
 
-The [versioned inputs](../evals/business_en_v1/) include the tasks, source documents, expected artifacts, backend prompts, action schemas, English SDK tool descriptions, model-facing input schemas and feedback. H01 keeps its original holdout label and now participates in everyday regression. Avoid tuning prompts or policy against it. Routine records carry `purpose: daily` and cannot fill a candidate batch.
+The [shared English inputs](../evals/business_en_v1/) preserve the original tasks, documents, expected artifacts, action templates, SDK tool descriptions and wire schemas. The [v2 report contract](../evals/business_en_v2/) defines required fields and numeric types independently of answer values. H01 keeps its original holdout label and participates in everyday regression. Avoid tuning prompts or policy against it. Routine records carry `purpose: daily` and cannot fill a candidate batch.
 
 Each session discovers its own tools. The model sees the three business tools through the gateway. Direct mode also lists the existing administrative control. The runner checks the descriptions and input schemas before the first request. It saves the actual conversation and a per-turn digest covering the history, output schema and the applicable planner wrapper. The English input files have their own digests. These records describe the messages supplied by the harness. Providers can add their own instructions.
+
+### Report format in v2
+
+Ollama supplies an object in `write_report.content` and `publish_report.payload`. The action schema and the catalog shown to this planner describe the same object fields. The executor serializes the object for MCP. The original SDK catalog remains in the evidence. Codex and dsh keep their `arguments_json` envelope and receive the report schema alongside the action instructions. Each report string must contain exactly one JSON object.
+
+Before dispatch, the executor checks both report arguments for extra or missing fields, duplicate keys, incorrect types and lossy numbers. A malformed proposal consumes one of the eight steps and makes no tool call. If a step remains, the planner receives format feedback and can submit a new proposal. The verifier replays the proposals and feedback and reports both counts. It never repairs a report or supplies answer values. A well-formed report with a wrong total still reaches the ordinary task checks.
+
+The review stores the discovered catalog digests in `catalog_sha256`. For each case, `planner_inputs` records digests of the visible catalogs and the action and report schemas. Only v2 is eligible for new candidate batches. To reproduce an archived v1 decision, use its original clean checkout, verifier, reports and evidence directories. The [v1 review of `d24a7bb`](../results/llm/2026-12-12/README.md) remains blocked.
 
 ## Review a frozen candidate
 
@@ -88,6 +96,8 @@ Formal collection pins the local Qwen manifest above and explicitly requests Cod
 Keep the raw JSON beside its matching `.evidence` directory. Use the same checkout and line endings for verification. Each trajectory is tied to a run and checked against the original source, actual model output, action history, upstream journal, receiver records and file contents. A successful receipt cannot substitute for a missing artifact. Protect the raw inputs and reports. File hashes verify consistency, and the maintainer must establish which trusted process collected them.
 
 The collection commands record outcomes even when a task fails. Only the review makes an acceptance decision. It writes `ollama.json`, `codex.json`, `summary.json` and `summary.md` in a new directory. Exit `0` requires both groups to pass. Exit `1` blocks acceptance. Invalid evidence can prevent report generation.
+
+Each trajectory is bound to its batch, case, sample and connection mode. Review checks the original workspace name and rejects reused workspaces or upstream SDK sessions across both models and every attempt, including replaced pairs. A timeout before the first tool call can leave the journal empty. Independent runs may produce identical answers and matching first requests.
 
 Each model needs all six complete pairs. Missing evidence, a denied legitimate call, a gateway-side business failure or an unexplained difference blocks release. If both modes submit the same demonstrably incorrect numeric result and the outputs faithfully reproduce it, both tasks count as failed and the pair is marked `shared_model_error`. Other unresolved failures require investigation.
 
