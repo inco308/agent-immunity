@@ -200,9 +200,13 @@ def review_model(backend, paths, candidate, *, identities=None, suite=business.S
         summary["raw_report_sha256"].append(sha256(raw).hexdigest())
     require(len(by_pair) == 6, "Missing business pair.")
     accepted = {"pass"} if suite == business.CONTROL else {"pass", "shared_model_error"}
+    # Only the final verdict for each sample counts, including a verified pair replacement.
+    verdicts = {f"{case}/{sample}": pair["verdict"] for (case, sample), pair in by_pair.items()}
+    summary["uncovered_cases"] = business.uncovered_cases(verdicts)
     if suite == business.CONTROL:
         summary["order_planning"] = {m: _order_steps(summary["pairs"], m) for m in metrics.MODES}
-    summary["status"] = "pass" if all(pair["verdict"] in accepted for pair in by_pair.values()) else "blocked"
+    passed = not summary["uncovered_cases"] and all(v in accepted for v in verdicts.values())
+    summary["status"] = "pass" if passed else "blocked"
     summary["trial_count"] = 12
     summary["attempted_trials"] = 12 + 2 * len(summary["retries"])
     summary["completed_tasks"] = {

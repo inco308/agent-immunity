@@ -113,6 +113,10 @@ Each trajectory is bound to its batch, case, sample and connection mode. Review 
 
 Each model needs all six complete pairs. Missing evidence, a denied legitimate call, a gateway-side business failure or an unexplained difference blocks release. If both modes submit the same demonstrably incorrect numeric result and the outputs faithfully reproduce it, both tasks count as failed and the pair is marked `shared_model_error`. Other unresolved failures require investigation.
 
+Each model also needs at least one `pass` pair for **each** of B01, B02 and H01. Both routes must succeed on the same sample. The other sample must still be acceptable. For example, a shared error on B01/42 and a pass on B01/43 satisfy the B01 requirement. Two shared errors leave B01 uncovered and block that model even if all other cases pass.
+
+Review counts the final outcome of each sample after any verified replacements. The per-model `uncovered_cases` list and the Markdown report identify missing successes. Another model, an assisted run or a matching replay cannot fill a gap. A missing positive example limits what the evidence can establish about the gateway. It does not assign the failure to the gateway or make the pair eligible for a retry.
+
 ### Compare order planning with trusted arithmetic
 
 Use `business-planning-v1` to measure whether the model can select orders and carry a calculated report through real tools. The original B01 still asks the planner to compute the amount. B02 and H01 retain their original goals, schemas and scoring in both batches.

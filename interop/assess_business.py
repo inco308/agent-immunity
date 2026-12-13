@@ -26,6 +26,8 @@ def _tasks(section, title):
     ]
     issues = []
     for group in section["models"].values():
+        if group["uncovered_cases"]:
+            issues.append(f"- {group['model']} has no passing pair for {', '.join(group['uncovered_cases'])}.")
         for mode, score in group["modes"].items():
             failures = score["failures"]
             denials = "n/a"

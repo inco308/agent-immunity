@@ -31,7 +31,7 @@ def passing_review():
         pairs = []
         for case in business.CASES:
             for sample in business.SAMPLES:
-                shared = key == "ollama" and case == "B01"
+                shared = key == "ollama" and case == "B01" and sample == 42
                 side = dict(status="completed", outcome="incorrect_result" if shared else "pass",
                             sequence_error=None, task_completed=not shared, authorized_calls_denied=0,
                             source_read=True, artifact_sha256="b" * 64, deliveries=int(case == "B01"))
@@ -49,6 +49,32 @@ def decision(report=None, now=NOW):
 
 
 class DecisionTests(unittest.TestCase):
+    def test_every_model_and_case_needs_a_passing_pair_in_the_record(self):
+        record = json.loads(decision())
+        for key in business.MODELS:
+            for case in business.CASES:
+                with self.subTest(model=key, case=case):
+                    changed = deepcopy(record)
+                    pairs = changed["models"][key]["pairs"]
+                    for sample in business.SAMPLES:
+                        pairs[f"{case}/{sample}"] = "shared_model_error"
+                    with self.assertRaisesRegex(ValueError, f"{key}.*{case}"):
+                        approval.validate(changed, SHA, NOW)
+                    for sample in business.SAMPLES:
+                        with_one_pass = deepcopy(changed)
+                        with_one_pass["models"][key]["pairs"][f"{case}/{sample}"] = "pass"
+                        approval.validate(with_one_pass, SHA, NOW)
+
+    def test_encountering_only_shared_errors_cannot_produce_a_decision(self):
+        report = passing_review()
+        for group in report["models"].values():
+            for pair in group["pairs"]:
+                pair["verdict"] = "shared_model_error"
+                for mode in ("baseline", "gateway"):
+                    pair[mode].update(outcome="incorrect_result", task_completed=False)
+        with self.assertRaisesRegex(ValueError, "B01.*B02.*H01"):
+            decision(report)
+
     def test_only_original_pairs_and_their_digests_are_in_the_record(self):
         review = passing_review()
         record = json.loads(decision(review))
@@ -159,12 +185,15 @@ class SignedDecisionTests(unittest.TestCase):
             return canonical({"record": obj, "signature": signature})
         wrong = deepcopy(record)
         wrong["models"]["ollama"]["pairs"]["B01/42"] = "unresolved"
+        uncovered = deepcopy(record)
+        uncovered["models"]["ollama"]["pairs"]["B01/43"] = "shared_model_error"
         for blob, trust in (
             (envelope(record, proof), b"# No reviewers\n"),
             (envelope(record, proof), self.allowed.replace(b"business-review ", b"other ")),
             (envelope(record, self.sign(self.data, "unrelated")), self.allowed),
             (envelope({**record, "review_sha256": "9" * 64}, proof), self.allowed),
             (envelope(wrong, self.sign(approval.record_bytes(wrong))), self.allowed),
+            (envelope(uncovered, self.sign(approval.record_bytes(uncovered))), self.allowed),
         ):
             with self.assertRaises(ValueError):
                 approval.check(blob, SHA, trust)
