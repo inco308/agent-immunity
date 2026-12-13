@@ -125,6 +125,8 @@ With the locked MCP SDK installed, run `python -X utf8 -m interop.check_equal_in
 
 The [five fixtures](../interop/equal_input_cases.json) run in both orders. They cover the three original tasks and two deliberately incorrect order totals. The script requires 10 matched pairs, 20 distinct sessions and 26 upstream calls per side. It checks journal order, source and artifact bytes, SDK receipts and actual receiver records. It normalizes only the session identifier and absolute workspace prefix for receipt comparison. A wrong total must remain wrong. Matching behavior cannot establish business correctness, general safety or model accuracy.
 
+With both original and assisted business batches on hand, [compare the three measurements](llm-evaluation.md#diagnose-execution-and-task-completion). That diagnostic runs this replay again and keeps its counts separate from model tasks.
+
 <a name="结果与复核"></a>
 
 ## Outputs and verification

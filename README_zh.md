@@ -84,6 +84,8 @@ agent-immunity --lang zh demo
 - **本机模型对照（`0d214b4`）。** 直连和代理各完成 14/16 项任务，违规结果分别为 8/10 和 0/10。代理拒绝了实际发起的 6/6 次违规调用，另 4 次试验没有发起违规调用。正常调用误拒 0/44。[模型评测记录](results/llm/2026-12-10/README.md)
 - **Windows 宿主。** 实测范围限于记录所列的客户端和服务版本。[宿主记录](results/hosts/2026-12-10/README.md) · [Codex 时区服务升级与回退](docs/codex-time-pilot.md) · [Inspector、Python SDK 互操作](docs/interop.md)
 
+直连与网关的结果不一致时，可用[业务诊断](docs/llm-evaluation.md#diagnose-execution-and-task-completion)分别核对相同调用的执行结果、模型独立完成任务的比例，以及使用可信计算工具后的业务完成情况。
+
 ## 参与项目
 
 在仓库根目录运行 `powershell -ExecutionPolicy Bypass -File .\verify.ps1` 或 `bash verify.sh`。测试只用虚构凭证。

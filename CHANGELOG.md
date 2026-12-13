@@ -6,6 +6,7 @@ Agent Immunity follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- The optional [business diagnostic](docs/llm-evaluation.md#diagnose-execution-and-task-completion) reports gateway execution, original model tasks and workflows with trusted order arithmetic separately. Run `python -m interop.assess_business` from a checkout. It exits `1` if a check fails or a review is blocked and cannot issue release approval.
 - Business review now checks read, write and delivery order and rejects extra writes. [Equal-input replay](docs/interop.md#equal-input-replay) runs in CI. The [release workflow](docs/releasing.md#sign-the-business-decision) requires a signed decision for the exact tested commit.
 - English business evaluation v3 removes SDK session IDs and local write paths from planner feedback while retaining the full receipts for review. A separate [order planning control](docs/llm-evaluation.md#compare-order-planning-with-trusted-arithmetic) measures selection and delivery with controller-calculated amounts. The original tasks still determine release readiness.
 - The [English business review of `d24a7bb`](results/llm/2026-12-12/README.md) records a blocked release decision and the evidence for three unresolved Qwen pairs. The [verification archive](results/README.md) indexes the original reports. This documentation update leaves the tested code and inputs unchanged.

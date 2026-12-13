@@ -61,7 +61,7 @@ npm ci --prefix interop --ignore-scripts --no-audit --no-fund
 npm ci --prefix interop/filesystem --ignore-scripts --no-audit --no-fund
 python -I -B interop/check_filesystem_upgrade.py
 python -X utf8 interop/run_e2e.py
-python -X utf8 -m unittest interop.test_capture_catalog interop.test_llm_harness interop.test_ollama_recovery interop.test_business_eval -v
+python -X utf8 -m unittest interop.test_capture_catalog interop.test_llm_harness interop.test_ollama_recovery interop.test_business_eval interop.test_equal_inputs -v
 ```
 
 ## What CI runs

@@ -32,6 +32,8 @@ Before publishing 0.3.0, freeze the candidate and collect fresh `business-en-v3`
 
 The optional [planning control](llm-evaluation.md#compare-order-planning-with-trusted-arithmetic) runs 24 additional trials with its own identity. Its B01 calculator belongs to the evaluation controller. Never substitute a control for a release trial or treat a change in a model's arithmetic as a gateway denial.
 
+When both sets of batches are available, the optional [business diagnostic](llm-evaluation.md#diagnose-execution-and-task-completion) shows equal-input execution, original task completion and assisted workflows separately. It cannot issue a release decision.
+
 Require both model reports to pass. Missing or mixed evidence, an authorized call denied, a gateway-induced business failure or an unexplained difference within a pair blocks release. Count a verified shared model error in both business failure totals. After a diagnosed service interruption, replace only the affected pair and retain all attempts. Keep routine runs, scripted CI checks and the historical `0d214b4` results separate. The candidate check still requires a maintainer to review the evidence before publication.
 
 <a name="发布前仍需确认"></a>
