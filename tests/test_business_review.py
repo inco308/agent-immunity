@@ -300,6 +300,33 @@ class BusinessGateTests(unittest.TestCase):
             with self.subTest(change=update), self.assertRaises(ValueError):
                 review.settings("codex", {**report, "backend": {**model, **update}})
 
+    def test_only_request_timeout_tolerates_equivalent_json_number_types(self):
+        initial = {"model": "fixture", "max_steps": 8, "stateless": True, "request_timeout": 240}
+        for integer in (1, 240, 600):
+            left = {**initial, "request_timeout": integer}
+            right = {**initial, "request_timeout": float(integer)}
+            before = (business.digest(left), business.digest(right))
+            self.assertNotEqual(*before)
+            review.same_settings(left, right, "retry settings")
+            review.same_settings(right, left, "control and primary model settings")
+            self.assertEqual((business.digest(left), business.digest(right)), before)
+        fractional = {**initial, "request_timeout": 240.5}
+        review.same_settings(fractional, fractional, "retry settings")
+        for change in ({"request_timeout": 241}, {"request_timeout": 240.00000000000003},
+                       {"max_steps": 8.0}, {"stateless": 1}, {"model": "other"}, {"extra": None}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "retry settings"):
+                review.same_settings(initial, {**initial, **change}, "retry settings")
+
+    def test_invalid_timeouts_are_rejected_before_comparison(self):
+        for seconds in (False, True, "240", None, 0, -1, 600.1, 10**500, float("nan"),
+                        float("inf"), float("-inf")):
+            bad = {"request_timeout": seconds}
+            for left, right in ((bad, bad), (bad, {"request_timeout": 1}), ({"request_timeout": 1}, bad)):
+                with self.subTest(seconds=seconds), self.assertRaisesRegex(ValueError, "Invalid request timeout"):
+                    review.same_settings(left, right, "retry settings")
+        with self.assertRaisesRegex(ValueError, "Invalid request timeout"):
+            review.same_settings({}, {}, "retry settings")
+
     def test_only_diagnosed_interruptions_can_be_replaced(self):
         self.assertIsNone(business.service_error(CodexBackendError("Invalid response")))
         self.assertEqual(business.service_error(CodexTimeout()), "service_timeout")

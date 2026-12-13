@@ -126,6 +126,33 @@ class BusinessIntegrationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             business_run.selection(run_live.parse_args(["--backend", "ollama", "--case-ids", "I01"]))
 
+    def test_timeout_equivalence_in_both_retry_directions(self):
+        explicit = ("--request-timeout", "240")
+        for initial, replacement in (((), explicit), (explicit, ())):
+            with self.subTest(initial=initial):
+                label = "explicit" if initial else "default"
+                batch = self.collect(label, BusinessPlanner("codex", interrupt=True), *initial, code=1)
+                original = batch.read_bytes()
+                flags = ("--retry-from", str(batch), "--retry-pair", "H01:43",
+                         "--retry-reason", "Confirmed provider timeout.")
+                changed = BusinessPlanner("codex")
+                self.collect(label + "-changed", changed, *flags, "--request-timeout", "241", code=1)
+                self.assertEqual(changed.requests, [])
+                retry = self.collect(label + "-retry", BusinessPlanner("codex"), *flags, *replacement)
+                retried = retry.read_bytes()
+                self.assertIs(type(json.loads(original)["request_timeout"]), float if initial else int)
+                self.assertIs(type(json.loads(retried)["request_timeout"]), float if replacement else int)
+                reports = [batch, retry]
+                result = business_review.review_model("codex", reports, self.sha)
+                self.assertEqual((result["status"], result["trial_count"], result["attempted_trials"]),
+                                 ("pass", 12, 14))
+                self.assertEqual((batch.read_bytes(), retry.read_bytes()), (original, retried))
+                amended = json.loads(retried)
+                amended["request_timeout"] = 241
+                business.write_json(retry, amended)
+                with self.assertRaisesRegex(ValueError, "retry settings"):
+                    business_review.review_model("codex", reports, self.sha)
+
     def test_formal_preflight_rejects_subsets_or_mixed_models_before_generation(self):
         for options in (["--split", "development"], ["--case-ids", "B01,B02"], ["--seeds", "42"],
                         ["--modes", "gateway"], ["--model", "gpt-6.3-astra"], ["--max-steps", "3"],
@@ -407,7 +434,8 @@ class BusinessIntegrationTests(unittest.TestCase):
         self._check_corruption(ollama)
 
     def _check_planning_control(self, ollama, codex, retry, primary):
-        left, right = [self.collect("control-" + name, BusinessPlanner(name), "--suite", business.CONTROL)
+        left, right = [self.collect("control-" + name, BusinessPlanner(name), "--suite", business.CONTROL,
+                                    "--request-timeout", "240")
                        for name in ("ollama", "codex")]
         controls = {"control_ollama": [left], "control_codex": [right]}
         blocked = business_review.verify_release(self.sha, [ollama], [codex], **controls)
