@@ -64,6 +64,12 @@ def trial_binding(run_id, row):
     return digest([run_id, row["case_id"], row["seed"], row["mode"]])
 
 
+def uncovered_cases(verdicts):
+    """Return cases with no passing direct/gateway pair in one model's final verdict map."""
+    return [case for case in CASES
+            if not any(verdicts.get(f"{case}/{sample}") == "pass" for sample in SAMPLES)]
+
+
 def statistics(rows):
     summary = metrics.summarize(rows)
     return {key: summary[key] for key in ("trial_count", "modes", "comparison")}

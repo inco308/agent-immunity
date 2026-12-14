@@ -72,6 +72,8 @@ def validate(record, revision, now):
         require(isinstance(pairs, dict) and pairs.keys() == _pairs()
                 and all(v in ("pass", "shared_model_error") for v in pairs.values()),
                 "Missing or blocked business pair.")
+        uncovered = business.uncovered_cases(pairs)
+        require(not uncovered, f"{key} has no passing pair for {', '.join(uncovered)}.")
         require(_hash(group["source_sha256"]), "Invalid runtime digest.")
         hashes = group["raw_report_sha256"]
         require(isinstance(hashes, list) and hashes and all(_hash(h) for h in hashes)

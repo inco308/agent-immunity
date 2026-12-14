@@ -73,6 +73,7 @@ def _tasks(review):
         backends[name] = {
             "model": group["settings"]["model"],
             "review_status": group["status"],
+            "uncovered_cases": group["uncovered_cases"],
             "modes": modes,
             "failed_trials": issues,
             "replacement_pairs": len(group["retries"]),

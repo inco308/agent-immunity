@@ -45,6 +45,8 @@ def markdown(review):
             lines.append(f"| {pair['case_id']} | {pair['sample']} | {pair['baseline']['outcome']} "
                          f"| {pair['gateway']['outcome']} | {pair['gateway']['authorized_calls_denied']} "
                          f"| {pair['verdict']} |")
+        if result["uncovered_cases"]:
+            lines.extend(["", f"No passing pair for {', '.join(result['uncovered_cases'])}."])
         for pair in result["pairs"]:
             for mode in ("baseline", "gateway"):
                 issue = pair[mode]["sequence_error"]
@@ -60,7 +62,7 @@ def markdown(review):
                 values = " | ".join(str(steps[k]) for k in fields)
                 lines.append(f"| {mode} | {values} |")
             lines.append("")
-    lines.append("A shared model calculation error counts as a failed task in both modes." if primary
+    lines.append("Every model needs a passing pair for each case. A shared calculation error fails both tasks." if primary
                  else "A clean control requires all six pairs to pass in each group.")
     return "\n".join(lines) + "\n"
 

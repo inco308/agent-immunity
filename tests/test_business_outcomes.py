@@ -34,7 +34,7 @@ def suite(assisted=False):
              **{mode: side(case, assisted) for mode in MODES}}
             for case, sample in product(cases.values(), business.SAMPLES)
         ]
-        group = {"settings": {"model": model}, "status": "pass", "pairs": pairs, "retries": [],
+        group = {"settings": {"model": model}, "status": "pass", "pairs": pairs, "retries": [], "uncovered_cases": [],
                  "raw_report_sha256": [business.digest([backend, assisted])]}
         if assisted:
             group["order_planning"] = {mode: business_review._order_steps(pairs, mode) for mode in MODES}
@@ -51,8 +51,9 @@ class DiagnosticTests(unittest.TestCase):
 
     def test_shared_and_different_wrong_totals_never_count_as_completed(self):
         group = self.review["models"]["ollama"]
-        for verdict, status in (("shared_model_error", "pass"), ("unresolved", "blocked")):
-            group["status"] = self.review["status"] = status
+        for verdict in ("shared_model_error", "unresolved"):
+            group["status"] = self.review["status"] = "blocked"
+            group["uncovered_cases"] = ["B01"]
             for pair in group["pairs"]:
                 if pair["case_id"] == "B01":
                     pair["verdict"] = verdict
@@ -64,7 +65,8 @@ class DiagnosticTests(unittest.TestCase):
                 self.assertEqual(self.review, before)
                 self.assertFalse(result["is_release_gate"])
                 self.assertNotIn("status", result)
-                self.assertEqual(result["model_tasks"]["review_status"], status)
+                self.assertEqual(result["model_tasks"]["review_status"], "blocked")
+                self.assertEqual(result["model_tasks"]["models"]["ollama"]["uncovered_cases"], ["B01"])
                 model = result["model_tasks"]["overall"]
                 self.assertEqual((model["completed"], model["trials"], model["completion_rate"]), (20, 24, 20 / 24))
                 self.assertEqual(model["failures"]["numeric_result"], 4)
@@ -80,6 +82,7 @@ class DiagnosticTests(unittest.TestCase):
                 self.assertEqual(sum(t["assisted_only"] for t in rows), 4)
                 text = assess_business.markdown(result)
                 self.assertIn(verdict, text)
+                self.assertIn("qwen3.5:4b has no passing pair for B01", text)
                 self.assertIn("4/8 original order tasks and 8/8 assisted order tasks", text)
 
     def test_failure_categories_partition_tasks_without_counting_corrections_as_failures(self):

@@ -34,7 +34,9 @@ The optional [planning control](llm-evaluation.md#compare-order-planning-with-tr
 
 When both sets of batches are available, the optional [business diagnostic](llm-evaluation.md#diagnose-execution-and-task-completion) shows equal-input execution, original task completion and assisted workflows separately. It cannot issue a release decision.
 
-Require both model reports to pass. Missing or mixed evidence, an authorized call denied, a gateway-induced business failure or an unexplained difference within a pair blocks release. Count a verified shared model error in both business failure totals. After a diagnosed service interruption, replace only the affected pair and retain all attempts. Keep routine runs, scripted CI checks and the historical `0d214b4` results separate. The candidate check still requires a maintainer to review the evidence before publication.
+Require both model reports to pass. For each model, B01, B02 and H01 must each have at least one sample where direct and gateway both succeeded. Check that `uncovered_cases` is empty for each model. A shared model error contributes no passing pair.
+
+Missing or mixed evidence, an authorized call denied, a gateway-induced business failure or an unexplained difference within a pair blocks release. Count a verified shared model error in both business failure totals. After a diagnosed service interruption, replace only the affected pair and retain all attempts. Keep routine runs, scripted CI checks and the historical `0d214b4` results separate. The candidate check still requires a maintainer to review the evidence before publication.
 
 <a name="发布前仍需确认"></a>
 

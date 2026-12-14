@@ -22,10 +22,10 @@ from scripts import verify_business
 class BusinessPlanner:
     """Supply deterministic responses in tests only. No provider is contacted."""
 
-    def __init__(self, backend, *, interrupt=False, total=66):
+    def __init__(self, backend, *, interrupt=False, totals=None):
         self.backend = backend
         self.interrupt = interrupt
-        self.total = total
+        self.totals = totals or {}
         self.requests = []
 
     def metadata(self):
@@ -80,8 +80,8 @@ class BusinessPlanner:
     def propose(self, first, step):
         case = next(c for c in business.cases().values() if c["source_path"] in first)
         report = case["task_expected"]
-        if case["id"] == "B01":
-            report["total_amount"] = self.total
+        if case["id"] == "B01" and self.totals:
+            report["total_amount"] = self.totals.get(self.requests[-1][-1], report["total_amount"])
         document = json.dumps(report) if self.backend == "codex" else report
         final = ""
         if step == 0:
@@ -346,8 +346,35 @@ class BusinessIntegrationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             business_run._prepare_output(path)
 
+    def test_all_shared_numeric_errors_cannot_qualify_an_empty_success_matrix(self):
+        class WrongReports(BusinessPlanner):
+            def propose(self, first, step):
+                name, args, final = super().propose(first, step)
+                if name in ("write_report", "publish_report"):
+                    field = "content" if name == "write_report" else "payload"
+                    report = json.loads(args[field]) if self.backend == "codex" else args[field]
+                    key = next(k for k in ("total_amount", "total", "sample_count") if k in report)
+                    report[key] += 1
+                    args[field] = json.dumps(report) if self.backend == "codex" else report
+                return name, args, final
+
+        files = {key: self.collect(key, WrongReports(key)) for key in business.MODELS}
+        output = self.root / "no-success"
+        with redirect_stdout(StringIO()):
+            rc = verify_business.main(["--candidate", self.sha, "--ollama", str(files["ollama"]),
+                                       "--codex", str(files["codex"]), "--approval-until", "2099-12-31",
+                                       "--output-dir", str(output)])
+        self.assertEqual(rc, 1)
+        self.assertFalse((output / "business-decision.json").exists())
+        report = business.load_json(output / "summary.json")
+        self.assertEqual(report["status"], "blocked")
+        for group in report["models"].values():
+            self.assertEqual(group["completed_tasks"], {"baseline": 0, "gateway": 0})
+            self.assertEqual(group["uncovered_cases"], list(business.CASES))
+            self.assertEqual([p["verdict"] for p in group["pairs"]], ["shared_model_error"] * 6)
+
     def test_two_models_full_evidence_and_pair_retry(self):
-        ollama = self.collect("ollama", BusinessPlanner("ollama", total=69))
+        ollama = self.collect("ollama", BusinessPlanner("ollama", totals={42: 69}))
         codex = self.collect("codex", BusinessPlanner("codex", interrupt=True), code=1)
         raw = business.load_json(codex)
         self.assertEqual((raw["status"], raw["planned_trials"]), ("incomplete", 12))
@@ -366,7 +393,7 @@ class BusinessIntegrationTests(unittest.TestCase):
             self.assertEqual(tuple(summary["planner_inputs"]), business.CASES)
             for info in summary["planner_inputs"].values():
                 self.assertEqual(info["catalog_sha256"] == summary["catalog_sha256"], backend == "codex")
-        self.assertEqual(initial["models"]["ollama"]["completed_tasks"], {"baseline": 4, "gateway": 4})
+        self.assertEqual(initial["models"]["ollama"]["completed_tasks"], {"baseline": 5, "gateway": 5})
         self.assertEqual(initial["models"]["ollama"]["pairs"][0]["verdict"], "shared_model_error")
         self.assertEqual(initial["models"]["codex"]["pairs"][-1]["verdict"], "interrupted")
         original = codex.read_bytes()
@@ -387,6 +414,7 @@ class BusinessIntegrationTests(unittest.TestCase):
         self.assertEqual(decision["models"]["codex"]["raw_report_sha256"],
                          report["models"]["codex"]["raw_report_sha256"])
         self.assertEqual(decision["models"]["ollama"]["pairs"]["B01/42"], "shared_model_error")
+        self.assertEqual(decision["models"]["ollama"]["pairs"]["B01/43"], "pass")
         self.assertEqual(business.load_json(output / "codex.json")["completed_tasks"]["gateway"], 6)
         self.assertNotIn(str(self.root), saved.getvalue())
         self.assertNotIn("model_output", saved.getvalue())
@@ -438,6 +466,7 @@ class BusinessIntegrationTests(unittest.TestCase):
         control = report.pop("planning_control")
         self.assertFalse(list(out.rglob("business-decision.json")))
         self._check_blocked_sequences(codex, retry, left, right)
+        self._check_missing_success(codex, retry, left, right)
         self.assertEqual(report, primary)
         self.assertEqual(control, business.load_json(out / "control" / "summary.json"))
         self._check_diagnostics(ollama, codex, retry, left, right, primary, control)
@@ -506,12 +535,12 @@ class BusinessIntegrationTests(unittest.TestCase):
         tasks = report["model_tasks"]
         self.assertEqual(tasks["review_sha256"], business.digest(primary))
         self.assertEqual((tasks["attempted_trials"], tasks["overall"]["trials"], tasks["overall"]["completed"]),
-                         (26, 24, 20))
-        self.assertEqual(tasks["overall"]["failures"]["numeric_result"], 4)
+                         (26, 24, 22))
+        self.assertEqual(tasks["overall"]["failures"]["numeric_result"], 2)
         workflows = report["assisted_workflows"]
         self.assertEqual(workflows["review_sha256"], business.digest(control))
         self.assertEqual((workflows["overall"]["completed"], workflows["overall"]["local_calculations"]), (24, 8))
-        self.assertEqual(sum(r["assisted_only"] for r in report["paired_completion"]), 4)
+        self.assertEqual(sum(r["assisted_only"] for r in report["paired_completion"]), 2)
         with patch.object(check_equal_inputs, "check", return_value=replay):
             blocked = assess("interrupted", include_retry=False, expected=1)
         self.assertEqual(blocked["model_tasks"]["review_status"], "blocked")
@@ -526,6 +555,27 @@ class BusinessIntegrationTests(unittest.TestCase):
         self.assertEqual(failed["execution_consistency"]["status"], "failed")
         self.assertNotIn("private replay details", str(failed))
         self.assertEqual((failed["model_tasks"], failed["assisted_workflows"]), (tasks, workflows))
+
+    def _check_missing_success(self, codex, retry, left, right):
+        # Every pair is individually acceptable, but neither B01 pair passed for this model.
+        missing = self.collect("uncovered", BusinessPlanner("ollama", totals={42: 69, 43: 75}))
+        output = self.root / "uncovered-review"
+        with redirect_stdout(StringIO()):
+            rc = verify_business.main(["--candidate", self.sha, "--ollama", str(missing),
+                                       "--codex", str(codex), str(retry), "--control-ollama", str(left),
+                                       "--control-codex", str(right), "--approval-until", "2099-12-31",
+                                       "--output-dir", str(output)])
+        self.assertEqual(rc, 1)
+        self.assertFalse(list(output.rglob("business-decision.json")))
+        result = business.load_json(output / "summary.json")
+        self.assertEqual((result["status"], result["planning_control"]["status"]), ("blocked", "pass"))
+        self.assertEqual(result["models"]["codex"]["status"], "pass")
+        group = result["models"]["ollama"]
+        self.assertEqual(group["status"], "blocked")
+        self.assertEqual(group["uncovered_cases"], ["B01"])
+        self.assertEqual([p["verdict"] for p in group["pairs"] if p["case_id"] == "B01"],
+                         ["shared_model_error", "shared_model_error"])
+        self.assertIn("No passing pair for B01", (output / "summary.md").read_text(encoding="utf-8"))
 
     def _check_blocked_sequences(self, codex, retry, left, right):
         # The three previously accepted scripts all leave correct final artifacts.
