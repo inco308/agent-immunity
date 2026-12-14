@@ -136,8 +136,8 @@ async def collect(args, trial):
         report["backend"] = await anyio.to_thread.run_sync(_metadata, planner)
         if args.candidate:
             settings = business_review.settings(args.backend, report, require_generation=False)
-            if previous and settings != previous["settings"]:
-                raise ValueError("Retry settings differ from the original batch.")
+            if previous:
+                business_review.same_settings(settings, previous["settings"], "retry settings")
         report["status"] = "running"
         binding = business.binding(report)
         _checkpoint(output, report)

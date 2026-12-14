@@ -12,6 +12,21 @@ from evals.business_trace import EvidenceMismatch, TrialIdentities, require, sam
 from evals.oracle import _json_equal
 
 
+def _timeout(values):
+    seconds = values.get("request_timeout")
+    require(type(seconds) in (int, float) and 1 <= seconds <= 600 and math.isfinite(seconds),
+            "Invalid request timeout.")
+    return seconds
+
+
+def same_settings(actual, expected, label):
+    """Compare validated seconds numerically while keeping all other JSON field types exact."""
+    # The CLI default is an int. The same explicit duration is parsed as a float.
+    # Only compare temporary copies so the original batch bindings and digests stay intact.
+    same({**actual, "request_timeout": float(_timeout(actual))},
+         {**expected, "request_timeout": float(_timeout(expected))}, label)
+
+
 def settings(backend, report, *, require_generation=True):
     """Validate the requested model before collecting and its actual use before accepting."""
     data = report["backend"]
@@ -32,8 +47,7 @@ def settings(backend, report, *, require_generation=True):
         verified = data["model_availability_verified"]
     same({key: data[key] for key in fixed}, fixed, "candidate model settings")
     require(type(verified) is bool and (verified or not require_generation), "Model generation is unverified.")
-    timeout = report["request_timeout"]
-    require(type(timeout) in (int, float) and math.isfinite(timeout) and 1 <= timeout <= 600, "Invalid request timeout.")
+    timeout = _timeout(report)
     require(type(report["max_steps"]) is int and report["max_steps"] == 8, "Unexpected step budget.")
     require(report["mcp_python_sdk"] == business.SDK_VERSION, "Wrong MCP SDK version.")
     return {**fixed, "model": data["model"], "version": version, "request_timeout": timeout,
@@ -172,7 +186,7 @@ def review_model(backend, paths, candidate, *, identities=None, suite=business.S
         seen.add(report["run_id"])
         actual = settings(backend, report)
         if index:
-            same(actual, summary["settings"], "retry settings")
+            same_settings(actual, summary["settings"], "retry settings")
         else:
             summary["settings"] = actual
         records = _plan(report, summary if index else None)
@@ -234,7 +248,7 @@ def verify_release(candidate, ollama, codex, *, control_ollama=None, control_cod
     if control_ollama is not None:
         control = _review(candidate, control_ollama, control_codex, business.CONTROL, identities)
         for backend in business.MODELS:
-            same(control["models"][backend]["settings"], result["models"][backend]["settings"],
-                 "control and primary model settings")
+            same_settings(control["models"][backend]["settings"], result["models"][backend]["settings"],
+                          "control and primary model settings")
         result["planning_control"] = control
     return result

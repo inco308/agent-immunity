@@ -163,6 +163,8 @@ The diagnostic has `is_release_gate: false`, emits no approval record and cannot
 
 ### Replace an interrupted pair
 
+Collection, retry review and the combined control review compare `request_timeout` by its value in seconds. The default `240` and an explicit `--request-timeout 240` (stored as `240.0`) match in either order. The timeout must be a finite number from 1 to 600. A different value, including a fractional change, is rejected. All other settings retain strict JSON comparison. Keep the original reports unchanged because their exact contents still determine the evidence digests.
+
 Investigate the interruption first. Only a recognized service interruption with an operator diagnosis qualifies. A generic provider error, a model mistake, a failed assertion or a gateway refusal cannot authorize a replacement. After any unconfirmed tool dispatch, check the upstream journal, files and receiver before taking further action. The runner never retries an uncertain operation automatically.
 
 For example, if a confirmed service timeout interrupted Codex H01 sample 43, use a fresh output name and the same candidate, inputs, model and settings. Both modes run again. Keep the original report and all retries in collection order, including their evidence directories.
