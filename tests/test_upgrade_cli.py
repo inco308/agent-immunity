@@ -32,6 +32,7 @@ class UpgradeCliTests(unittest.TestCase):
         self.new_catalog = CATALOG
         self.drop_evidence = False
         self.snapshot_overrides = {}
+        self.structured_results = {}
         self.after_old_probe = None
         self.new_version = "2025.9.25"
 
@@ -60,6 +61,8 @@ class UpgradeCliTests(unittest.TestCase):
             version = self.new_version if side == "new" else "2025.8.4"
             fixture = json.loads((FIXTURES / f"observations-{version}.json").read_bytes())
             data["calls"] = [dict(fixture["calls"][0], decision="PASS")]
+            if side in self.structured_results:
+                data["calls"][0]["structured"] = self.structured_results[side]
             if "--watch" in options:
                 data["effects"] = [{"root": options[options.index("--watch") + 1], "mode": "sha256",
                                     "created": [], "modified": [], "removed": [], "truncated": False,
@@ -180,6 +183,43 @@ class UpgradeCliTests(unittest.TestCase):
         with redirect_stdout(StringIO()) as offline:
             offline_code = drill.main(argv)
         return (("upgrade", upgrade_code, upgrade_report), ("drill", offline_code, json.loads(offline.getvalue())))
+
+    def test_field_sources_agree_in_strict_offline_and_live_upgrade(self):
+        key = "time_difference"
+        good, bad = {key: "+9.0h"}, {key: "+8.0h"}
+        text = {"id": "convert-tokyo", "path": key, "equals": "+9.0h"}
+        checked = {**text, "source": "structured"}
+        absent = {"id": "convert-tokyo", "source": "structured", "path": "missing", "exists": False}
+        spec = self.root / "expect.json"
+        for label, old, new, checks, code in (
+            ("matched", good, good, [text, checked, absent], 0),
+            ("legacy-text", bad, bad, [text], 0),
+            ("both-wrong", bad, bad, [text, checked], 1),
+            ("unasserted-change", good, bad, [text], 2),
+            ("wrong-candidate", good, bad, [checked], 1),
+            ("fixed-candidate", bad, good, [checked], 2),
+            ("missing-channel", None, None, [absent], 1),
+            ("present-null", good, {**good, "missing": None}, [absent], 1),
+        ):
+            self.output = self.root / label
+            self.structured_results = {"old": old, "new": new}
+            spec.write_text(json.dumps({"version": 1, "expect": checks}), encoding="utf-8")
+            for name, actual, report in self.snapshot_reports("--expect", str(spec)):
+                with self.subTest(case=label, command=name):
+                    self.assertEqual((actual, report["status"]), (code, ("pass", "error", "review")[code]))
+                    failures = report["observations"]["expectation_failures"]
+                    if code == 1:
+                        failure, = failures
+                        self.assertEqual((failure["source"], failure["path"]), ("structured", checks[-1]["path"]))
+                    else:
+                        self.assertEqual(failures, [])
+
+    def test_invalid_source_stops_before_catalog_capture(self):
+        spec = self.root / "invalid.json"
+        item = {"id": "convert-tokyo", "source": "structure", "path": "time_difference", "equals": "+9.0h"}
+        spec.write_text(json.dumps({"version": 1, "expect": [item]}), encoding="utf-8")
+        self.assertEqual(self.invoke("--expect", str(spec)), 1)
+        self.assertEqual(self.steps, [])
 
     def test_snapshot_completeness_for_both_upgrade_commands(self):
         for lang, labels, truncated in ((None, ("Old observation: ", "New observation: "), "truncated"),

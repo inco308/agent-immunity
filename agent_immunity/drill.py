@@ -13,7 +13,7 @@ Catalogs describe inputs. To compare outputs, record the same calls on each vers
     agent-immunity-probe --calls calls.json --output new-obs.json -- <new upstream command>
     agent-immunity-drill --policy P.json --old-catalog before.json --new-catalog after.json --old-observations old-obs.json --new-observations new-obs.json --expect expectations.json
 
-Use equals to check a value or exists to check whether a field is present.
+Use equals or exists with source "text" (default) or "structured" to check a field.
 Exit codes: 0 pass, 2 completed and requires review, 1 error.
 Only the supplied catalogs and observations are checked; validate business behavior separately."""
 import argparse
@@ -41,7 +41,7 @@ _HELP_ZH = """上游升级前的策略回归演练：对比两个版本的 tools
 
 目录只描述输入。要覆盖输出变化，另用 agent-immunity-probe 采两份观测，
 再用 --old-observations/--new-observations 交给本工具比较。断言文件 --expect
-可用 equals 核对取值，用 exists 核对字段是否存在：
+用 equals 核对取值，用 exists 核对字段是否存在。source 默认为 text，指定 structured 时检查 structuredContent。
 
     agent-immunity-probe --calls calls.json --output obs-before.json -- <升级前上游>
     agent-immunity-probe --calls calls.json --output obs-after.json  -- <升级后上游>
@@ -265,12 +265,9 @@ def _value_at(document, path):
     return current
 
 
-def _field_present(record, path):
-    """Check field presence only on a successful call with a locatable parent container."""
-    if record.get("is_error") is not False or record.get("decision", "PASS") != "PASS":
-        return None
+def _field_present(document, path):
+    """Distinguish an absent leaf from a parent container that cannot be located."""
     prefix, _, leaf = path.rpartition(".")
-    document = record.get("json")
     parent = _value_at(document, prefix) if prefix else document
     if isinstance(parent, dict):
         return leaf in parent
@@ -449,6 +446,33 @@ def _preview(value, limit=120):
     return text if len(text) <= limit else text[:limit] + "…"
 
 
+def _field_source(item, index):
+    """Apply the same field rules to configuration files and direct Python calls."""
+    source = item.get("source", "text")
+    if source not in ("text", "structured"):
+        raise ValueError(msg(
+            f"source in expect item {index + 1} must be 'text' or 'structured'",
+            f"expect 第 {index + 1} 项的 source 必须为 text 或 structured"))
+    if "exists" in item and (type(item["exists"]) is not bool or "equals" in item):
+        raise ValueError(msg(
+            f"exists in expect item {index + 1} must be a boolean and cannot be combined with equals",
+            f"expect 第 {index + 1} 项的 exists 必须是布尔值，且不能与 equals 同时使用"))
+    if "source" in item and "equals" not in item and "exists" not in item:
+        raise ValueError(msg(
+            f"source in expect item {index + 1} requires equals or exists",
+            f"expect 第 {index + 1} 项的 source 必须与 equals 或 exists 搭配使用"))
+    if "exists" in item or "source" in item:
+        if not isinstance(item.get("path"), str) or not all(item["path"].split(".")):
+            raise ValueError(msg(
+                f"source or exists in expect item {index + 1} requires a path with no empty components",
+                f"expect 第 {index + 1} 项的 source 或 exists 需要非空 path，各段不能为空"))
+    elif ("path" in item) != ("equals" in item) or ("path" in item and not isinstance(item["path"], str)):
+        raise ValueError(msg(
+            f"expect item {index + 1} must specify both a string path and equals",
+            f"expect 第 {index + 1} 项需要同时指定字符串 path 和 equals"))
+    return source if "path" in item else None
+
+
 def load_expectations(path):
     """Load assertions and separate ignore paths for text and structured results."""
     try:
@@ -474,7 +498,7 @@ def load_expectations(path):
     for index, item in enumerate(expect):
         if not isinstance(item, dict):
             raise ValueError(msg(f"expect item {index + 1} must be an object", f"expect 第 {index + 1} 项必须是对象"))
-        extra = set(item) - {"id", "path", "equals", "exists", "contains", "decision", "note"}
+        extra = set(item) - {"id", "source", "path", "equals", "exists", "contains", "decision", "note"}
         if extra:
             raise ValueError(msg(
                 f"Unsupported fields in expect item {index + 1}: {', '.join(sorted(extra))}",
@@ -483,6 +507,7 @@ def load_expectations(path):
             raise ValueError(msg(
                 f"expect item {index + 1} requires a nonempty string id",
                 f"expect 第 {index + 1} 项缺少字符串 id"))
+        _field_source(item, index)
         if not {"contains", "decision", "equals", "exists"}.intersection(item):
             raise ValueError(msg(
                 f"expect item {index + 1} needs path with equals or exists, or a contains or decision assertion",
@@ -492,19 +517,6 @@ def load_expectations(path):
                 raise ValueError(msg(
                     f"{key} in expect item {index + 1} must be a nonempty string",
                     f"expect 第 {index + 1} 项的 {key} 必须是非空字符串"))
-        if "exists" in item:
-            if type(item["exists"]) is not bool or "equals" in item:
-                raise ValueError(msg(
-                    f"exists in expect item {index + 1} must be a boolean and cannot be combined with equals",
-                    f"expect 第 {index + 1} 项的 exists 必须是布尔值，且不能与 equals 同时使用"))
-            if not isinstance(item.get("path"), str) or not all(item["path"].split(".")):
-                raise ValueError(msg(
-                    f"exists in expect item {index + 1} needs a nonempty path with no empty components",
-                    f"expect 第 {index + 1} 项的 exists 需要非空 path，各段不能为空"))
-        elif ("path" in item) != ("equals" in item) or ("path" in item and not isinstance(item["path"], str)):
-            raise ValueError(msg(
-                f"expect item {index + 1} must specify both a string path and equals",
-                f"expect 第 {index + 1} 项需要同时指定字符串 path 和 equals"))
     return {**paths, "expect": expect}
 
 
@@ -595,11 +607,15 @@ def _check_plan(calls, planned, expectations, label):
 def check_expectations(calls, expectations):
     """Evaluate each assertion against the recorded call."""
     failures = []
-    for item in expectations:
+    for index, item in enumerate(expectations):
         call_id = item["id"]
+        source = _field_source(item, index)
+        target = {"call": call_id}
+        if source is not None:
+            target.update(source=source, path=item["path"])
         record = calls.get(call_id)
         if record is None:
-            failures.append({"call": call_id, "reason": msg("Call missing from observations", "观测里没有这个调用")})
+            failures.append({**target, "reason": msg("Call missing from observations", "观测里没有这个调用")})
             continue
         if "contains" in item and (not isinstance(record.get("text"), str) or item["contains"] not in record["text"]):
             failures.append({"call": call_id, "reason": msg(
@@ -615,27 +631,36 @@ def check_expectations(calls, expectations):
             elif actual_decision != item["decision"]:
                 failures.append({"call": call_id, "reason": msg("Decision code differs from the expected value", "判定码不符"),
                                  "expected": item["decision"], "actual": actual_decision})
+        if source is None:
+            continue
+        document = record.get("structured" if source == "structured" else "json")
+        success = record.get("is_error") is False and record.get("decision", "PASS") == "PASS"
+        if source == "structured":
+            if not success:
+                failures.append({**target, "reason": msg(
+                    "A structured field assertion requires a successful call",
+                    "结构化字段断言要求调用成功")})
+                continue
+            if not isinstance(document, dict):
+                failures.append({**target, "reason": msg(
+                    "No structuredContent object was recorded", "观测中缺少有效的 structuredContent 对象")})
+                continue
         if "exists" in item:
-            present = _field_present(record, item["path"])
+            present = _field_present(document, item["path"]) if success else None
             if present is not item["exists"]:
                 reason = (msg(
                     "Cannot determine whether the field exists. Check the result, parent path and array index.",
                     "无法判断字段是否存在，请核对调用结果、父路径和数组下标") if present is None
                           else msg("Field presence differs from the expectation", "字段存在性与期望不符"))
-                failures.append({"call": call_id, "path": item["path"], "reason": reason,
-                                 "expected": item["exists"], "actual": present})
-        if "equals" not in item:
+                failures.append({**target, "reason": reason, "expected": item["exists"], "actual": present})
             continue
-        actual = _value_at(record.get("json"), item["path"])
+        actual = _value_at(document, item["path"])
         if actual is _MISSING:
-            failures.append({"call": call_id, "path": item["path"], "reason": msg(
-                "Path missing from the result",
-                "返回里没有该路径")})
+            failures.append({**target, "reason": msg("Path missing from the result", "返回里没有该路径")})
         elif not _json_equal(actual, item["equals"]):
-            failures.append({"call": call_id, "path": item["path"], "reason": msg(
-                "Result differs from the expected value",
-                "返回值与期望不符"),
-                             "expected": _preview(item["equals"]), "actual": _preview(actual)})
+            failures.append({**target, "reason": msg(
+                "Result differs from the expected value", "返回值与期望不符"),
+                "expected": _preview(item["equals"]), "actual": _preview(actual)})
     return failures
 
 
@@ -873,8 +898,8 @@ def main(argv=None):
         "Require observations to match the effective policy and proxy-visible catalog",
         "要求每份观测与对应生效策略和代理可见目录匹配"))
     parser.add_argument("--expect", type=Path, help=msg(
-        "Business assertions and paths to ignore in comparisons",
-        "业务断言与忽略路径"))
+        "Business assertions on text or structured fields and paths to ignore in comparisons",
+        "文本或结构化字段的业务断言及比较时忽略的路径"))
     parser.add_argument("--output", type=Path, help=msg("Write the complete report to this file", "把完整报告写入该文件"))
     parser.add_argument("--json", action="store_true", help=msg("Print the JSON report for CI", "输出适合 CI 使用的 JSON"))
     args = parser.parse_args(argv)
@@ -970,6 +995,10 @@ def print_report(report, as_json=False):
                 # Side-effect failures identify a watch root and change kind instead of a call.
                 subject = " ".join(str(failure[key]) for key in ("call", "root", "path", "kind")
                                    if failure.get(key))
+                if failure.get("source") == "structured":
+                    subject = "structuredContent " + subject
+                elif failure.get("source") == "text":
+                    subject = msg("Text result ", "返回文本 ") + subject
                 prefix = msg("! Failed", "! 失败")
                 if subject:
                     prefix += " " + subject

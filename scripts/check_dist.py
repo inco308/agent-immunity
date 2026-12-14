@@ -180,7 +180,7 @@ def smoke_install(package, work, *, upgrade_interop=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dist", type=Path, help="directory containing the distribution archives")
-    parser.add_argument("--upgrade-interop", action="store_true", help="install the pinned SDK in the wheel environment and test a live upgrade")
+    parser.add_argument("--upgrade-interop", action="store_true", help="test live upgrades with the pinned SDK in both installed environments")
     args = parser.parse_args()
     directory = args.dist.resolve()
     wheels = sorted(directory.glob("agent_immunity-*.whl"))
@@ -202,7 +202,7 @@ def main():
         if outside.is_relative_to(REPO):
             raise ValueError("Set the system temporary directory outside the source repository")
         for package, label in zip(packages, ("wheel", "sdist"), strict=True):
-            smoke_install(package, outside / label, upgrade_interop=(args.upgrade_interop and label == "wheel"))
+            smoke_install(package, outside / label, upgrade_interop=args.upgrade_interop)
     sums.write_bytes(expected.encode("ascii"))
     print(expected, end="")
 

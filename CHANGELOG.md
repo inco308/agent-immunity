@@ -6,6 +6,8 @@ Agent Immunity follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- Upgrade checks can [assert structured result fields](docs/upgrade-checklist.md#check-the-fields-your-client-reads) with `"source": "structured"` and `equals` or `exists`. Existing assertions still read text by default. Failed field checks identify the result source and path in both the offline drill and the one-command upgrade.
+
 - Business review and release approval now require [at least one passing pair per model and case](docs/llm-evaluation.md#review-a-frozen-candidate). Two shared errors for the same model and case block the review with exit `1`. Reports list the affected cases in `uncovered_cases`.
 - The optional [business diagnostic](docs/llm-evaluation.md#diagnose-execution-and-task-completion) reports gateway execution, original model tasks and workflows with trusted order arithmetic separately. Run `python -m interop.assess_business` from a checkout. It exits `1` if a check fails or a review is blocked and cannot issue release approval.
 - Business review now checks read, write and delivery order and rejects extra writes. [Equal-input replay](docs/interop.md#equal-input-replay) runs in CI. The [release workflow](docs/releasing.md#sign-the-business-decision) requires a signed decision for the exact tested commit.

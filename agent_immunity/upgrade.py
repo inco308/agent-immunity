@@ -46,8 +46,8 @@ def _parse(argv):
         "Call list to execute on each upstream",
         "两版均将实际执行的调用清单"))
     parser.add_argument("--expect", type=Path, help=msg(
-        "Assertions for the new version and paths to ignore when comparing results",
-        "新版断言及比较时忽略的路径"))
+        "Candidate assertions on text or structured fields and paths to ignore when comparing results",
+        "新版文本或结构化字段断言及比较时忽略的路径"))
     parser.add_argument("--output-dir", type=Path, required=True, help=msg(
         "New directory for raw observations and report.json; must not already exist",
         "必须是全新目录，含原始观测和 report.json"))

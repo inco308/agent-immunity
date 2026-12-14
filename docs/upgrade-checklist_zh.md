@@ -167,7 +167,7 @@ agent-immunity-drill \
   --output artifacts/upgrade-drill.json
 ```
 
-同一条断言中的 `contains`、`decision` 与 `path` 加 `equals` 必须全部成立。`equals` 区分布尔值和数字，包括数组和对象内的值。观测记录的调用 ID 必须非空且唯一。多条断言可以引用同一个调用。
+同一条断言里的所有条件都必须成立。`equals` 区分布尔值和数字，包括数组和对象内的值。观测记录的调用 ID 必须非空且唯一。多条断言可以引用同一个调用。
 
 判定分三种：**断言失败**直接判错（退出码 1）；字段增删、类型或取值变化判 `review`（退出码 2），需要人确认是否可接受；两者都没有才是 `pass`。观测文件可能包含上游返回的真实数据，按敏感材料保存。
 
@@ -185,7 +185,26 @@ agent-immunity-drill \
 {"id": "convert-tokyo", "path": "source.day_of_week", "exists": true}
 ```
 
-`exists` 和 `equals` 在同一条断言中只能选一个，可以叠加 `contains` 和 `decision`。`exists` 检查调用返回文本解析出的 `json`，不读取 `structuredContent`。值为 `null` 的字段算存在。路径以点号分隔，数组下标从 0 开始，仅用无前导零的 ASCII 十进制数字。调用失败、被拒、无法解析 JSON、父容器不存在或下标格式无效时，`exists: false` 也不能通过。该条件只检查字段有无，字段值是否正确仍需单独核对。
+每条字段断言只能选择 `exists` 或 `equals`。值为 `null` 的字段算存在。路径以点号分隔，数组下标从 0 开始，仅用无前导零的 ASCII 十进制数字。调用失败、被拒、返回结果缺失、父容器不存在或下标格式无效时，`exists: false` 也不能通过。
+
+#### 核对客户端实际读取的字段
+
+`path` 默认从返回文本解析出的 JSON 中取值，也可以显式写 `"source": "text"`。指定 `"source": "structured"` 时，断言检查候选版本返回的 MCP `structuredContent` 对象。若客户端同时使用两种返回，需分别声明断言。下面的 `expectations.json` 适用于时间服务 `2026.11.18`。
+
+```json
+{
+  "version": 1,
+  "expect": [
+    {"id": "convert-tokyo", "source": "text", "path": "time_difference", "equals": "+9.0h"},
+    {"id": "convert-tokyo", "source": "structured", "path": "time_difference", "equals": "+9.0h"},
+    {"id": "convert-tokyo", "source": "structured", "path": "later_occurrence", "exists": true}
+  ]
+}
+```
+
+即使旧版和新版返回相同的错误时差，两条取值断言仍会分别核对预期值。最后一条断言要求 `later_occurrence` 存在，值为 `null` 也能通过。只提供文本的工具可省略结构化断言。结构化对象缺失或无效、调用失败或被拒时，结构化断言会失败，`exists: false` 也不能通过。程序不会回退到文本取值。
+
+`source` 仅与字段路径及 `equals` 或 `exists` 搭配使用。同一条断言可同时用 `contains` 检查原始文本，用 `decision` 检查代理判定。忽略规则只影响两版差异比较，显式断言始终生效。字段断言失败时，可在 `observations.expectation_failures` 中核对 `source` 与 `path`。即使单纯比较会返回 `0` 或 `2`，取值断言失败也会返回 `1`。
 
 见[真实升级对照](interop.md#compare-upgrades-and-rollbacks-with-the-same-catalog)。两版上游的握手版本和目录相同，错用旧观测时，新增的星期字段断言会指出缺失的路径。
 
@@ -300,7 +319,7 @@ agent-immunity-drill \
       --output artifacts/behavior-report.json --json
 ```
 
-需要在 CI 实时采集时，安装 wheel 的 `interop` 可选依赖，再使用本页开头的 `agent-immunity upgrade` 运行两个已固定版本的上游。`agent-immunity-drill` 与 `agent-immunity upgrade` 的退出码一致。
+需要在 CI 实时采集时，从 wheel 或源码包安装 `interop` 可选依赖，再使用本页开头的 `agent-immunity upgrade` 运行两个已固定版本的上游。`agent-immunity-drill` 与 `agent-immunity upgrade` 的退出码一致。
 
 | 退出码 | 含义及 CI 处理 |
 | --- | --- |
