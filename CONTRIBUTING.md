@@ -10,28 +10,11 @@ Before merge, the PR author or a maintainer supplies an **English title and summ
 the change, its impact and its validation. The rest of the PR and its discussion can be in either
 language. Use English for the first line of each new commit message.
 
-**Example PR title** — Use the installed CLI in downstream CI examples
-
-- **Change** — The upgrade guide invokes `agent-immunity-drill` in its CI examples.
-- **Impact** — A downstream project can run those examples using the installed wheel.
-- **Validation** — Ran the examples in a fresh virtual environment and checked their exit codes.
-
-Describe the validation you actually performed. The [English](README.md) and [Chinese](README_zh.md)
-quickstarts cover local setup. For language changes, use the [migration inventory](docs/english-first-inventory.md)
-to find the responsible PR, text to translate and evidence to preserve.
+Give the exact command and result you observed. For language changes, see the [review terms](docs/english-first-inventory.md).
 
 ## Ground rules
 
-The credibility of this project comes from *not* overclaiming. Every new capability must ship with:
-
-1. **a positive or normal-path case** — the ordinary good call still works;
-2. **at least one negative or failure case** — the check really fires, or the failure path closes
-   the session instead of guessing;
-3. **documentation of the new boundary** — what the check does not cover belongs in `SECURITY.md`
-   or the matching page under `docs/`, not only in the changelog.
-
-Never add a claim you cannot reproduce with a command a reviewer can paste. "It works" is not a
-claim; the command and its output are.
+Include a normal call that still succeeds, a case that exercises the failure and a note about the remaining limit in [SECURITY.md](SECURITY.md) or the relevant guide.
 
 ## Setup and local checks
 
@@ -47,10 +30,20 @@ The core and its tests use the Python 3.10+ standard library. Use a virtual envi
 optional integrations. Install `python -m pip install ".[interop]"` for SDK-based catalog capture
 and live probes.
 
-Both verification scripts run unit tests, the simulated benchmark, paired cases, multi-step MCP
-workflows and the proxy CLI help check. They stop at the first failed step. The POSIX script
-also accepts `PYTHON=/path/to/python3.12 ./verify.sh`. Check for skipped tests and inspect the
-reports under `artifacts/`. A passing run includes known limitations such as A14 and W11.
+Both launchers run the [same steps](scripts/verify.py) and propagate the first failure. Check skipped tests and the three reports under `artifacts/`. A14 and W11 are [known limitations](docs/benchmark_guide.md). Bash accepts `PYTHON=/path/to/python3.12 ./verify.sh`.
+
+For a shorter feedback loop, choose a command during development. Run the full suite before submitting.
+
+| Change | Focused check from the checkout root |
+| --- | --- |
+| Permissions and state | `python -m unittest tests.test_policy_engine tests.test_policy_comparison` |
+| Upgrade and field checks | `python -m unittest tests.test_upgrade_cli tests.test_structured_expectations tests.test_field_presence` |
+| Installed guides | `python -m build --outdir dist` then `python scripts/check_dist.py dist` in a clean build tree |
+| Release safeguards | `python -m unittest tests.test_release` |
+| Optional [order example](examples/order_host/README.md) | `python -m unittest tests.test_order_host` and, after installation with the SDK, `python -I examples/check_orders.py` |
+
+Local checks exercise scripted calls. See [recorded outcomes](results/README.md) for the difference between a denied call and an unfinished task. The [release checklist](docs/release-checklist.md) requires separate signed evidence for the candidate.
+
 If you touched `interop/`, use an active Python 3.12 virtual environment and put Node.js 24.22.1
 on your PATH. Run the [integration checks](docs/interop.md) from the repository root. In Windows
 PowerShell, use `npm.cmd` if your shell blocks the npm PowerShell script.
@@ -167,7 +160,7 @@ update the corresponding assertions in `tests/test_benchmark.py` and refresh the
 
 ## Review, and what not to send
 
-Maintainers review against the three ground rules plus a green `verify.sh`. Expect a request to add
+Maintainers review the cases, documentation and full verification results. Expect a request to add
 a limitation note to `SECURITY.md` or a `docs/` page when a capability gains a new edge; that is not
 a rejection. User-visible changes need one line under `## [Unreleased]` in `CHANGELOG.md` — a
 maintainer moves it into the release section, so do not bump the version yourself. If your change

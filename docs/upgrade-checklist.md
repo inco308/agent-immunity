@@ -189,7 +189,7 @@ agent-immunity-drill \
   --output artifacts/upgrade-drill.json
 ```
 
-Within an assertion, `contains`, `decision` and a `path` with `equals` must all hold when supplied. `equals` distinguishes booleans from numbers, including inside arrays and objects. Observation call IDs must be nonempty and unique. Several assertions may refer to the same call.
+All checks within an assertion must hold. `equals` distinguishes booleans from numbers, including inside arrays and objects. Observation call IDs must be nonempty and unique. Several assertions may refer to the same call.
 
 A failed assertion yields `error` and exit `1`. A field addition, removal, type change or value change yields `review` and exit `2` when no check has failed. A run with no findings or changes yields `pass`. Store observation files as sensitive material because they can contain actual upstream responses.
 
@@ -207,7 +207,26 @@ For a client that now reads the weekday, add this assertion to `expect`. Set it 
 {"id": "convert-tokyo", "path": "source.day_of_week", "exists": true}
 ```
 
-An assertion may use either `exists` or `equals`, together with `contains` and `decision`. `exists` examines the `json` parsed from returned text. It does not read `structuredContent`. A field whose value is `null` is present. Use dot-separated paths and zero-based array indices consisting of ASCII digits with no leading zeros. A failed or denied call, unparseable JSON, a missing parent container or an invalid index cannot satisfy `exists: false`. Check the field's value separately if it matters.
+Use either `exists` or `equals` per field assertion. A field with value `null` is present. Use dot-separated paths and zero-based array indices consisting of ASCII digits with no leading zeros. A failed or denied call, a missing result, a missing parent container or an invalid index cannot satisfy `exists: false`.
+
+#### Check the fields your client reads
+
+By default, `path` selects a field in the JSON parsed from the returned text. Use `"source": "text"` to make this explicit. Set `"source": "structured"` to check the candidate's MCP `structuredContent` object instead. Each source requires its own assertion. For a client that reads both results from time server `2026.11.18`, use this `expectations.json` file.
+
+```json
+{
+  "version": 1,
+  "expect": [
+    {"id": "convert-tokyo", "source": "text", "path": "time_difference", "equals": "+9.0h"},
+    {"id": "convert-tokyo", "source": "structured", "path": "time_difference", "equals": "+9.0h"},
+    {"id": "convert-tokyo", "source": "structured", "path": "later_occurrence", "exists": true}
+  ]
+}
+```
+
+Both values must match even if the old and new versions return the same wrong offset. The last assertion passes when `later_occurrence` is present with value `null`. Omit the structured assertions for text-only tools. A missing or invalid structured object, a failed call or a denial fails a structured assertion, even for `exists: false`. There is no fallback to text.
+
+Use `source` only with a field path and `equals` or `exists`. You can add `contains` to check the original text and `decision` to check the proxy decision in the same item. The ignore lists only affect version comparisons. They never disable an assertion. On failure, inspect `source` and `path` in `observations.expectation_failures`. A failed value check exits `1` even when the comparison alone would return `0` or `2`.
 
 In the [live upgrade and rollback comparison](interop.md#compare-upgrades-and-rollbacks-with-the-same-catalog), both upstreams report the same handshake version and catalog. Reusing old observations causes the weekday assertion to identify the missing path.
 
@@ -330,7 +349,7 @@ The first job detects changes to tools and their input declarations. To catch a 
       --output artifacts/behavior-report.json --json
 ```
 
-For live capture in CI, install the wheel's `interop` extra and use `agent-immunity upgrade` with both pinned upstreams, as in the opening example. The offline drill and live upgrade commands use the same exit codes.
+For live capture in CI, install the `interop` extra from the wheel or source distribution and use `agent-immunity upgrade` with both pinned upstreams, as in the opening example. The offline drill and live upgrade commands use the same exit codes.
 
 | Exit code | Meaning and CI action |
 | --- | --- |

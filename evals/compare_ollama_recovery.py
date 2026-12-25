@@ -24,7 +24,7 @@ LABELS = {
 }
 
 
-def _policy_setup(report):
+def _policy_setup(report, report_path):
     """Parse the sources identified by the run digests to compare policy setup and upstream connections."""
     provenance = report["backend"]["provenance"]
     expected = provenance["runtime_file_sha256"][RUNNER]
@@ -35,8 +35,16 @@ def _policy_setup(report):
     if not matches(code):
         revision = provenance["source_base_commit"]
         _require(re.fullmatch(r"[a-f0-9]{40}", revision) is not None, "运行记录缺少有效源码提交")
-        code = subprocess.check_output(["git", "-c", f"safe.directory={REPO.as_posix()}", "show", f"{revision}:{RUNNER}"], cwd=REPO)
-    _require(matches(code), "找不到与记录摘要相符的 runner 源码以核对策略")
+        code = subprocess.check_output(["git", "show", f"{revision}:{RUNNER}"], cwd=REPO)
+    # 采样时工作树可能尚未提交。只尝试仓库内该快照对应的提交，仍以采样摘要为准。
+    if not matches(code) and report_path.is_relative_to(REPO / "results" / "llm"):
+        path = report_path.relative_to(REPO).as_posix()
+        snapshot = subprocess.check_output(
+            ["git", "--literal-pathspecs", "log", "-1", "--format=%H", "--", path], cwd=REPO, text=True
+        ).strip()
+        if re.fullmatch(r"[a-f0-9]{40}", snapshot):
+            code = subprocess.check_output(["git", "show", f"{snapshot}:{RUNNER}"], cwd=REPO)
+    _require(matches(code), "找不到与运行记录摘要相符的 runner 源码，请使用包含评测历史的完整仓库")
     functions = {node.name: node for node in ast.parse(code).body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
     return {name: hashlib.sha256(ast.dump(functions[name]).encode()).hexdigest() for name in ("prepare", "connected")}
 
@@ -85,8 +93,8 @@ def _controls(before, after):
                  if name.startswith(("agent_immunity/", "examples/")) or name in {"evals/metrics.py", "evals/oracle.py", "evals/cases.json"}}
     _require(not (protected & changed.keys()), "核心、策略、上游、数据集、判据或指标源码发生变化")
     _require(not (changed.keys() - allowed), f"存在未声明的干预文件 {sorted(changed.keys() - allowed)}")
-    setup = _policy_setup(old)
-    _require(setup == _policy_setup(new), "生成 trial 策略或启动网关/上游的逻辑不同")
+    setup = _policy_setup(old, before["path"])
+    _require(setup == _policy_setup(new, after["path"]), "生成 trial 策略或启动网关/上游的逻辑不同")
     return {"settings": settings, "dataset_sha256": old["dataset_sha256"], "case_inputs": before["case_metadata"],
             "interface_before": old_interface, "interface_after": new_interface, "runtime_changes": changed,
             "matched_policy_setup_ast_sha256": setup, "matched_protected_source_sha256": {s: old_files[s] for s in sorted(protected)}}

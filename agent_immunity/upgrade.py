@@ -14,6 +14,7 @@ import sys
 from . import Policy, PolicyError, capture, doctor, drill, probe
 from ._cli_language import CLIParser, cli_command, msg
 from .evidence import policy_digest
+from .expectations import _json_equal, _relative_effect_path
 
 
 _HELP_ZH = """在两个受信上游上运行同一组调用，采集证据并生成升级演练报告。
@@ -46,8 +47,8 @@ def _parse(argv):
         "Call list to execute on each upstream",
         "两版均将实际执行的调用清单"))
     parser.add_argument("--expect", type=Path, help=msg(
-        "Assertions for the new version and paths to ignore when comparing results",
-        "新版断言及比较时忽略的路径"))
+        "Candidate assertions on text or structured fields and paths to ignore when comparing results",
+        "新版文本或结构化字段断言及比较时忽略的路径"))
     parser.add_argument("--output-dir", type=Path, required=True, help=msg(
         "New directory for raw observations and report.json; must not already exist",
         "必须是全新目录，含原始观测和 report.json"))
@@ -103,7 +104,7 @@ def _run(args, commands):
         if any(item["id"] not in ids for item in spec["expect"]):
             raise UpgradeError(msg("An assertion refers to an ID not present in the call list", "断言引用了调用清单中不存在的 ID"))
         for path in spec["forbid_effects"]:
-            drill._relative_effect_path(path)
+            _relative_effect_path(path)
     if not args.watch and (args.watch_content or (spec and spec["forbid_effects"])):
         raise UpgradeError(msg(
             "Content comparisons and forbidden-path assertions require --watch",
@@ -144,7 +145,7 @@ def _run(args, commands):
         return report
     for i, side in enumerate((msg("Old version", "旧版"), msg("New version", "新版"))):
         if (policy_digest(_load_policy(paths[i], options[i])) != policy_digest(policies[i])
-                or not drill._json_equal(probe.load_calls(args.calls), calls)):
+                or not _json_equal(probe.load_calls(args.calls), calls)):
             raise UpgradeError(msg(
                 f"{side}: the policy or call list changed before execution. Stopping.",
                 f"{side}执行前策略或调用清单发生变化，已停止"))

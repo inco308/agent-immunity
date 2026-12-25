@@ -215,4 +215,6 @@ Handler exceptions, incomplete tracking and uncertain MCP communication close th
 
 ## Explicit dependency DAG experiment
 
-`core/agent_runtime.py` retains `CausalActionDAG` for callers that declare nodes and existing parents explicitly. Pruning follows the declared descendants. The DAG does not infer causality or rewrite model context, and the MCP proxy does not use it for recovery. The former `AgentRuntime` and prewritten recovery results are no longer part of the implementation.
+The proxy does not use `CausalActionDAG`. The [experiment](../agent_immunity/core/agent_runtime.py) prunes only descendants of caller-declared dependencies. Its import path remains available for existing callers.
+
+For an application that controls its own calculation and delivery, see the [order example](../examples/order_host/README.md). It runs from the checkout and uses an installed proxy.

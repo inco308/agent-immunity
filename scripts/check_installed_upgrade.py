@@ -7,7 +7,7 @@ import shlex
 import shutil
 import subprocess
 
-from scripts.check_installed_guides import check_output_argument, guide_section
+from scripts.check_installed_guides import blocks, check_output_argument, guide_section
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -20,6 +20,13 @@ def documented_commands(language="en"):
     blocks = re.findall(r"^  run: \|\n(.*?)^```$", section, re.DOTALL | re.MULTILINE)
     catalog, behavior = [shlex.split(block.replace("\\\n", " ")) for block in blocks]
     return catalog, behavior
+
+
+def documented_expectations(language):
+    filename, heading = {"en": ("upgrade-checklist.md", "#### Check the fields your client reads"),
+                         "zh": ("upgrade-checklist_zh.md", "#### 核对客户端实际读取的字段")}[language]
+    example, = blocks(guide_section(REPO / "docs" / filename, heading), "json")
+    return json.loads(example)
 
 
 def write_json(path, data):
@@ -88,6 +95,21 @@ def check_downstream_ci(drill, work, env, *, language="en"):
     write_json(work / "expectations.json", expect)
     if not run(behavior, 1, "error")["observations"]["expectation_failures"]:
         raise ValueError("The report omitted the failed assertion")
+    # Run the guide's field assertions against identical observations. Text stays correct even in the bad pair.
+    before = fixtures / "obs-before.json"
+    sample = json.loads(before.read_bytes())
+    write_json(after, sample)
+    write_json(work / "expectations.json", documented_expectations(language))
+    run(behavior, 0, "pass")
+    structured = sample["calls"][0]["structured"]
+    structured["time_difference"] = "+8.0h"
+    del structured["later_occurrence"]
+    for path in (before, after):
+        write_json(path, sample)
+    report = run(behavior, 1, "error")
+    failed = [(f.get("source"), f.get("path")) for f in report["observations"]["expectation_failures"]]
+    if report["changes"] or failed != [("structured", "time_difference"), ("structured", "later_occurrence")]:
+        raise ValueError("The guide must catch both incorrect and missing structured fields without version drift")
     (fixtures / "catalog-after.json").unlink()
     run(catalog, 1)
     run(behavior, 1)
@@ -103,9 +125,12 @@ def check_live_upgrade(proxy, python, work, env):
     write_json(work / "calls.json", {"version": 1, "calls": [
         {"id": "sample", "tool": "report_status", "arguments": {}}]})
 
-    def run(label, count, expected_value, code, status):
-        write_json(work / "expectations.json", {"version": 1, "expect": [
-            {"id": "sample", "path": "status", "equals": expected_value}]})
+    def run(label, count, expected_value, code, status, *, expected_count=None):
+        checks = [{"id": "sample", "path": "status", "equals": expected_value}]
+        if expected_count is not None:
+            checks.extend([{"id": "sample", "source": "structured", "path": "count", "exists": True},
+                           {"id": "sample", "source": "structured", "path": "count", "equals": expected_count}])
+        write_json(work / "expectations.json", {"version": 1, "expect": checks})
         output = work / label
         actual = subprocess.run([proxy, "upgrade", "--policy", "policy.json", "--calls", "calls.json",
                                  "--expect", "expectations.json", "--output-dir", output, "--json",
@@ -126,12 +151,16 @@ def check_live_upgrade(proxy, python, work, env):
             raise ValueError(f"Missing upstream call evidence for {label}")
         return report
 
-    run("unchanged", "1", "ready", 0, "pass")
+    run("unchanged", "1", "ready", 0, "pass", expected_count=1)
     review = run("count-changed", "2", "ready", 2, "review")
     if [(item.get("source"), item.get("path")) for item in review["changes"]] != [("structured", "count")]:
         raise ValueError("The installed package did not report the change to the upstream structured count")
     if not run("assertion-failed", "1", "pending", 1, "error")["observations"]["expectation_failures"]:
         raise ValueError("The live upgrade report omitted the failed assertion")
+    wrong = run("structured-assertion-failed", "1", "ready", 1, "error", expected_count=2)
+    failure, = wrong["observations"]["expectation_failures"]
+    if wrong["changes"] or (failure.get("source"), failure.get("path"), failure.get("actual")) != ("structured", "count", "1"):
+        raise ValueError("Identical structured counts must still satisfy the candidate assertion")
     (work / "calls.json").unlink()
     run("missing-input", "1", "ready", 1, None)
-    print("Installed wheel live upgrade passed with exit codes 0, 2, 1 and 1.")
+    print(f"Installed {work.parent.name} live upgrade passed with text and structured assertions, exits 0/2/1 and missing input.")

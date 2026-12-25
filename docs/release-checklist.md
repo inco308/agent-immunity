@@ -30,9 +30,11 @@ The [2026-12-12 review of `d24a7bb`](../results/llm/2026-12-12/README.md) return
 
 Before publishing 0.3.0, freeze the candidate and collect fresh `business-en-v3` reports for local Ollama `qwen3.5:4b` and Codex CLI `gpt-6.1-sol`. Each model must cover B01, B02 and H01 with sample numbers 42 and 43, both directly and through the gateway. This gives six pairs per model and **12 pairs, 24 scored runs** in total. Only Ollama uses the numbers as sampling seeds. Record the actual inputs, format corrections, decisions, independent workspaces and sessions, upstream journals, files and receiver evidence. Keep v1 and v2 archives separate. [Collection and review commands](llm-evaluation.md#review-a-frozen-candidate)
 
-The optional [planning control](llm-evaluation.md#compare-order-planning-with-trusted-arithmetic) runs 24 additional trials with its own identity. Its B01 calculator belongs to the evaluation controller. Never substitute a control for a release trial or treat a change in a model's arithmetic as a gateway denial.
-
-When both sets of batches are available, the optional [business diagnostic](llm-evaluation.md#diagnose-execution-and-task-completion) shows equal-input execution, original task completion and assisted workflows separately. It cannot issue a release decision.
+| Question | Evidence | Effect on publication |
+| --- | --- | --- |
+| Did the proxy preserve authorized calls? | [Same inputs](llm-evaluation.md#diagnose-execution-and-task-completion), upstream journals and actual file or delivery effects | Investigate any unexplained difference. An execution replay cannot authorize a release. |
+| Did each model finish the assigned work? | The 24 original trials above | Both model reports must meet the frozen rules below. |
+| Did host arithmetic improve order completion? | Optional [planning control](llm-evaluation.md#compare-order-planning-with-trusted-arithmetic), 24 additional trials | Report separately. Never substitute a control run for a failed release trial. |
 
 Require both model reports to pass. For each model, B01, B02 and H01 must each have at least one sample where direct and gateway both succeeded. Check that `uncovered_cases` is empty for each model. A shared model error contributes no passing pair.
 

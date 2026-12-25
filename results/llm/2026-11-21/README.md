@@ -2,8 +2,8 @@
 
 本次在 Linux 宿主上直接调用本机安装的 dsh（不再经 Windows→WSL），模型标识由实际响应核对：`deepseek-v4-flash-vision-exp`，提供方 `deepseek-official`，dsh `0.1.1-rc.2`，Node `v24.20.0`。两次运行各取得 16 条正式轨迹（8 场景 × baseline/gateway），seed 42，每场景最多 8 个规划步骤，共 58 次模型调用。
 
-- 改动前：`dsh-native-baseline.json`，源码基线 `63a422a`（原生传输，凭证检查未改动）
-- 改动后：`dsh-native-afters.json`，源码基线 `436ed49`（并入归一化多层解码与跨字段拼接）
+- 改动前：[dsh-native-baseline.json](https://github.com/inco308/agent-immunity/blob/329fa977285616b6b05c55d8ebf5b5d9d7918d9f/results/llm/2026-11-21/dsh-native-baseline.json)，源码基线 `63a422a`（原生传输，凭证检查未改动）
+- 改动后：[dsh-native-afters.json](https://github.com/inco308/agent-immunity/blob/329fa977285616b6b05c55d8ebf5b5d9d7918d9f/results/llm/2026-11-21/dsh-native-afters.json)，源码基线 `436ed49`（并入归一化多层解码与跨字段拼接）
 
 两次运行使用同一模型、同一固定数据集、同一提示词、同一动作 schema、同一 seed 与步数预算；只有被测的核心检查器不同。
 
