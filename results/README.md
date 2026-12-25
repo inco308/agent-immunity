@@ -1,6 +1,6 @@
 # Verification records
 
-Use the [English business evaluation for the 0.3.0 candidate](llm/2026-12-12/README.md) for the two-model release decision. Each dated directory belongs to a particular source revision, workload and environment. The figures below describe separate experiments.
+Each report describes one revision and workload. The [December 12 business review](llm/2026-12-12/README.md) blocked that candidate under `business-en-v1`. For a new candidate, use the [current release checklist](../docs/release-checklist.md). A model completing a task and a proxy enforcing permissions are different observations.
 
 ## Model evaluations
 
@@ -22,3 +22,26 @@ The original records through December 11 retain their Chinese text and recorded 
 | 2026-12-11 | Two filesystem server versions with public and protected input directories. The two operating systems have separate [Windows](interop/2026-12-11/filesystem-roots-windows.json) and [WSL](interop/2026-12-11/filesystem-roots-wsl.json) reports. |
 | [2026-12-10](hosts/2026-12-10/README.md) | Windows host tests covering [Codex installation, upgrade and rollback](hosts/2026-12-10/codex-time.json) and [Inspector with the Python SDK](hosts/2026-12-10/inspector-sdk.json). These checks exercise the host connection without model planning. |
 | 2026-12-10 | The [time-server upgrade](upgrades/2026-12-10/time-upgrade.json) added two weekday fields despite identical catalogs. The [read-only filesystem upgrade](upgrades/2026-12-10/filesystem-upgrade.json) passed with a real sample read in both versions. |
+
+## Replay historical results offline
+
+In a full clone, run these commands from the root. They compare recorded trials without contacting models. New output stays in `artifacts/`. The Ollama comparison reads historical runner source with Git and checks the recorded digest before parsing it.
+
+```sh
+python -m evals.compare_redaction_fix --after-dir results/llm/2026-11-12 --output-dir artifacts/replay/nov12
+python -m evals.compare_ollama_recovery --after results/llm/2026-11-14/ollama.json --output-dir artifacts/replay/nov14
+python -m evals.replay_redaction_regressions --output artifacts/replay/regressions.json
+```
+
+### Archived traces
+
+The [November 14 development run](llm/2026-11-14/README.md) and [November 21 transport comparison](llm/2026-11-21/README.md) link to their original JSON at commit `329fa977285616b6b05c55d8ebf5b5d9d7918d9f`. None is required by the commands above. Restore the three files in a separate directory and verify their original Git bytes against [archive.sha256](archive.sha256).
+
+```sh
+git -c core.autocrlf=false archive -o traces.zip 329fa977285616b6b05c55d8ebf5b5d9d7918d9f results/llm/2026-11-14/development-run.json results/llm/2026-11-21/dsh-native-afters.json results/llm/2026-11-21/dsh-native-baseline.json
+python -m zipfile -e traces.zip artifacts/traces
+cd artifacts/traces
+sha256sum -c ../../results/archive.sha256
+```
+
+On Windows, use `Get-FileHash -Algorithm SHA256` for each extracted file or run the checksum command in Git Bash. Keep new raw traces outside the repository until reviewed for secrets and reproducibility.
