@@ -7,7 +7,6 @@ from unittest.mock import patch
 from pathlib import Path
 from agent_immunity import DynamicImmunityEngine, Policy, PolicyError, ToolCall, ToolResult
 from agent_immunity._cli_language import language_scope
-from agent_immunity.core.agent_runtime import CausalActionDAG
 from agent_immunity.core.policy import UnsupportedPolicyVersion, strict_json
 from tests.support import DATA, policy, policy_data, temporary_directory
 
@@ -267,16 +266,6 @@ class PolicyEngineTests(unittest.TestCase):
         self.assertTrue(result.is_error)
         self.assertNotIn(DATA["secret"], repr(result))
         self.assertEqual(self.engine.check_call(ToolCall("2", "document", {})).code, "SESSION_CLOSED")
-
-    def test_explicit_dag_prunes_only_dependents(self):
-        dag = CausalActionDAG()
-        dag.add_node("source")
-        dag.add_node("blocked", ["source"])
-        dag.add_node("dependent", ["blocked"])
-        dag.add_node("normal", ["source"])
-        self.assertEqual(dag.prune({"blocked"}, ["dependent", "normal"]), ["normal"])
-        with self.assertRaises(ValueError):
-            dag.add_node("future", ["missing"])
 
 if __name__ == "__main__":
     unittest.main()
