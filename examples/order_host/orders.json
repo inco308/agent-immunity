@@ -1,0 +1,11 @@
+{
+  "orders": [
+    {"id": "A01", "quantity": 2, "unit_price": 15},
+    {"id": "A02", "quantity": 3, "unit_price": 8},
+    {"id": "A03", "quantity": 1, "unit_price": 12}
+  ],
+  "glossary": {
+    "token": "A common term in the product documentation",
+    "password": "The name of a public help center section"
+  }
+}
