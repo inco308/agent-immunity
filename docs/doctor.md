@@ -140,4 +140,4 @@ You can also install from the repository URL with `python -m pip install "agent-
 python -m pip install --no-index --no-deps ./agent_immunity-0.3.0-py3-none-any.whl
 ```
 
-CI artifacts expire. Installing from the sdist also requires a build backend. The package supplies the `agent-immunity-check` and `agent-immunity-capture` commands. Keep the matching checkout for example policies, scripts and guides. SHA-256 checks file integrity. GitHub build attestations cover the artifacts they identify. Check the actual package owner, version and files when obtaining a published release. See [the release procedure](releasing.md) for Trusted Publishing, the `pypi` environment and recovery, and the [product roadmap](product-roadmap.md) for reproducible builds and independent security review.
+CI artifacts expire. Source installations require a build backend. Get examples and policies from the matching checkout. Verify build provenance and package ownership separately from file integrity. See the [release procedure](releasing.md).

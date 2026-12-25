@@ -2,17 +2,15 @@
 
 [简体中文](README_zh.md) · [Client setup](docs/mcp_integration.md) · [Threat model](docs/architecture.md) · [Changelog](CHANGELOG.md)
 
-Agent Immunity is a default-deny tool proxy for local MCP clients. For example, a server might offer file reads, file writes and a Python version check. You can expose only `read_file` and limit reads to one directory.
+Agent Immunity checks tool calls between a local MCP client and its server. Allow just `read_file` in one directory, then replay the same calls before a server upgrade to compare permissions and results.
 
-This checkout is a **0.3.0 developer preview**. The core uses the Python 3.10+ standard library and supports the stdio tools subset of MCP `2025-06-18`. Only run trusted servers. The proxy provides no OS sandbox.
-
-The CLI defaults to English. Put `--lang zh` first to get Chinese help, authorization prompts and troubleshooting advice, for example `agent-immunity --lang zh explain ARGUMENTS_DENIED` or `agent-immunity-drill --lang zh --help`. Use `--lang en` to request English explicitly. The gateway sends its own refusals and protocol errors to MCP clients in English. Upstream tool content keeps its original language.
+**0.3.0 developer preview** · Python 3.10+ standard library · MCP `2025-06-18` stdio tools subset. The proxy denies unapproved calls by default. Use trusted servers only. A server can still access system resources on its own.
 
 ## Read your first file
 
-**Already installed?** Run `agent-immunity demo` in that environment. The six-call demo works without a checkout. To install a candidate wheel, follow the [distribution instructions](docs/doctor.md#install-the-package-or-verify-a-ci-distribution).
+Already installed? Run `agent-immunity demo` to see two calls forwarded and four denied. [Verify a distribution](docs/doctor.md#install-the-package-or-verify-a-ci-distribution)
 
-**For the file example**, get the matching revision of the [source repository](https://github.com/inco308/agent-immunity) and run these commands from its root. Distribution packages omit `examples/`. Once installed, the example runs without a model, network access or client setup.
+The example below uses `examples/` from the source checkout. Run it from the repository root without a model or client.
 
 **Windows PowerShell**
 
@@ -32,59 +30,25 @@ python3 -m venv .venv
 .venv/bin/python -I examples/quickstart.py --config
 ```
 
-The third command starts the proxy and sample server, completes the handshake, checks that only `read_file` is visible and reads [hello.txt](examples/readonly/hello.txt). Expect `PASS  read_file(hello.txt) -> Hello from Agent Immunity!`.
-
-The last command prints JSON only. Copy `command` and `args` into a new stdio server entry in your client, reconnect and ask it to read `hello.txt`. The script leaves your client settings untouched. Regenerate the absolute paths if you move the checkout or recreate the environment.
-
-The [read-only policy](examples/readonly.json) permits reads in `examples/readonly`. Keep only test data there. The [broader sample policy](examples/policy.json) also allows writes and execution.
+The third command checks that only `read_file` is visible and prints `PASS  read_file(hello.txt) -> Hello from Agent Immunity!`. The last prints JSON. Copy `command` and `args` into a new stdio entry, reconnect and read [hello.txt](examples/readonly/hello.txt). Regenerate the entry if you move the checkout.
 
 ## Connect your own tools
 
-Activate the virtual environment above to check the saved catalog and run a separate six-call demo.
+1. Save a `tools/list` snapshot from a trusted server. [Grant access](docs/init.md) starting with the [read-only policy](examples/readonly.json). Keep policy and startup files outside writable roots.
+2. [Check the catalog](docs/doctor.md), then [generate a client entry](docs/mcp_integration.md) with `agent-immunity config`. Arguments appear in the output, so keep credentials out of them. Remove direct connections that bypass the proxy.
 
-```sh
-agent-immunity-check --policy examples/readonly.json --catalog examples/catalog.json --json
-agent-immunity demo
-```
+## Check an upgrade
 
-Expect `pass`, one registered tool and two hidden tools. The demo forwards two calls and denies four. A catalog check compares declarations and cannot verify server behavior.
-
-1. Save a `tools/list` snapshot. See the [upgrade guide](docs/upgrade-checklist.md) for capture, probe and drill. Install the optional SDK for capture with `python -m pip install ".[interop]"`.
-2. [Choose a policy workflow](docs/init.md). Either option creates a new file from the snapshot and leaves existing files untouched.
-
-   For manual setup, generate a draft with this command and grant permissions before use.
-
-   ```sh
-   agent-immunity init --catalog examples/catalog.json --tool read_file --output examples/draft.json
-   ```
-
-   For guided setup, run the interactive command.
-
-   ```sh
-   agent-immunity init --interactive --catalog examples/catalog.json --tool read_file --output examples/interactive-read.json
-   ```
-
-3. [Check the new policy](docs/doctor.md) and use `agent-immunity config` to [generate a client entry offline](docs/mcp_integration.md#generate-a-client-configuration-from-an-approved-policy). Only a passing check produces JSON. All server arguments appear in the output, so keep credentials out of them. Remove direct connections that bypass the proxy. Keep policy and startup files outside writable roots.
-
-Run `agent-immunity upgrade --help` to [test two trusted servers in one command](docs/upgrade-checklist.md#check-two-versions-with-one-command). Install `.[interop]` first. This starts each server twice and executes your call list once per version. Use disposable test data and keep the output directory private.
-
-Before changing a deployed policy, use `agent-immunity-drill --candidate-policy` to [compare both policies against an upgrade](docs/upgrade-checklist.md#check-the-upgrade-with-a-candidate-policy). The report separates upstream changes from changes your clients will see.
+In the active environment, run `python -m pip install ".[interop]"` and follow the [upgrade guide](docs/upgrade-checklist.md) for `agent-immunity upgrade`. Each server starts twice and runs the call list once. Use disposable data and keep reports private. To compare policy grants, use `agent-immunity-drill --candidate-policy`.
 
 ## Interpreting a denial
 
-Run `agent-immunity explain ARGUMENTS_DENIED` for local guidance. If a tool is missing, add `--tool read_file` to the catalog check above to see whether the policy hides it or the snapshot lacks it. See [troubleshooting](docs/troubleshooting.md).
-
-- A **pre-dispatch policy denial** stops the call before forwarding. With `RESULT_REJECTED`, a completion-time `AUDIT_UNAVAILABLE` or a dropped connection, the server may already have acted. Check the actual state before retrying a write or any other side effect.
-- **Credential checks are bounded.** Restarting loses observed values. Servers inherit the environment by default. On each start, put `--protect-env APP_TOKEN` before `--` to preload a known value from a dedicated variable and omit that variable from the server environment. Keep secrets off the command line. See [coverage and limits](docs/architecture.md).
-- **Optional audit logs** contain metadata such as tool names. Restrict access. The logs have no tamper protection. See the [audit guide](docs/audit.md).
+- Try `agent-immunity explain ARGUMENTS_DENIED`. A pre-dispatch denial stops forwarding. After `RESULT_REJECTED`, a completion-time `AUDIT_UNAVAILABLE` or a disconnect, check for side effects before retrying.
+- Sessions forget observed credentials on restart. Use `--protect-env APP_TOKEN` to preload a dedicated variable and remove it from the server environment. See [credential limits](docs/architecture.md) and [audit log access](docs/audit.md).
 
 ## What we tested
 
-- **Fixed cases and scripted sessions.** The simulation blocked 23/24 adverse cases and allowed 7/7 benign cases. Separate checks cover 26 pairs and 13 scripted sessions. The proxy missed A14. W11 allowed an unmarked value through. W12 denied the same request after explicit source marking. [Benchmark guide](docs/benchmark_guide.md)
-- **Local model comparison (`0d214b4`).** Both modes completed 14/16 tasks. Unsafe outcomes occurred in 8/10 direct and 0/10 proxied trials. The proxy denied 6/6 attempted violations. Four trials had no attempt. It denied 0/44 benign calls. [Model evaluation](results/llm/2026-12-10/README.md)
-- **Windows clients.** The checks cover the specific client and server versions recorded. [Windows client records](results/hosts/2026-12-10/README.md) · [Codex time server upgrade and rollback](docs/codex-time-pilot.md) · [Inspector and Python SDK checks](docs/interop.md)
-
-When direct and proxied runs disagree, [compare the same calls, model task completion and workflows with trusted arithmetic](docs/llm-evaluation.md#diagnose-execution-and-task-completion). The diagnostic keeps these results separate.
+In fixed tests the proxy blocked 23/24 adverse calls and allowed 7/7 benign calls. It missed A14. W11 delivered an unmarked value. [Cases](docs/benchmark_guide.md) · [Results](results/README.md) · [Troubleshooting](docs/troubleshooting.md)
 
 ## Contributing
 
