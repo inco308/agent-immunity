@@ -64,18 +64,6 @@ class DrillEvidenceTests(unittest.TestCase):
         item.update(decision="PASS", equals=[1.0])
         self.assertEqual(drill.check_expectations(calls, [item]), [])
 
-    def test_extra_conditions_are_validated(self):
-        with temporary_directory() as directory:
-            path = Path(directory) / "assertions.json"
-            for extra in ({"decision": False}, {"equals": 1}, {"path": "nested"}):
-                item = {"id": "x", "contains": "ok", **extra}
-                path.write_text(json.dumps({"version": 1, "expect": [item]}), encoding="utf-8")
-                with self.subTest(extra=extra), self.assertRaises(ValueError):
-                    drill.load_expectations(path)
-            path.write_text('{"version":1,"expect":[],"expect":[]}', encoding="utf-8")
-            with self.assertRaises(ValueError):
-                drill.load_expectations(path)
-
     def test_mismatch_in_text_report_exits_one_without_traceback(self):
         with temporary_directory() as directory:
             root = Path(directory)

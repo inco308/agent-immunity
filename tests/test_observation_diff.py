@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 from agent_immunity import DynamicImmunityEngine, Policy, ToolCall, drill as upgrade_drill, probe
+from tests.support import workspace
 from tests.upgrade_fixtures import FIXTURES, POLICY
 
 EXPECT = FIXTURES / "expectations.json"
@@ -173,9 +174,7 @@ class ProbeResultComparisonTests(unittest.TestCase):
 
 class ObservationLoadingTests(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
-        self.root = Path(self.directory.name)
+        self.root = workspace(self)
 
     def write(self, name, payload):
         path = self.root / name
@@ -188,16 +187,16 @@ class ObservationLoadingTests(unittest.TestCase):
 
     def test_invalid_observation_files_are_rejected(self):
         for payload in ({}, {"schema_version": 2, "calls": []}, {"schema_version": 1, "calls": [{}]},
-                        {"schema_version": 1}):
+                        {"schema_version": 1}, {"schema_version": 1, "calls": [observation("a")], "effects": [None]}):
             with self.subTest(payload=payload), self.assertRaises(ValueError):
                 upgrade_drill.load_observations(self.write("bad.json", payload))
+        with self.assertRaisesRegex(ValueError, "missing.json"):
+            upgrade_drill.load_observations(self.root / "missing.json")
 
 
 class ExpectationTests(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
-        self.root = Path(self.directory.name)
+        self.root = workspace(self)
         self.calls = {"c": observation("c", {"time_difference": "string"}, {"time_difference": "+9.0h"},
                                        text='{"time_difference": "+9.0h"}')}
 
@@ -226,17 +225,21 @@ class ExpectationTests(unittest.TestCase):
         path = self.root / "good.json"
         path.write_text(json.dumps(good), encoding="utf-8")
         self.assertEqual(upgrade_drill.load_expectations(path)["ignore"], ["a.b"])
-        for bad in ({"version": 2}, {"version": 1, "extra": 1},
-                    {"version": 1, "ignore": [1]},
-                    {"version": 1, "expect": [{}]},
-                    {"version": 1, "expect": [{"id": "c"}]},
-                    {"version": 1, "expect": [{"id": "c", "path": "p"}]},
+        for bad in ({"version": 2}, {"version": 1, "extra": 1}, {"version": 1, "ignore": [1]},
+                    {"version": 1, "expect": {}}, {"version": 1, "expect": [None]},
+                    {"version": 1, "expect": [{}]}, {"version": 1, "expect": [{"id": "c"}]},
                     {"version": 1, "expect": [{"id": "c", "contains": 1}]}):
-            with self.subTest(bad=bad):
-                path = self.root / "bad.json"
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
                 path.write_text(json.dumps(bad), encoding="utf-8")
-                with self.assertRaises(ValueError):
-                    upgrade_drill.load_expectations(path)
+                upgrade_drill.load_expectations(path)
+        for extra in ({"decision": False}, {"equals": 1}, {"path": "nested"}, {"channel": "structured"}):
+            item = {"id": "c", "contains": "ok", **extra}
+            path.write_text(json.dumps({"version": 1, "expect": [item]}), encoding="utf-8")
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                upgrade_drill.load_expectations(path)
+        path.write_text('{"version":1,"expect":[],"expect":[]}', encoding="utf-8")
+        with self.assertRaises(ValueError):
+            upgrade_drill.load_expectations(path)
 
 
 class RealUpgradePairTests(unittest.TestCase):
@@ -351,9 +354,7 @@ class CliObservationTests(unittest.TestCase):
             self.main([*self.base(), "--expect", str(EXPECT)])
 
     def test_invalid_expectation_file_is_rejected(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        path = Path(directory.name) / "bad.json"
+        path = workspace(self) / "bad.json"
         path.write_text(json.dumps({"version": 1, "extra": 1}), encoding="utf-8")
         with self.assertRaises(SystemExit):
             self.main([
@@ -361,10 +362,6 @@ class CliObservationTests(unittest.TestCase):
                 "--old-observations", str(FIXTURES / "observations-2025.8.4.json"),
                 "--new-observations", str(FIXTURES / "observations-2025.9.25.json"),
                 "--expect", str(path)])
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class SideEffectFixtureTests(unittest.TestCase):
@@ -464,3 +461,7 @@ class SingleVersionTests(unittest.TestCase):
                 "--new-catalog", str(FIXTURES / "catalog-2025.9.25.json"),
                 "--old-observations", str(FIXTURES / "observations-side.json"),
             ])
+
+
+if __name__ == "__main__":
+    unittest.main()

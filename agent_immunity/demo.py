@@ -254,12 +254,6 @@ def _error_code_suffix(response):
     return ""
 
 
-def brief(message, limit=160):
-    """Format an abbreviated JSON message for explicit library callers."""
-    text = json.dumps(message, ensure_ascii=True, sort_keys=True)
-    return text if len(text) <= limit else text[:limit] + "…"
-
-
 def read_decision(response):
     """Return (decision, code), using result._meta.agent_immunity for denials."""
     result = response.get("result")

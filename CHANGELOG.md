@@ -6,7 +6,8 @@
 - The [quickstart](README.md) shows how to compare two policies without starting a server. The demo labels its temporary directory explicitly and keeps the `sandbox` key in JSON.
 - Use `--lang zh` before a command for Chinese help and diagnostics. Operator commands default to English. Gateway-generated MCP errors stay in English and preserve decision codes.
 - [Release review](docs/releasing.md) requires a successful direct and proxied pair for every model and case, plus a signed decision for the exact commit.
-- Removed the experimental `agent_immunity.core.agent_runtime` graph, the checkout-only order example, old model runners and their archived results. The [previous revision](https://github.com/inco308/agent-immunity/tree/a6d6ca0f13b566c4f1a45fa3dcd6405b5c43ebc1) preserves those files, including the blocked business review. Candidate checks use `business-en-v3` with Ollama and Codex.
+- Retired the experimental graph (`agent_immunity.core.agent_runtime`), empty `agent_immunity.tools` package and unused `demo.brief` and `demo.number_phrase` helpers.
+- Removed the checkout-only order example, old model runners and their archived results. The [previous revision](https://github.com/inco308/agent-immunity/tree/a6d6ca0f13b566c4f1a45fa3dcd6405b5c43ebc1) preserves those files, including the blocked business review. Candidate checks use `business-en-v3` with Ollama and Codex.
 
 ## [0.3.0] - Pending release
 

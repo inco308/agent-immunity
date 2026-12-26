@@ -52,6 +52,7 @@ class CatalogDriftTests(unittest.TestCase):
 
     def test_type_change_retains_original_fields(self):
         old = catalog(properties={"x": {"type": "integer"}})
+        self.assert_review(old, catalog(), "PROPERTY_REMOVED")
         new = catalog(properties={"x": {"type": "number"}})
         change, = drill.catalog_drift(old, new)
         self.assertEqual((change["kind"], change["field"], change["from"], change["to"]),
