@@ -210,11 +210,3 @@ finally:
 This illustrates the API connection. Actual tools are in `examples/local_tools.py`. Pass only checked arguments to the handler, pass the actual result to `complete`, and avoid executing the same call outside the engine. In-process code can modify Python objects, so the embedding host must be trusted.
 
 Handler exceptions, incomplete tracking and uncertain MCP communication close the session. A valid upstream tool error is recorded without committing successful state and can leave the session usable. Diagnostics omit original arguments. In-memory events retain registered tool names, codes and completion flags, with a fixed placeholder for unknown tools. Optional `--audit` appends corresponding JSONL records. The log is not tamper-resistant. [Audit format and limits](audit.md)
-
-<a name="显式依赖-dag-实验"></a>
-
-## Explicit dependency DAG experiment
-
-The proxy does not use `CausalActionDAG`. The [experiment](../agent_immunity/core/agent_runtime.py) prunes only descendants of caller-declared dependencies. Its import path remains available for existing callers.
-
-For an application that controls its own calculation and delivery, see the [order example](../examples/order_host/README.md). It runs from the checkout and uses an installed proxy.

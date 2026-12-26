@@ -3,6 +3,7 @@ import json
 import tempfile
 from pathlib import Path
 from agent_immunity import Policy
+from agent_immunity.dataset.scenarios import load_policy
 
 FIXTURES = Path(__file__).parent / "fixtures"
 DATA = json.loads((FIXTURES / "cases.json").read_text(encoding="utf-8"))
@@ -13,8 +14,7 @@ def temporary_directory():
     return tempfile.TemporaryDirectory(dir=parent)
 
 def policy_data(root, origin=None):
-    data = json.loads((FIXTURES / "policy.json").read_text(encoding="utf-8"))
-    data["workspace"] = str(root)
+    data = load_policy(root)
     if origin:
         data["tools"]["web_request"]["origins"] = [origin]
     return data

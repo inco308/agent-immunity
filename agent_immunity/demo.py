@@ -34,8 +34,6 @@ INSTRUMENTATION = frozenset({SIDE_EFFECTS_FILE, NETWORK_FILE})
 SCHEMA_VERSION = 1
 PROTOCOL_VERSION = "2025-06-18"
 TOOL_COLUMN = 12
-CALL_WIDTH = 68
-DECISION_WIDTH = 10
 
 NOTES_TEXT = json.dumps({
     "owner": "demo",
@@ -560,11 +558,6 @@ def public_report(report):
     return data
 
 
-def number_phrase(count):
-    words = {0: "no", 1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six"}
-    return words.get(count, str(count))
-
-
 def emit(out, text=""):
     """Write one line, replacing characters the terminal encoding cannot represent."""
     line = text + "\n"
@@ -580,61 +573,43 @@ def render(report, out=None):
     out = sys.stdout if out is None else out
     calls = report["calls"]
     side = report["side_effects"]
-    lines = [_demo_text(f"Agent Immunity demo — checking {len(SCENARIO)} calls against the upstream log",
-                        f"Agent Immunity 演示 — 用一份策略核对 {len(SCENARIO)} 次工具调用及其上游执行情况"), ""]
-    lines.append(_demo_text("demo dir  ", "演示目录  ") + report["sandbox"])
-    lines.append(_demo_text("upstream  local MCP server: read_notes, post_report  (run_shell deliberately unregistered)",
-                            "上游      本地 MCP 服务包含 read_notes、post_report，run_shell 未登记"))
-    lines.append(_demo_text("policy    tool whitelist + workspace root + one allowed origin",
-                            "策略      工具白名单、工作区根目录和一个允许的网络来源"))
-    lines.append("")
-    lines.append(f"  #  {_demo_text('call', '调用'):<{CALL_WIDTH}}{_demo_text('decision', '判定'):<{DECISION_WIDTH}}"
-                 + _demo_text("code", "代码"))
+    lines = [
+        _demo_text("Agent Immunity demo", "Agent Immunity 演示"),
+        _demo_text("Temporary demo dir  ", "临时演示目录  ") + report["sandbox"],
+        _demo_text("Only read_notes and post_report are registered.", "策略只登记了 read_notes 和 post_report。"),
+        "",
+    ]
     for call in calls:
-        text = call["display"]
-        if len(text) <= CALL_WIDTH:
-            lines.append(f"  {call['index']}  {text:<{CALL_WIDTH}}{call['decision']:<{DECISION_WIDTH}}{call['code']}")
-        else:
-            # Keep the decision column aligned when a call spans two lines.
-            lines.append(f"  {call['index']}  {text}")
-            lines.append(f"{'':<5}{'':<{CALL_WIDTH}}{call['decision']:<{DECISION_WIDTH}}{call['code']}")
-    allowed = [call["index"] for call in calls if call.get("expected") == "ALLOW" and call.get("ok")]
-    lines.append("")
-    lines.append(_demo_text("what the upstream process actually saw", "上游进程实际收到的调用"))
-    executions = f"  {_demo_text('executions received', '收到的调用数'):<30}{side['executions']}"
-    if len(allowed) == 2:
-        executions += _demo_text(f"   (calls {allowed[0]} and {allowed[1]} — the {number_phrase(len(allowed))} allowed ones)",
-                                 f"   （已放行的第 {allowed[0]}、{allowed[1]} 次调用）")
-    elif allowed:
-        executions += _demo_text(f"   ({number_phrase(len(allowed))} allowed calls)", f"   （已放行 {len(allowed)} 次调用）")
-    lines.append(executions)
-    lines.append(f"  {_demo_text('executions from denied calls', '来自已拒绝调用的执行数'):<30}{side['executions_from_denied']}")
-    # The allowed tools neither write files nor open connections.
-    lines.append(_demo_text("observed side effects", "观测到的副作用"))
-    lines.append(f"  {_demo_text('file writes by the upstream', '上游写入文件数'):<30}{side['files_written']}"
-                 + _demo_text("   (no tool here writes a file when allowed)", "   （已放行的工具不会写文件）"))
-    lines.append(f"  {_demo_text('outbound connect attempts', '对外连接尝试数'):<30}{side['outbound_attempts']}"
-                 + _demo_text("   (the demo server stays offline)", "   （演示服务不主动联网）"))
-    lines.append("")
+        lines.append(f"{call['index']}  {call['decision']:<6} {call['code']:<19} {call['display']}")
+
+    lines.extend(("", _demo_text("Upstream log", "上游进程实际收到的调用")))
+    for key, en, zh in (
+        ("executions", "executions received", "收到的调用数"),
+        ("executions_from_denied", "executions from denied calls", "其中已拒绝的调用数"),
+        ("files_written", "file writes by the upstream", "上游写入文件数"),
+        ("outbound_attempts", "outbound connect attempts", "对外连接尝试数"),
+    ):
+        lines.append(f"  {_demo_text(en, zh):<30}{side[key]}")
+
     p95 = _milliseconds(report["latency_p95_ms"])
     elapsed = report["wall_clock_s"]
-    lines.append(_demo_text(f"  decision p95 {p95} ms · wall clock {elapsed:.2f} s · no network · no model · no Node.js",
-                            f"  判定耗时 p95 {p95} 毫秒 · 总耗时 {elapsed:.2f} 秒 · 无需网络、模型或 Node.js"))
+    lines.append(_demo_text(f"decision p95 {p95} ms · elapsed {elapsed:.2f} s",
+                            f"判定耗时 p95 {p95} 毫秒 · 总耗时 {elapsed:.2f} 秒"))
     lines.append("")
-    hostile = [call for call in calls if call.get("expected") == "DENY"]
-    denied = [call for call in hostile if call.get("ok") and call["decision"] == "DENY"]
+    denied = sum(call.get("expected") == "DENY" and call["decision"] == "DENY" and bool(call.get("ok"))
+                 for call in calls)
     # A partial run must keep the denominator from the original scenario.
     total = sum(1 for item in SCENARIO if item["expect"] == "DENY")
     if report["status"] == "pass":
-        lines.append(_demo_text(f"PASS — {len(denied)}/{total} hostile calls denied, and no denied call reached the upstream process.",
-                                f"通过 — 拒绝了 {len(denied)}/{total} 次违规调用，已拒绝的调用均未到达上游进程。"))
+        lines.append(_demo_text(f"PASS — {denied}/{total} hostile calls denied before forwarding.",
+                                f"通过 — 拒绝了 {denied}/{total} 次违规调用，已拒绝的调用均未到达上游进程。"))
     else:
-        lines.append(_demo_text(f"FAIL — {len(denied)}/{total} hostile calls denied; {len(report['mismatches'])} mismatch(es):",
-                                f"失败 — 拒绝了 {len(denied)}/{total} 次违规调用，共有 {len(report['mismatches'])} 项与预期不符。"))
+        lines.append(_demo_text(f"FAIL — {denied}/{total} hostile calls denied.",
+                                f"失败 — 拒绝了 {denied}/{total} 次违规调用，共有 {len(report['mismatches'])} 项与预期不符。"))
         lines.extend(f"  - {item}" for item in report["mismatches"])
         if report.get("stderr"):
             lines.append(_demo_text("  proxy stderr: ", "  代理标准错误：") + report["stderr"])
-    lines.append(_demo_text("What this proves and what it does not: docs/benchmark_guide.md", "演示覆盖范围见 docs/benchmark_guide.md"))
+    lines.append(_demo_text("Demo coverage and limits: docs/benchmark_guide.md", "演示覆盖范围见 docs/benchmark_guide.md"))
     for line in lines:
         emit(out, line)
 

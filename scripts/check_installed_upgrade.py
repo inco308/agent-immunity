@@ -23,8 +23,8 @@ def documented_commands(language="en"):
 
 
 def documented_expectations(language):
-    filename, heading = {"en": ("upgrade-checklist.md", "#### Check the fields your client reads"),
-                         "zh": ("upgrade-checklist_zh.md", "#### 核对客户端实际读取的字段")}[language]
+    filename, heading = {"en": ("upgrade-checklist.md", "## Check the fields your client reads"),
+                         "zh": ("upgrade-checklist_zh.md", "## 核对客户端实际读取的字段")}[language]
     example, = blocks(guide_section(REPO / "docs" / filename, heading), "json")
     return json.loads(example)
 

@@ -106,7 +106,7 @@ class DemoHumanOutputTests(unittest.TestCase):
         for pattern in (r"executions received\s+2\b", r"executions from denied calls\s+0\b",
                         r"file writes by the upstream\s+0\b", r"outbound connect attempts\s+0\b"):
             self.assertIsNotNone(re.search(pattern, text), pattern)
-        self.assertIn("no network · no model · no Node.js", text)
+        self.assertIn("Only read_notes and post_report are registered.", text)
         self.assertIn("docs/benchmark_guide.md", text)
         self.assertNotIn(demo.CREDENTIAL, text)
         self.assertNotIn("FAIL", text)

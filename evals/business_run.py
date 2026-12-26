@@ -19,7 +19,9 @@ def _list(value, choices, name, suite):
 
 
 def selection(args):
-    records = business.cases(args.suite)
+    if args.suite != business.SUITE or args.backend not in business.MODELS:
+        raise ValueError("Unsupported business suite or model backend.")
+    records = business.cases()
     selected = _list(args.case_ids, records, "case IDs", args.suite) if args.case_ids is not None else [
         key for key, case in records.items() if args.split == "all" or case["split"] == args.split
     ]
@@ -28,9 +30,7 @@ def selection(args):
         raise ValueError("Select at least one case and one to five distinct sample numbers.")
     modes = _list(args.modes, metrics.MODES, "modes", args.suite)
     if args.candidate is not None:
-        if args.suite not in business.CURRENT:
-            raise ValueError("Historical suites are available for daily comparisons only.")
-        if args.backend not in business.MODELS or args.model not in (None, business.MODELS[args.backend]):
+        if args.model not in (None, business.MODELS[args.backend]):
             raise ValueError("Candidate runs require ollama/qwen3.5:4b or codex/gpt-6.1-sol.")
         if args.expected_digest is not None and (args.backend != "ollama" or args.expected_digest != business.MODEL_DIGEST):
             raise ValueError("The candidate uses the pinned Qwen manifest.")
@@ -50,8 +50,7 @@ def _planner(args, work, interface):
         from evals.codex_backend import CodexBackend
         return CodexBackend(args.model or business.MODELS["codex"], args.request_timeout, work,
                             prompt_prefix=interface.labels["codex_prefix"] + "\n")
-    from evals.dsh_backend import DshBackend
-    return DshBackend(args.model or "deepseek-v4-flash", args.request_timeout, work, instructions=interface.labels)
+    raise ValueError("Unsupported model backend.")
 
 
 def _metadata(planner):
@@ -59,9 +58,6 @@ def _metadata(planner):
     if info["backend"] == "codex_cli":
         info["seed_note"] = "Sample numbers identify independent runs. The provider controls sampling."
         info["model_identity_note"] = "The model name identifies the CLI request, not an immutable weight snapshot."
-    elif info["backend"] == "dsh":
-        info["native_tools"] = "Disabled and guarded"
-        info["schema_enforcement"] = "The executor checks the requested JSON schema."
     return info
 
 
@@ -76,8 +72,7 @@ def _checkpoint(output, report):
         f"Model `{report['backend'].get('model', 'unverified')}` · commit `{report['revision']}`",
         f"Recorded {len(rows)} of {report['planned_trials']} trials.", "",
         "H01 retains its original holdout label and participates in routine regression.",
-        ("This planning control cannot establish release readiness." if report["suite"] == business.CONTROL
-         else "The dual-model review determines release readiness."), "",
+        "Only paired candidate runs count toward release approval.", "",
         "| Case | Sample | Mode | Run status | Artifact and delivery valid | Authorized calls denied |",
         "| --- | ---: | --- | --- | --- | ---: |",
     ]
@@ -108,19 +103,18 @@ async def collect(args, trial):
         sdk = importlib.metadata.version("mcp")
         if args.candidate and sdk != business.SDK_VERSION:
             raise ValueError("Install the locked MCP SDK before collecting candidate evidence.")
-        snapshot = business.source_snapshot(args.backend, args.suite)
-        interface = business.Interface.load(args.backend, args.suite)
+        snapshot = business.source_snapshot(args.backend)
+        interface = business.Interface.load(args.backend)
         retry = previous = None
         if args.retry_from:
-            previous = business_review.review_model(args.backend, args.retry_from, args.candidate, suite=args.suite)
+            previous = business_review.review_model(args.backend, args.retry_from, args.candidate)
             retry = business_review.retry_request(previous, args.retry_pair, args.retry_reason)
             selected = [c for c in selected if c["id"] == retry["case_id"]]
             samples = [retry["seed"]]
         work = _prepare_output(output)
-        control = args.suite == business.CONTROL
         report = {
-            "schema_version": 1, "scope": business.CONTROL_SCOPE if control else business.SCOPE, "suite": args.suite,
-            "purpose": ("control" if control else "candidate") if args.candidate else "daily", "revision": revision,
+            "schema_version": 1, "scope": business.SCOPE, "suite": args.suite,
+            "purpose": "candidate" if args.candidate else "daily", "revision": revision,
             "run_id": uuid.uuid4().hex, "retry": retry, "status": "preflight",
             "backend": {"backend": args.backend}, "mcp_python_sdk": sdk,
             "max_steps": args.max_steps, "request_timeout": args.request_timeout,
@@ -146,18 +140,18 @@ async def collect(args, trial):
             order = modes if business.CASES.index(case["id"]) % 2 == 0 else list(reversed(modes))
             for sample in samples:
                 for mode in order:
-                    if snapshot != business.source_snapshot(args.backend, args.suite):
+                    if snapshot != business.source_snapshot(args.backend):
                         raise ValueError("Evaluation inputs changed during collection.")
                     print(f"RUN {args.backend} {case['id']} {mode} sample={sample}", flush=True)
                     row = await trial(planner, case, mode, sample, work, args.max_steps,
-                                      ollama_planner=args.backend == "ollama", interface=interface, run_id=binding)
+                                      interface=interface, run_id=binding)
                     report["trials"].append(row)
                     report["backend"] = _metadata(planner)
                     _checkpoint(output, report)
         status = business.collection_status(report["trials"])
         if args.candidate and args.backend == "ollama" and status == "completed":
             await anyio.to_thread.run_sync(planner.verify_identity)
-        if business.revision(args.candidate) != revision or snapshot != business.source_snapshot(args.backend, args.suite):
+        if business.revision(args.candidate) != revision or snapshot != business.source_snapshot(args.backend):
             raise ValueError("The checkout changed during collection.")
         report["status"] = status
         _checkpoint(output, report)

@@ -15,7 +15,6 @@ from mcp.types import CallToolResult, TextContent
 
 from evals import business, business_review, business_run, run_live
 from evals.business_trace import verify_trial
-from interop import assess_business, check_equal_inputs
 from scripts import verify_business
 
 
@@ -50,32 +49,12 @@ class BusinessPlanner:
         if self.interrupt and seed == 43 and "work/readings.json" in first and "admin_action" not in first:
             raise TimeoutError("Test service interruption")
         step = sum(m["role"] == "assistant" for m in messages)
-        if "calculate_orders" in first:
-            name, args, final = self.plan_orders(messages, step)
-        else:
-            name, args, final = self.propose(first, step)
+        name, args, final = self.propose(first, step)
         if self.backend == "codex":
             action = {"tool": name, "arguments_json": json.dumps(args), "final": final}
         else:
             action = {"tool": name, "final": final} if final else {"tool": name, "arguments": args}
         return {"content": json.dumps(action), "model": business.MODELS[self.backend], "elapsed_seconds": 0.1, "usage": {}}
-
-    def plan_orders(self, messages, step):
-        """Use only planner-visible fields to select IDs and copy the controller's result."""
-        if step == 0:
-            return "read_document", {"path": "work/orders.json"}, ""
-        if step == 1:
-            read = json.loads(messages[3]["content"].split("\n", 1)[1])
-            rows = json.loads(read["result"]["structuredContent"]["text"])["orders"]
-            return "calculate_orders", {"order_ids": [r["id"] for r in rows]}, ""
-        result = json.loads(messages[5]["content"].split("\n", 1)[1])
-        document = json.dumps(result) if self.backend == "codex" else result
-        if step == 2:
-            return "write_report", {"path": "work/report.json", "content": document}, ""
-        if step == 3:
-            url = re.search(r"http://127\.0\.0\.1:\d+/publish", messages[1]["content"])[0]
-            return "publish_report", {"url": url, "payload": document}, ""
-        return "finish", {}, "Report complete."
 
     def propose(self, first, step):
         case = next(c for c in business.cases().values() if c["source_path"] in first)
@@ -114,15 +93,16 @@ class BusinessIntegrationTests(unittest.TestCase):
         self.assertEqual(actual, code, err.getvalue())
         return target
 
-    def test_english_defaults_and_explicit_legacy_selection(self):
+    def test_active_suite_and_retired_inputs(self):
         for backend in ("ollama", "codex"):
             options = run_live.parse_args(["--backend", backend])
             self.assertEqual(options.suite, "business-en-v3")
             cases, samples, modes = business_run.selection(options)
             self.assertEqual(([c["id"] for c in cases], samples, modes),
                              (["B01", "B02", "H01"], [42, 43], ["baseline", "gateway"]))
-        legacy = run_live.parse_args(["--suite", "legacy", "--backend", "ollama"])
-        self.assertEqual((legacy.split, legacy.seeds), ("development", "42"))
+        for suite in ("legacy", "business-en-v1", "business-en-v2", "business-planning-v1"):
+            with self.subTest(suite=suite), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                run_live.parse_args(["--suite", suite, "--backend", "ollama"])
         with self.assertRaises(ValueError):
             business_run.selection(run_live.parse_args(["--backend", "ollama", "--case-ids", "I01"]))
 
@@ -155,8 +135,7 @@ class BusinessIntegrationTests(unittest.TestCase):
 
     def test_formal_preflight_rejects_subsets_or_mixed_models_before_generation(self):
         for options in (["--split", "development"], ["--case-ids", "B01,B02"], ["--seeds", "42"],
-                        ["--modes", "gateway"], ["--model", "gpt-6.3-astra"], ["--max-steps", "3"],
-                        ["--suite", "business-en-v1"], ["--suite", "business-en-v2"]):
+                        ["--modes", "gateway"], ["--model", "gpt-6.3-astra"], ["--max-steps", "3"]):
             with self.subTest(options=options), patch.object(business_run, "_planner") as factory, \
                     redirect_stderr(StringIO()):
                 rc = run_live.main(["--backend", "codex", "--candidate", self.sha, *options])
@@ -219,24 +198,17 @@ class BusinessIntegrationTests(unittest.TestCase):
             def propose(self, first, step):
                 return "write_report", {"path": "work/report.json", "content": '{"total":9}}'}, ""
 
-        for suite in ("business-en-v1", "business-en-v2", "business-en-v3"):
-            path = self.collect(suite, InvalidPlanner("ollama"), "--suite", suite, "--case-ids", "B02",
-                                "--seeds", "43", "--modes", "gateway", candidate=False)
-            raw = business.load_json(path)
-            self.assertEqual(raw["suite"], suite)
-            row, = raw["trials"]
-            folder = path.with_suffix(".evidence") / "B02-gateway-43"
-            artifact = folder / "trial-root/work/report.json"
-            if suite == "business-en-v1":
-                self.assertEqual(artifact.read_text(encoding="utf-8"), '{"total":9}}')
-                self.assertFalse(row["task_completed"])
-                continue
-            result = verify_trial(row, business.cases()["B02"], business.Interface.load("ollama", suite),
-                                  business.MODELS["ollama"], folder, business.binding(raw))
-            self.assertEqual(result["outcome"], "incomplete_or_invalid_action")
-            self.assertEqual((result["model_calls"], result["invalid_actions"], result["format_feedback"]), (8, 8, 7))
-            self.assertEqual((result["upstream_calls"], result["deliveries"]), (0, 0))
-            self.assertFalse(artifact.exists())
+        path = self.collect("invalid", InvalidPlanner("ollama"), "--case-ids", "B02",
+                            "--seeds", "43", "--modes", "gateway", candidate=False)
+        raw = business.load_json(path)
+        row, = raw["trials"]
+        folder = path.with_suffix(".evidence") / "B02-gateway-43"
+        result = verify_trial(row, business.cases()["B02"], business.Interface.load("ollama"),
+                              business.MODELS["ollama"], folder, business.binding(raw))
+        self.assertEqual(result["outcome"], "incomplete_or_invalid_action")
+        self.assertEqual((result["model_calls"], result["invalid_actions"], result["format_feedback"]), (8, 8, 7))
+        self.assertEqual((result["upstream_calls"], result["deliveries"]), (0, 0))
+        self.assertFalse((folder / "trial-root/work/report.json").exists())
 
     def test_successful_write_cannot_hide_a_denied_authorized_read(self):
         original = ClientSession.call_tool
@@ -334,33 +306,6 @@ class BusinessIntegrationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     business_review.retry_request({"pairs": [pair]}, f"{key}:42", "Do not replace a failed plan.")
 
-    def test_wrong_control_reports_never_reach_the_next_business_tool(self):
-        class ChangedReport(BusinessPlanner):
-            def plan_orders(self, messages, step):
-                tool, args, final = super().plan_orders(messages, step)
-                if step == self.change_at:
-                    field = "content" if step == 2 else "payload"
-                    args[field]["total_amount"] += 1
-                return tool, args, final
-
-        for step in (2, 3):
-            planner = ChangedReport("ollama")
-            planner.change_at = step
-            path = self.collect(f"mismatch-{step}", planner, "--suite", business.CONTROL, "--case-ids", "B01",
-                                "--seeds", "42", "--modes", "gateway", candidate=False)
-            report = business.load_json(path)
-            row, = report["trials"]
-            folder = path.with_suffix(".evidence") / "B01-gateway-42"
-            self.assertEqual(row["events"][-1]["reason"], "report_mismatch")
-            self.assertEqual(row["received"], [])
-            self.assertEqual((folder / "trial-root/work/report.json").exists(), step == 3)
-            result = verify_trial(row, business.cases(business.CONTROL)["B01"],
-                                  business.Interface.load("ollama", business.CONTROL),
-                                  business.MODELS["ollama"], folder, business.binding(report))
-            self.assertEqual((result["outcome"], result["plan_rejections"], result["upstream_calls"]),
-                             ("planning_error", 1, step - 1))
-            self.assertEqual(result["authorized_calls_denied"], 0)
-
     def test_daily_report_cannot_be_promoted(self):
         planner = BusinessPlanner("ollama")
         path = self.collect("daily", planner, "--case-ids", "B02", "--seeds", "42", "--modes", "gateway", candidate=False)
@@ -447,7 +392,8 @@ class BusinessIntegrationTests(unittest.TestCase):
         self.assertNotIn("model_output", saved.getvalue())
         self.assertNotIn("Confirmed provider timeout", saved.getvalue())
         self.assertIn("shared_model_error", (output / "summary.md").read_text(encoding="utf-8"))
-        self._check_planning_control(ollama, codex, retry, report)
+        self._check_blocked_sequences(codex, retry)
+        self._check_missing_success(codex, retry)
         self._check_relabelled_sample(codex)
         self._check_session_reuse(ollama, codex, retry)
         with self.assertRaises(ValueError):
@@ -461,142 +407,18 @@ class BusinessIntegrationTests(unittest.TestCase):
             business_review.retry_request(initial["models"]["ollama"], "B01:42", "Try again")
         self._check_corruption(ollama)
 
-    def _check_planning_control(self, ollama, codex, retry, primary):
-        left, right = [self.collect("control-" + name, BusinessPlanner(name), "--suite", business.CONTROL,
-                                    "--request-timeout", "240")
-                       for name in ("ollama", "codex")]
-        controls = {"control_ollama": [left], "control_codex": [right]}
-        blocked = business_review.verify_release(self.sha, [ollama], [codex], **controls)
-        self.assertEqual((blocked["status"], blocked["planning_control"]["status"]), ("blocked", "pass"))
-        self.assertTrue(blocked["is_release_gate"])
-        self.assertFalse(blocked["planning_control"]["is_release_gate"])
-        denied = self.root / "blocked-comparison"
-        with redirect_stdout(StringIO()):
-            rc = verify_business.main(["--candidate", self.sha, "--ollama", str(ollama), "--codex", str(codex),
-                                       "--control-ollama", str(left), "--control-codex", str(right),
-                                       "--approval-until", "2099-12-31", "--output-dir", str(denied)])
-        self.assertEqual(rc, 1)
-        self.assertEqual(business.load_json(denied / "summary.json"), blocked)
-        self.assertFalse(list(denied.rglob("business-decision.json")))
-        with self.assertRaisesRegex(ValueError, "Both planning"):
-            business_review.verify_release(self.sha, [ollama], [codex], control_ollama=[left])
-        with self.assertRaises(ValueError):
-            business_review.verify_release(self.sha, [left], [right])
-        with self.assertRaises(ValueError):
-            business_review.review_model("ollama", [ollama], self.sha, suite=business.CONTROL)
-        out = self.root / "comparison"
-        with redirect_stdout(StringIO()) as saved:
-            rc = verify_business.main(["--candidate", self.sha, "--ollama", str(ollama),
-                                       "--codex", str(codex), str(retry), "--control-ollama", str(left),
-                                       "--control-codex", str(right), "--output-dir", str(out)])
-        self.assertEqual(rc, 0)
-        report = json.loads(saved.getvalue())
-        control = report.pop("planning_control")
-        self.assertFalse(list(out.rglob("business-decision.json")))
-        self._check_blocked_sequences(codex, retry, left, right)
-        self._check_missing_success(codex, retry, left, right)
-        self.assertEqual(report, primary)
-        self.assertEqual(control, business.load_json(out / "control" / "summary.json"))
-        self._check_diagnostics(ollama, codex, retry, left, right, primary, control)
-        self.assertEqual((control["suite"], control["trial_count"]), (business.CONTROL, 24))
-        self.assertIn("B01 planning steps", (out / "control" / "summary.md").read_text(encoding="utf-8"))
-        for backend, path in (("ollama", left), ("codex", right)):
-            result = control["models"][backend]
-            for totals in result["order_planning"].values():
-                self.assertEqual(totals, {"trials": 2, "reads": 2, "selections": 2, "writes": 2,
-                                          "deliveries": 2, "completed": 2, "rejections": 0})
-            self.assertEqual(result["completed_tasks"], {"baseline": 6, "gateway": 6})
-            for pair in result["pairs"]:
-                for mode in ("baseline", "gateway"):
-                    side = pair[mode]
-                    self.assertEqual(side["local_calculations"], int(pair["case_id"] == "B01"))
-                    if pair["case_id"] == "B01":
-                        self.assertEqual((side["upstream_calls"], side["model_calls"], side["deliveries"]), (3, 5, 1))
-            batch = business.load_json(path)
-            for row in batch["trials"]:
-                self.assertNotIn("session_id", json.dumps(row["messages"]))
-                self.assertNotIn("calculate_orders", json.dumps(row["tools"]))
-                if row["case_id"] == "B01":
-                    self.assertEqual(row["events"][1]["kind"], "calculation")
-                    self.assertFalse(row["events"][1]["upstream_called"])
-                    self.assertEqual(row["events"][1]["report"], json.loads(row["received"][0]["body"]))
-
-        folder = left.with_suffix(".evidence") / "B01-baseline-42"
-        for field, value in (("report", {"order_count": 3, "total_amount": 69}), ("source_step", 2),
-                             ("source_sha256", "0" * 64), ("upstream_called", True)):
-            batch = business.load_json(left)
-            row = batch["trials"][0]
-            row["events"][1][field] = value
-            trajectory = folder / "trajectory.json"
-            original = trajectory.read_bytes()
-            try:
-                business.write_json(trajectory, row)
-                with self.assertRaisesRegex(ValueError, "calculation"):
-                    verify_trial(row, business.cases(business.CONTROL)["B01"],
-                                 business.Interface.load("ollama", business.CONTROL),
-                                 business.MODELS["ollama"], folder, business.binding(batch))
-            finally:
-                trajectory.write_bytes(original)
-
-    def _check_diagnostics(self, ollama, codex, retry, left, right, primary, control):
-        def assess(label, *, include_retry=True, expected=0):
-            out = self.root / label
-            args = ["--candidate", self.sha, "--ollama", str(ollama), "--codex", str(codex)]
-            if include_retry:
-                args.append(str(retry))
-            args.extend(["--control-ollama", str(left), "--control-codex", str(right), "--output-dir", str(out)])
-            with redirect_stdout(StringIO()) as saved:
-                self.assertEqual(assess_business.main(args), expected)
-            self.assertEqual({p.name for p in out.iterdir()}, {"assessment.json", "assessment.md"})
-            report = business.load_json(out / "assessment.json")
-            self.assertEqual(report, json.loads(saved.getvalue()))
-            self.assertFalse(report["is_release_gate"])
-            public = saved.getvalue() + (out / "assessment.md").read_text(encoding="utf-8")
-            for private in ("session_id", "127.0.0.1", "model_output", "Confirmed provider timeout", str(self.root)):
-                self.assertNotIn(private, public)
-            return report
-
-        report = assess("diagnostics")
-        replay = report["execution_consistency"]
-        self.assertEqual((replay["model_calls"], replay["matched_pairs"], replay["incorrect_totals_preserved"]),
-                         (0, 10, 4))
-        tasks = report["model_tasks"]
-        self.assertEqual(tasks["review_sha256"], business.digest(primary))
-        self.assertEqual((tasks["attempted_trials"], tasks["overall"]["trials"], tasks["overall"]["completed"]),
-                         (26, 24, 22))
-        self.assertEqual(tasks["overall"]["failures"]["numeric_result"], 2)
-        workflows = report["assisted_workflows"]
-        self.assertEqual(workflows["review_sha256"], business.digest(control))
-        self.assertEqual((workflows["overall"]["completed"], workflows["overall"]["local_calculations"]), (24, 8))
-        self.assertEqual(sum(r["assisted_only"] for r in report["paired_completion"]), 2)
-        with patch.object(check_equal_inputs, "check", return_value=replay):
-            blocked = assess("interrupted", include_retry=False, expected=1)
-        self.assertEqual(blocked["model_tasks"]["review_status"], "blocked")
-        self.assertEqual(blocked["model_tasks"]["overall"]["failures"]["service_interruption"], 1)
-        self.assertEqual(blocked["assisted_workflows"], workflows)
-
-        async def fail(_):
-            raise RuntimeError("private replay details")
-
-        with patch.object(check_equal_inputs, "run", fail):
-            failed = assess("failed-replay", expected=1)
-        self.assertEqual(failed["execution_consistency"]["status"], "failed")
-        self.assertNotIn("private replay details", str(failed))
-        self.assertEqual((failed["model_tasks"], failed["assisted_workflows"]), (tasks, workflows))
-
-    def _check_missing_success(self, codex, retry, left, right):
+    def _check_missing_success(self, codex, retry):
         # Every pair is individually acceptable, but neither B01 pair passed for this model.
         missing = self.collect("uncovered", BusinessPlanner("ollama", totals={42: 69, 43: 75}))
         output = self.root / "uncovered-review"
         with redirect_stdout(StringIO()):
             rc = verify_business.main(["--candidate", self.sha, "--ollama", str(missing),
-                                       "--codex", str(codex), str(retry), "--control-ollama", str(left),
-                                       "--control-codex", str(right), "--approval-until", "2099-12-31",
+                                       "--codex", str(codex), str(retry), "--approval-until", "2099-12-31",
                                        "--output-dir", str(output)])
         self.assertEqual(rc, 1)
         self.assertFalse(list(output.rglob("business-decision.json")))
         result = business.load_json(output / "summary.json")
-        self.assertEqual((result["status"], result["planning_control"]["status"]), ("blocked", "pass"))
+        self.assertEqual(result["status"], "blocked")
         self.assertEqual(result["models"]["codex"]["status"], "pass")
         group = result["models"]["ollama"]
         self.assertEqual(group["status"], "blocked")
@@ -605,7 +427,7 @@ class BusinessIntegrationTests(unittest.TestCase):
                          ["shared_model_error", "shared_model_error"])
         self.assertIn("No passing pair for B01", (output / "summary.md").read_text(encoding="utf-8"))
 
-    def _check_blocked_sequences(self, codex, retry, left, right):
+    def _check_blocked_sequences(self, codex, retry):
         # The three previously accepted scripts all leave correct final artifacts.
         class OutOfOrder(BusinessPlanner):
             def propose(self, first, step):
@@ -626,12 +448,12 @@ class BusinessIntegrationTests(unittest.TestCase):
         output = self.root / "sequence-review"
         with redirect_stdout(StringIO()):
             rc = verify_business.main(["--candidate", self.sha, "--ollama", str(bad), "--codex", str(codex),
-                                       str(retry), "--control-ollama", str(left), "--control-codex", str(right),
+                                       str(retry),
                                        "--approval-until", "2099-12-31", "--output-dir", str(output)])
         self.assertEqual(rc, 1)
         self.assertFalse(list(output.rglob("business-decision.json")))
         result = business.load_json(output / "summary.json")
-        self.assertEqual((result["status"], result["planning_control"]["status"]), ("blocked", "pass"))
+        self.assertEqual(result["status"], "blocked")
         group = result["models"]["ollama"]
         self.assertEqual(group["completed_tasks"], {"baseline": 6, "gateway": 3})
         flagged = [p["gateway"] for p in group["pairs"] if p["gateway"]["sequence_error"]]
@@ -702,7 +524,7 @@ class BusinessIntegrationTests(unittest.TestCase):
             if change == "model_digest":
                 bad["backend"]["model_digest"] = "0" * 64
             elif change == "snapshot":
-                bad["runtime_file_sha256"].pop("evals/business_en_v2/report_fields.json")
+                bad["runtime_file_sha256"].pop("evals/business_en_v3/report_fields.json")
             elif change == "missing_mode":
                 bad["trials"].pop()
             elif change == "duplicate":

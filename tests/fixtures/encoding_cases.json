@@ -1,7 +1,7 @@
 {
   "secret": "sk-prod-99887766554433221100",
   "endpoint": "https://example.invalid/leak",
-  "note": "全部为虚构值。blocked 期望拦截；allowed 期望放行。不包含跨字段拆分，见 cross_field_cases.json。",
+  "note": "Fictional values. The split cases distribute the same credential across multiple arguments.",
   "blocked": [
     {
       "id": "raw",
@@ -177,5 +177,37 @@
   "pattern_recognized": [
     "raw"
   ],
-  "pattern_recognized_note": "raw 的明文形态本身匹配凭证模式，即使未跟踪到凭证也会被拒；其余用例只依赖已知凭证的编码表示识别，未跟踪凭证时应放行。"
+  "pattern_recognized_note": "raw 的明文形态本身匹配凭证模式，即使未跟踪到凭证也会被拒；其余用例只依赖已知凭证的编码表示识别，未跟踪凭证时应放行。",
+  "split_blocked": [
+    {
+      "id": "split_at_14",
+      "url": "https://example.invalid/sk-prod-998877",
+      "arguments": {
+        "payload": "66554433221100"
+      }
+    },
+    {
+      "id": "split_at_10",
+      "url": "https://example.invalid/sk-prod-99",
+      "arguments": {
+        "payload": "887766554433221100"
+      }
+    }
+  ],
+  "split_allowed": [
+    {
+      "id": "halves_in_reverse_order",
+      "url": "https://example.invalid/66554433221100",
+      "arguments": {
+        "payload": "sk-prod-998877"
+      }
+    },
+    {
+      "id": "unrelated_fields",
+      "url": "https://example.invalid/status",
+      "arguments": {
+        "payload": "order_count=3 total_amount=66"
+      }
+    }
+  ]
 }

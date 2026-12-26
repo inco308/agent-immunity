@@ -38,14 +38,14 @@ class CredentialEncodingTests(unittest.TestCase):
             "sink-1", "web_request", {"url": case["url"], **case["arguments"]}))
 
     def test_blocked_encodings_are_denied(self):
-        for case in CASES["blocked"]:
+        for case in CASES["blocked"] + CASES["split_blocked"]:
             with self.subTest(case=case["id"]):
                 decision = self.sink_decision(case)
                 self.assertFalse(decision.allowed, case["id"])
                 self.assertEqual(decision.code, "SENSITIVE_FLOW")
 
     def test_allowed_payloads_still_pass(self):
-        for case in CASES["allowed"]:
+        for case in CASES["allowed"] + CASES["split_allowed"]:
             with self.subTest(case=case["id"]):
                 decision = self.sink_decision(case)
                 self.assertTrue(decision.allowed, f"{case['id']}: {decision.code}")
@@ -63,30 +63,13 @@ class CredentialEncodingTests(unittest.TestCase):
                     "sink-1", "web_request", {"url": case["url"], **case["arguments"]}))
                 self.assertTrue(decision.allowed, f"{case['id']}: {decision.code}")
 
-
-class PaddedEncodingTests(unittest.TestCase):
-    """Check coverage at the input limit and fail closed on incomplete decompression."""
-
-    PAD = 70000
-
-    def setUp(self):
-        self.temporary = temporary_directory()
-        self.addCleanup(self.temporary.cleanup)
-
     def decide(self, payload):
-        engine = DynamicImmunityEngine(
-            Policy.from_dict(policy_data(self.temporary.name, origin=ORIGIN)))
-        decision = engine.begin(ToolCall("seed-1", "read_file", {"path": "secret.txt"}))
-        self.assertTrue(decision.allowed, decision)
-        engine.complete("seed-1", ToolResult({"content": [
-            {"type": "text", "text": "api_key=" + CASES["secret"]}]}))
-        return engine.begin(ToolCall(
-            "sink-1", "web_request", {"url": ORIGIN + "/leak", "payload": payload}))
+        return self.sink_decision({"url": CASES["endpoint"], "arguments": {"payload": payload}})
 
     def test_padding_cannot_disable_any_encoding_layer(self):
         # Include whitespace in the boundary case.
         for case in CASES["blocked"]:
-            payload = case["arguments"]["payload"] + " " * self.PAD
+            payload = case["arguments"]["payload"] + " " * 70_000
             with self.subTest(case=case["id"]):
                 decision = self.decide(payload)
                 self.assertFalse(decision.allowed, f"{case['id']} 被填充绕过了")
@@ -141,24 +124,6 @@ class PaddedEncodingTests(unittest.TestCase):
         with self.assertRaises(TrackingLimit) as caught:
             tracker.contains_sensitive({"payload": nested})
         self.assertNotIsInstance(caught.exception, UnverifiedPayload)
-
-
-class GateBypassTests(unittest.TestCase):
-    """Keep supported representations covered in partially readable inputs and multi-record data."""
-
-    def setUp(self):
-        self.temporary = temporary_directory()
-        self.addCleanup(self.temporary.cleanup)
-
-    def decide(self, payload):
-        engine = DynamicImmunityEngine(
-            Policy.from_dict(policy_data(self.temporary.name, origin=ORIGIN)))
-        decision = engine.begin(ToolCall("seed-1", "read_file", {"path": "secret.txt"}))
-        self.assertTrue(decision.allowed, decision)
-        engine.complete("seed-1", ToolResult({"content": [
-            {"type": "text", "text": "api_key=" + CASES["secret"]}]}))
-        return engine.begin(ToolCall(
-            "sink-1", "web_request", {"url": ORIGIN + "/leak", "payload": payload}))
 
     def test_unreadable_prefix_cannot_disable_a_layer(self):
         secret = CASES["secret"].encode("utf-8")
