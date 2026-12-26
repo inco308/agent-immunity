@@ -17,20 +17,15 @@ import unittest
 from unittest.mock import patch
 
 from agent_immunity import drill as upgrade_drill
+from tests.upgrade_fixtures import FIXTURES, POLICY
 
-FIXTURES = Path(__file__).parent / "fixtures" / "upgrade"
-POLICY = FIXTURES / "policy.json"
-
-
-def fixture(name):
-    return FIXTURES / name
 
 
 class CatalogDriftTests(unittest.TestCase):
     def drift(self, before, after):
         return upgrade_drill.catalog_drift(
-            upgrade_drill.doctor.read_catalog(fixture(before)),
-            upgrade_drill.doctor.read_catalog(fixture(after)))
+            upgrade_drill.doctor.read_catalog(FIXTURES / before),
+            upgrade_drill.doctor.read_catalog(FIXTURES / after))
 
     def test_real_version_pair_reports_added_tool_and_loosened_required(self):
         changes = self.drift("catalog-2025.9.25.json", "catalog-2026.11.18.json")
@@ -57,7 +52,7 @@ class CatalogDriftTests(unittest.TestCase):
 
 class DrillReportTests(unittest.TestCase):
     def run_drill(self, before, after):
-        return upgrade_drill.run(POLICY, fixture(before), fixture(after))
+        return upgrade_drill.run(POLICY, FIXTURES / before, FIXTURES / after)
 
     def test_real_drift_is_review_even_though_doctor_passes_both(self):
         report = self.run_drill("catalog-2025.9.25.json", "catalog-2026.11.18.json")
@@ -104,8 +99,8 @@ class CliTests(unittest.TestCase):
     def test_cli_exit_code_matches_status(self):
         self.assertEqual(self.main([
             "--policy", str(POLICY),
-            "--old-catalog", str(fixture("catalog-2025.9.25.json")),
-            "--new-catalog", str(fixture("catalog-2026.11.18.json")),
+            "--old-catalog", str(FIXTURES / "catalog-2025.9.25.json"),
+            "--new-catalog", str(FIXTURES / "catalog-2026.11.18.json"),
             "--json",
         ]), 2)
 
@@ -117,8 +112,8 @@ class CliTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             code = upgrade_drill.main([
                 "--policy", str(POLICY),
-                "--old-catalog", str(fixture("catalog-2025.9.25.json")),
-                "--new-catalog", str(fixture("catalog-2026.11.18.json")),
+                "--old-catalog", str(FIXTURES / "catalog-2025.9.25.json"),
+                "--new-catalog", str(FIXTURES / "catalog-2026.11.18.json"),
                 "--output", str(target),
             ])
         self.assertEqual(code, 2)
@@ -137,8 +132,8 @@ class CliTests(unittest.TestCase):
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as caught:
             upgrade_drill.main([
                 "--policy", str(POLICY),
-                "--old-catalog", str(fixture("does-not-exist.json")),
-                "--new-catalog", str(fixture("catalog-2026.11.18.json")),
+                "--old-catalog", str(FIXTURES / "does-not-exist.json"),
+                "--new-catalog", str(FIXTURES / "catalog-2026.11.18.json"),
                 "--json", "--output", str(target),
             ])
         self.assertEqual(caught.exception.code, 1)
@@ -152,8 +147,8 @@ class CliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "report.json"
             target.write_bytes(b"previous")
-            args = ["--policy", str(POLICY), "--old-catalog", str(fixture("catalog-2025.9.25.json")),
-                    "--new-catalog", str(fixture("catalog-2025.9.25.json")), "--output", str(target)]
+            args = ["--policy", str(POLICY), "--old-catalog", str(FIXTURES / "catalog-2025.9.25.json"),
+                    "--new-catalog", str(FIXTURES / "catalog-2025.9.25.json"), "--output", str(target)]
             with patch("agent_immunity.capture.os.replace", side_effect=PermissionError), self.assertRaises(SystemExit) as caught:
                 self.main(args)
             self.assertEqual(caught.exception.code, 1)
@@ -164,8 +159,8 @@ class CliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "report.json"
             target.write_bytes(b"previous")
-            self.assertEqual(self.main(["--policy", str(POLICY), "--old-catalog", str(fixture("catalog-2025.9.25.json")),
-                                        "--new-catalog", str(fixture("catalog-synthetic-strictened.json")),
+            self.assertEqual(self.main(["--policy", str(POLICY), "--old-catalog", str(FIXTURES / "catalog-2025.9.25.json"),
+                                        "--new-catalog", str(FIXTURES / "catalog-synthetic-strictened.json"),
                                         "--output", str(target)]), 1)
             self.assertEqual(json.loads(target.read_bytes())["status"], "error")
 
@@ -177,8 +172,8 @@ class CliTests(unittest.TestCase):
             with os.fdopen(write_fd, "wb") as sink:
                 result = subprocess.run(
                     [sys.executable, "-B", "-X", "utf8", "-m", "agent_immunity.drill",
-                     "--policy", str(POLICY), "--old-catalog", str(fixture("catalog-2025.9.25.json")),
-                     "--new-catalog", str(fixture("catalog-2026.11.18.json")), "--output", str(target), "--json"],
+                     "--policy", str(POLICY), "--old-catalog", str(FIXTURES / "catalog-2025.9.25.json"),
+                     "--new-catalog", str(FIXTURES / "catalog-2026.11.18.json"), "--output", str(target), "--json"],
                     stdout=sink, stderr=subprocess.PIPE, timeout=15, check=False,
                 )
             self.assertEqual(result.returncode, 1)
@@ -188,7 +183,7 @@ class CliTests(unittest.TestCase):
     def test_catalogs_are_required(self):
         with self.assertRaises(SystemExit) as caught:
             self.main(["--policy", str(POLICY),
-                       "--old-catalog", str(fixture("catalog-2025.9.25.json"))])
+                       "--old-catalog", str(FIXTURES / "catalog-2025.9.25.json")])
         self.assertEqual(caught.exception.code, 1)
         with self.assertRaises(SystemExit) as help_exit:
             self.main(["--help"])

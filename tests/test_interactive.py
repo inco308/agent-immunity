@@ -5,14 +5,13 @@ import json
 import os
 import subprocess
 import sys
-from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 from agent_immunity import Policy, PolicyError
 from agent_immunity.cli import main
 from agent_immunity.doctor import check
-from tests.support import temporary_directory
+from tests.support import workspace
 
 
 def tool(name, *fields):
@@ -27,9 +26,7 @@ def tool(name, *fields):
 
 class InteractiveTests(unittest.TestCase):
     def setUp(self):
-        directory = temporary_directory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
+        self.root = workspace(self)
         self.catalog = self.root / "private-catalog.json"
         self.output = self.root / "private-policy.json"
         (self.root / "workspace" / "files").mkdir(parents=True)

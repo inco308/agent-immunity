@@ -1,18 +1,15 @@
 """Use the A14 control to verify whole-text tracking by the actual read directory for a shared tool."""
 import unittest
-from pathlib import Path
 
 from agent_immunity import DynamicImmunityEngine, Policy, PolicyError, ToolCall, ToolResult
 from agent_immunity.benchmark.run_evaluation import prepare_cases
 from agent_immunity.dataset.scenarios import load_cases, load_policy
-from tests.support import DATA, temporary_directory
+from tests.support import DATA, workspace
 
 
 class SensitiveTextRootsTests(unittest.TestCase):
     def setUp(self):
-        tmp = temporary_directory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = workspace(self)
         for directory in ("files/private", "files/private-public", "outside"):
             (self.root / directory).mkdir(parents=True)
         self.config = load_policy(self.root)

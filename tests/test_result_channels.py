@@ -3,19 +3,16 @@ from contextlib import redirect_stdout
 from copy import deepcopy
 from io import StringIO
 import json
-from pathlib import Path
 import unittest
 
 from agent_immunity import drill, probe
-from tests.support import temporary_directory
-from tests.test_drill_provenance import CATALOG, FIXTURES, POLICY, document
+from tests.support import workspace
+from tests.upgrade_fixtures import CATALOG, FIXTURES, POLICY, document
 
 
 class ResultChannelTests(unittest.TestCase):
     def setUp(self):
-        tmp = temporary_directory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = workspace(self)
         self.call, = probe.load_calls(FIXTURES / "calls.json")
         sample, = json.loads((FIXTURES / "observations-2026.11.18.json").read_bytes())["calls"]
         self.text = sample["json"]

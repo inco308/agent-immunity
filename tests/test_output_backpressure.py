@@ -11,7 +11,7 @@ import threading
 import time
 import unittest
 
-from tests.support import DATA, FIXTURES, policy_data, temporary_directory
+from tests.support import DATA, FIXTURES, policy_data, workspace
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -83,9 +83,7 @@ def process_alive(pid):
 
 class ClientOutputTests(unittest.TestCase):
     def setUp(self):
-        fixture = temporary_directory()
-        self.addCleanup(fixture.cleanup)
-        self.root = Path(fixture.name)
+        self.root = workspace(self)
         self.policy_path = self.root / "policy.json"
         self.policy_path.write_text(json.dumps(policy_data(self.root)), encoding="utf-8")
         (self.root / "large.txt").write_text(TEXT, encoding="utf-8")

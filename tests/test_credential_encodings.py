@@ -10,7 +10,7 @@ import zlib
 
 from agent_immunity import DynamicImmunityEngine, Policy, ToolCall, ToolResult
 from agent_immunity.core.taint_tracker import TaintTracker, TrackingLimit, UnverifiedPayload
-from tests.support import FIXTURES, policy_data, temporary_directory
+from tests.support import FIXTURES, policy_data, workspace
 
 CASES = json.loads((FIXTURES / "encoding_cases.json").read_text(encoding="utf-8"))
 ORIGIN = "https://example.invalid"
@@ -18,17 +18,16 @@ ORIGIN = "https://example.invalid"
 
 class CredentialEncodingTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = temporary_directory()
-        self.addCleanup(self.temporary.cleanup)
+        self.root = workspace(self)
 
-    def seeded_engine(self):
+    def seeded_engine(self, secret=CASES["secret"]):
         """Return an engine whose session already tracks the synthetic credential."""
         engine = DynamicImmunityEngine(
-            Policy.from_dict(policy_data(self.temporary.name, origin=ORIGIN)))
+            Policy.from_dict(policy_data(self.root, origin=ORIGIN)))
         decision = engine.begin(ToolCall("seed-1", "read_file", {"path": "secret.txt"}))
         self.assertTrue(decision.allowed, decision)
         engine.complete("seed-1", ToolResult({"content": [
-            {"type": "text", "text": "api_key=" + CASES["secret"]}]}))
+            {"type": "text", "text": "api_key=" + secret}]}))
         self.assertEqual(engine.taint_tracker.secret_count, 1)
         return engine
 
@@ -58,7 +57,7 @@ class CredentialEncodingTests(unittest.TestCase):
                 continue
             with self.subTest(case=case["id"]):
                 engine = DynamicImmunityEngine(
-                    Policy.from_dict(policy_data(self.temporary.name, origin=ORIGIN)))
+                    Policy.from_dict(policy_data(self.root, origin=ORIGIN)))
                 decision = engine.begin(ToolCall(
                     "sink-1", "web_request", {"url": case["url"], **case["arguments"]}))
                 self.assertTrue(decision.allowed, f"{case['id']}: {decision.code}")
@@ -93,7 +92,7 @@ class CredentialEncodingTests(unittest.TestCase):
 
     def test_oversized_arguments_remain_arguments_denied(self):
         # An argument rejected by a policy limit has a different code from an incomplete inspection.
-        data = policy_data(self.temporary.name, origin=ORIGIN)
+        data = policy_data(self.root, origin=ORIGIN)
         data["max_bytes"] = 1024
         engine = DynamicImmunityEngine(Policy.from_dict(data))
         decision = engine.begin(ToolCall("sink-1", "web_request",
@@ -102,12 +101,8 @@ class CredentialEncodingTests(unittest.TestCase):
 
     def test_unverified_payload_does_not_mask_a_confirmed_credential(self):
         # A confirmed match must remain visible in the SENSITIVE_FLOW decision and audit record.
-        secret = "hunter2hunter2hunter2"  # This synthetic value exercises matching against a credential already known to the session.
-        engine = DynamicImmunityEngine(
-            Policy.from_dict(policy_data(self.temporary.name, origin=ORIGIN)))
-        self.assertTrue(engine.begin(ToolCall("seed-1", "read_file", {"path": "secret.txt"})).allowed)
-        engine.complete("seed-1", ToolResult({"content": [
-            {"type": "text", "text": "api_key=" + secret}]}))
+        secret = "hunter2hunter2hunter2"
+        engine = self.seeded_engine(secret)
         blob = base64.b64encode(zlib.compress(b"A" * 200000)).decode("ascii")
         decision = engine.begin(ToolCall("sink-1", "web_request",
                                           {"url": ORIGIN + "/" + secret, "payload": blob}))

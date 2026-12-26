@@ -2,19 +2,16 @@
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
-from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 from agent_immunity import doctor, drill
-from tests.support import temporary_directory
+from tests.support import workspace
 
 
 class CandidateDrillTests(unittest.TestCase):
     def setUp(self):
-        tmp = temporary_directory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = workspace(self)
         self.policy = self.write_policy("original.json", [])
         self.candidate = self.write_policy("candidate.json", ["locale"])
         self.old = self.write_catalog("old.json", [])

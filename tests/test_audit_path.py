@@ -3,11 +3,10 @@
 The checks cover path components and resolved link targets, including chained links.
 """
 import unittest
-from pathlib import Path
 
 from agent_immunity import Policy
 from agent_immunity.audit import AuditError, audit_target
-from tests.support import temporary_directory
+from tests.support import workspace
 
 
 def policy_with_writable(root, writable):
@@ -27,9 +26,7 @@ def policy_with_writable(root, writable):
 
 class AuditPathTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = temporary_directory()
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name).resolve()
+        self.root = workspace(self).resolve()
         (self.root / "writable").mkdir()
         (self.root / "writable" / "sub").mkdir()
         (self.root / "trusted").mkdir()

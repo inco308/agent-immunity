@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from agent_immunity.mcp_stdio import StdioProxy
-from tests.support import DATA, FIXTURES, policy, policy_data, temporary_directory
+from tests.support import DATA, FIXTURES, policy, policy_data, workspace
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -81,9 +81,7 @@ class Client:
 
 class StdioIntegrationTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = temporary_directory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = workspace(self)
 
     def client(self, **kwargs):
         client = Client(self.root, kwargs.pop("policy", policy_data(self.root)), **kwargs)

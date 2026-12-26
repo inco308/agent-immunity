@@ -3,20 +3,17 @@ from contextlib import redirect_stderr
 from hashlib import sha256
 from io import StringIO
 import os
-from pathlib import Path
 import sys
 import unittest
 from unittest.mock import patch
 
 from agent_immunity import drill, probe
-from tests.support import temporary_directory
+from tests.support import workspace
 
 
 class WatchCliTests(unittest.TestCase):
     def setUp(self):
-        directory = temporary_directory()
-        self.addCleanup(directory.cleanup)
-        root = Path(directory.name)
+        root = workspace(self)
         calls = root / "calls.json"
         calls.write_text('{"version":1,"calls":[{"id":"x","tool":"update"}]}', encoding="utf-8")
         self.output = root / "observations.json"

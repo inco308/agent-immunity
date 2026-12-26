@@ -6,7 +6,6 @@ from hashlib import sha256
 from io import StringIO
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import time
@@ -16,7 +15,7 @@ from unittest.mock import patch
 from agent_immunity.core.policy import canonical
 from evals import business
 from scripts import business_approval as approval
-from tests.support import temporary_directory
+from tests.support import workspace
 
 
 SHA = "a" * 40
@@ -134,9 +133,7 @@ class DecisionTests(unittest.TestCase):
 @unittest.skipUnless(shutil.which("ssh-keygen"), "OpenSSH signing tools unavailable")
 class SignedDecisionTests(unittest.TestCase):
     def setUp(self):
-        tmp = temporary_directory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = workspace(self)
         self.key = self.root / "fixture"
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "unit-test", "-f", str(self.key)],
                        check=True, timeout=15, capture_output=True)

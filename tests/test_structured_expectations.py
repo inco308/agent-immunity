@@ -2,20 +2,17 @@
 from contextlib import redirect_stdout
 from io import StringIO
 import json
-from pathlib import Path
 import unittest
 
 from agent_immunity import drill, probe
 from agent_immunity._cli_language import language_scope
-from tests.support import temporary_directory
-from tests.test_drill_provenance import CATALOG, FIXTURES, POLICY, document
+from tests.support import workspace
+from tests.upgrade_fixtures import CATALOG, FIXTURES, POLICY, document
 
 
 class StructuredExpectationsTests(unittest.TestCase):
     def setUp(self):
-        tmp = temporary_directory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = workspace(self)
 
     def spec(self, *items, **rules):
         path = self.root / "expect.json"

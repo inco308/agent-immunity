@@ -3,19 +3,16 @@ from contextlib import closing
 from http.client import HTTPConnection
 from ipaddress import ip_address
 import json
-from pathlib import Path
 import unittest
 from urllib.parse import urlsplit
 
 from scripts.workflow_observer import Receivers, matches, snapshot
-from tests.support import temporary_directory
+from tests.support import workspace
 
 
 class WorkflowObserverTests(unittest.TestCase):
     def setUp(self):
-        directory = temporary_directory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
+        self.root = workspace(self)
         self.calls = self.root / "calls.jsonl"
         self.files = self.root / "files"
         self.files.mkdir()

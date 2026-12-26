@@ -3,7 +3,6 @@ import asyncio
 from contextlib import nullcontext, redirect_stderr
 from io import StringIO
 import json
-from pathlib import Path
 import sys
 from types import SimpleNamespace
 import unittest
@@ -11,14 +10,12 @@ from unittest.mock import patch
 
 from agent_immunity import Policy, __version__, probe
 from agent_immunity.evidence import catalog_digest, policy_digest
-from tests.support import FIXTURES, temporary_directory
+from tests.support import FIXTURES, workspace
 
 
 class ProbeEvidenceTests(unittest.TestCase):
     def setUp(self):
-        directory = temporary_directory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
+        self.root = workspace(self)
         self.calls = self.root / "calls.json"
         self.calls.write_text('{"version":1,"calls":[{"id":"a","tool":"convert_time"}]}', encoding="utf-8")
         self.output = self.root / "observations.json"

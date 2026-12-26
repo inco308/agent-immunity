@@ -7,8 +7,7 @@ import tempfile
 import unittest
 
 from agent_immunity import drill
-
-FIXTURES = Path(__file__).parent / "fixtures" / "upgrade"
+from tests.upgrade_fixtures import FIXTURES
 
 
 def catalog(**schema):
