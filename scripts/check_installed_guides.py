@@ -63,7 +63,7 @@ def check_core_guides(python, proxy, checker, work, env, language):
     chinese = language == "zh"
     suffix = "_zh" if chinese else ""
     examples = work / "examples"
-    for name in ("quickstart.py", "local_tools.py", "catalog.json", "readonly.json", "readonly/hello.txt",
+    for name in ("quickstart.py", "local_tools.py", "catalog.json", "policy.json", "readonly.json", "readonly/hello.txt",
                  "workspace/sample.txt"):
         dest = examples / name
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -102,6 +102,13 @@ def check_core_guides(python, proxy, checker, work, env, language):
         if program == "agent-immunity" and args[len(flags):len(flags) + 1] not in (["init"], ["config"], ["explain"]):
             raise ValueError(f"Unexpected operator command in the {language} guide")
         return run([binary, *args], **kwargs)
+
+    upgrade = guide_section(readme, "## 升级前检查" if chinese else "## Check an upgrade")
+    compare, = blocks(upgrade, "sh")
+    review = json.loads(operator(compare, code=2))
+    if review["status"] != "review" or {item["code"] for item in review["findings"]} != {
+            "POLICY_FILE_ROOTS_EXPANDED", "POLICY_TOOL_ADDED"}:
+        raise ValueError(f"{readme.name} did not show the policy changes")
 
     integration = REPO / "docs" / f"mcp_integration{suffix}.md"
     section = guide_section(integration, "### 从已授权的策略生成客户端配置" if chinese else

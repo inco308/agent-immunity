@@ -6,6 +6,7 @@ from pathlib import Path
 import unittest
 
 from agent_immunity import drill, probe
+from agent_immunity._cli_language import language_scope
 from tests.support import temporary_directory
 from tests.test_drill_provenance import CATALOG, POLICY, document
 
@@ -48,6 +49,17 @@ class StructuredExpectationsTests(unittest.TestCase):
             drill.print_report(report)
         self.assertIn("structuredContent", output.getvalue())
         self.assertIn("total_amount", output.getvalue())
+
+    def test_equal_previews_still_identify_different_json_types(self):
+        record = probe.summarize(False, ['{"count":1}'], {"count": "1"})
+        for source, expected, want, got, lang in (("text", "1", "string", "number", "en"),
+                                                  ("structured", 1, "number", "string", "zh")):
+            with self.subTest(source=source), language_scope(lang):
+                failure, = self.check(record, {"source": source, "path": "count", "equals": expected})
+                self.assertEqual((failure["expected"], failure["actual"]), ("1", "1"))
+                self.assertEqual((failure["expected_type"], failure["actual_type"]), (want, got))
+                message = f"expected {want}, got {got}" if lang == "en" else f"期望 {want}，实际 {got}"
+                self.assertIn(message, failure["reason"])
 
     def test_channels_do_not_fall_back_to_each_other(self):
         record = probe.summarize(False, ['{"total":133,"text_only":1}'], {"total": 19, "details": {"ok": True}})

@@ -6,6 +6,8 @@ Agent Immunity follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- Failed field comparisons include `expected_type` and `actual_type` alongside the existing previews. A type mismatch also names both types in the terminal. The demo now labels its temporary directory explicitly. The `sandbox` key stays available in JSON.
+
 - Upgrade checks can [assert structured result fields](docs/upgrade-checklist.md#check-the-fields-your-client-reads) with `"source": "structured"` and `equals` or `exists`. Existing assertions still read text by default. Failed field checks identify the result source and path in both the offline drill and the one-command upgrade.
 
 - Business review and release approval now require [at least one passing pair per model and case](docs/llm-evaluation.md#review-a-frozen-candidate). Two shared errors for the same model and case block the review with exit `1`. Reports list the affected cases in `uncovered_cases`.

@@ -39,7 +39,15 @@ python3 -m venv .venv
 
 ## 升级前检查
 
-在已激活的虚拟环境中运行 `python -m pip install ".[interop]"`，按[升级指南](docs/upgrade-checklist_zh.md)运行 `agent-immunity --lang zh upgrade`。新旧服务各启动两次，各执行一遍调用清单。使用一次性数据，限制报告访问权限。只需核对授权变化时，可用 `agent-immunity-drill --lang zh --candidate-policy` 比较策略。
+只比较两份策略时，激活虚拟环境，在仓库根目录运行以下命令。无需连接上游。
+
+```sh
+agent-immunity-check --lang zh --baseline examples/readonly.json --policy examples/policy.json --json
+```
+
+预期为 `review`（退出码 2）。第二份策略新增了 `write_file` 和 `python_version`，并允许读取原目录之外的文件。
+
+上游的工具列表没变，返回值也可能变。比如[时区服务升级](docs/upgrade-checklist_zh.md)后，返回值多了两个星期字段。要比较实际调用，先运行 `python -m pip install ".[interop]"`，再用 `agent-immunity --lang zh upgrade`。新旧服务各启动两次，各执行一遍调用清单。请用一次性数据，妥善保管报告。
 
 ## 如何解读拒绝
 
@@ -48,10 +56,10 @@ python3 -m venv .venv
 
 ## 已验证的范围
 
-固定用例中拦截 23/24，正常放行 7/7。A14 漏检，W11 中未标记的值可以送达。[用例说明](docs/benchmark_guide.md) · [实测记录](results/README.md) · [排障](docs/troubleshooting_zh.md)
+固定用例中拦截 23/24，正常放行 7/7。A14 漏检，W11 中未标记的值可以送达。[用例与局限](docs/benchmark_guide.md) · [排障](docs/troubleshooting_zh.md)
 
 ## 参与项目
 
 在仓库根目录运行 `powershell -ExecutionPolicy Bypass -File .\verify.ps1` 或 `bash verify.sh`。测试只用虚构凭证。
 
-[贡献指南](CONTRIBUTING.md) · [安全报告](SECURITY.md) · [GitHub Action](docs/github-action.md) · [路线图](docs/product-roadmap.md) · [发行检查](docs/release-checklist.md) · [Apache-2.0](LICENSE)
+[贡献指南](CONTRIBUTING.md) · [安全报告](SECURITY.md) · [GitHub Action](docs/github-action.md) · [Apache-2.0](LICENSE)

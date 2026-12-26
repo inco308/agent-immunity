@@ -7,6 +7,8 @@ from ._cli_language import msg
 from .core.policy import strict_json
 
 _MISSING = object()
+_JSON_TYPES = {dict: "object", list: "array", str: "string", bool: "boolean",
+               int: "number", float: "number", type(None): "null"}
 
 
 def _array_index(part):
@@ -265,7 +267,11 @@ def check_expectations(calls, expectations):
         if actual is _MISSING:
             failures.append({**target, "reason": msg("Path missing from the result", "返回里没有该路径")})
         elif not _json_equal(actual, item["equals"]):
-            failures.append({**target, "reason": msg(
-                "Result differs from the expected value", "返回值与期望不符"),
-                "expected": _preview(item["equals"]), "actual": _preview(actual)})
+            expected = item["equals"]
+            want, got = _JSON_TYPES[type(expected)], _JSON_TYPES[type(actual)]
+            reason = msg("Result differs from the expected value", "返回值与期望不符")
+            if want != got:
+                reason += msg(f" (expected {want}, got {got})", f"（期望 {want}，实际 {got}）")
+            failures.append({**target, "reason": reason, "expected_type": want, "actual_type": got,
+                             "expected": _preview(expected), "actual": _preview(actual)})
     return failures

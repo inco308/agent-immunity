@@ -90,7 +90,7 @@ class DrillEvidenceTests(unittest.TestCase):
                                      "--policy", str(POLICY), "--new-observations", str(root / "obs.json"),
                                      "--expect", str(root / "spec.json")])
             self.assertEqual(status, 1)
-            self.assertIn("Result differs from the expected value", output.getvalue())
+            self.assertIn("expected boolean, got number", output.getvalue())
 
     def test_incomplete_effects_and_windows_paths(self):
         effects = {"root": "w", "created": [r"private\data.txt"], "removed": [], "modified": [], "truncated": False}

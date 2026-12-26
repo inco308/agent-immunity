@@ -30,6 +30,7 @@ from .capture import write_atomic
 from .core.policy import strict_json
 from .evidence import check_evidence
 from .expectations import (
+    _JSON_TYPES,
     _MISSING,
     _check_plan,
     _json_equal,
@@ -287,10 +288,6 @@ def _index_calls(calls):
             raise ValueError(msg("Observed call shape must be an object", "观测调用的 shape 必须是对象"))
         indexed[entry["id"]] = entry
     return indexed
-
-
-_JSON_TYPES = {dict: "object", list: "array", str: "string", bool: "boolean",
-               int: "number", float: "number", type(None): "null"}
 
 
 def _ignore_paths(patterns):

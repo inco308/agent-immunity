@@ -157,10 +157,11 @@ def check_live_upgrade(proxy, python, work, env):
         raise ValueError("The installed package did not report the change to the upstream structured count")
     if not run("assertion-failed", "1", "pending", 1, "error")["observations"]["expectation_failures"]:
         raise ValueError("The live upgrade report omitted the failed assertion")
-    wrong = run("structured-assertion-failed", "1", "ready", 1, "error", expected_count=2)
+    wrong = run("structured-assertion-failed", "1", "ready", 1, "error", expected_count="1")
     failure, = wrong["observations"]["expectation_failures"]
-    if wrong["changes"] or (failure.get("source"), failure.get("path"), failure.get("actual")) != ("structured", "count", "1"):
-        raise ValueError("Identical structured counts must still satisfy the candidate assertion")
+    if wrong["changes"] or (failure["source"], failure["path"], failure["expected_type"], failure["actual_type"]) != (
+            "structured", "count", "string", "number"):
+        raise ValueError("The report must distinguish a numeric count from a string")
     (work / "calls.json").unlink()
     run("missing-input", "1", "ready", 1, None)
     print(f"Installed {work.parent.name} live upgrade passed with text and structured assertions, exits 0/2/1 and missing input.")

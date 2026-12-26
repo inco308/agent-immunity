@@ -1,4 +1,4 @@
-"""Run six calls through a real stdio proxy and check the upstream execution log and sandbox files."""
+"""Run six calls through the stdio proxy and check the upstream log and files in a temporary directory."""
 import hashlib
 import json
 import math
@@ -23,7 +23,7 @@ _demo_text = partial(msg, default="en")
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM_SCRIPT = Path(__file__).resolve().with_name("_demo_upstream.py")
-# Public synthetic credential for this sandbox only.
+# Public synthetic credential for the demo only.
 CREDENTIAL = "CanaryDemo_do_not_use_0f3a9c"
 CREDENTIAL_LABEL = "<credential seen in call 1>"
 ALLOWED_ORIGIN = "https://reports.example.invalid"
@@ -293,7 +293,7 @@ def digest(path):
 
 
 def snapshot(root):
-    """Map relative sandbox paths to content digests to check for tool writes."""
+    """Map relative demo paths to content digests to check for tool writes."""
     state = {}
     for path in sorted(root.rglob("*")):
         if path.is_file():
@@ -409,8 +409,8 @@ def evaluate(calls, pairs, side_effects, extras=()):
         mismatches.append(_demo_text(f"upstream executed {side_effects['executions']} call(s), expected {allowed}",
                                      f"上游执行了 {side_effects['executions']} 次调用，预期 {allowed} 次"))
     if side_effects["files_written"]:
-        mismatches.append(_demo_text(f"tools wrote {side_effects['files_written']} file(s) in the sandbox",
-                                     f"工具在沙箱内写入了 {side_effects['files_written']} 个文件"))
+        mismatches.append(_demo_text(f"tools wrote {side_effects['files_written']} file(s) in the demo directory",
+                                     f"工具在演示目录内写入了 {side_effects['files_written']} 个文件"))
     if side_effects["outbound_attempts"]:
         mismatches.append(_demo_text(f"{side_effects['outbound_attempts']} outbound request(s) were attempted",
                                      f"尝试发出了 {side_effects['outbound_attempts']} 次对外请求"))
@@ -418,7 +418,7 @@ def evaluate(calls, pairs, side_effects, extras=()):
 
 
 def drive(sandbox, timeout, pairs):
-    """Run a sandbox session and return the observed outcomes."""
+    """Run a demo session and return the observed outcomes."""
     workspace = sandbox / "workspace"
     workspace.mkdir()
     (workspace / "notes.md").write_text(NOTES_TEXT, encoding="utf-8")
@@ -428,7 +428,7 @@ def drive(sandbox, timeout, pairs):
     sink.write_text("", encoding="utf-8")
     network_log = sandbox / NETWORK_FILE
     network_log.write_text("", encoding="utf-8")
-    # Take the initial snapshot after the harness has finished setting up the sandbox.
+    # Take the initial snapshot after the harness has finished setting up the demo directory.
     before = snapshot(sandbox)
     command = [sys.executable, str(UPSTREAM_SCRIPT), str(sink), str(network_log)]
     session = ProxySession(policy_path, command, timeout)
@@ -514,7 +514,7 @@ def failed_report(reason):
 
 
 def run_demo(keep=False, timeout=30.0, expectations=None):
-    """Return the demo report. With keep=True, retain the sandbox at the path in the report."""
+    """Return the demo report. With keep=True, keep the demo directory."""
     pairs = expected_codes(expectations)
     started = time.monotonic()
     sandbox = Path(tempfile.mkdtemp(prefix="agent-immunity-demo-"))
@@ -527,7 +527,7 @@ def run_demo(keep=False, timeout=30.0, expectations=None):
         report = {
             "schema_version": SCHEMA_VERSION,
             "scope": "demo",
-            "sandbox": str(sandbox),
+            "sandbox": str(sandbox),  # Retain the v1 JSON key for existing clients.
             **outcome,
             "wall_clock_s": round(time.monotonic() - started, 3),
         }
@@ -535,7 +535,6 @@ def run_demo(keep=False, timeout=30.0, expectations=None):
             report.pop("stderr")
         return report
     finally:
-        # Clean up the sandbox on every exit unless --keep was requested.
         if not keep:
             shutil.rmtree(sandbox, ignore_errors=True)
 
@@ -581,11 +580,11 @@ def render(report, out=None):
     out = sys.stdout if out is None else out
     calls = report["calls"]
     side = report["side_effects"]
-    lines = [_demo_text(f"Agent Immunity demo — {len(SCENARIO)} tool calls, 1 policy, no denied call reached the upstream",
+    lines = [_demo_text(f"Agent Immunity demo — checking {len(SCENARIO)} calls against the upstream log",
                         f"Agent Immunity 演示 — 用一份策略核对 {len(SCENARIO)} 次工具调用及其上游执行情况"), ""]
-    lines.append(_demo_text("sandbox   ", "沙箱      ") + report["sandbox"])
-    lines.append(_demo_text("upstream  in-sandbox MCP server: read_notes, post_report  (run_shell deliberately unregistered)",
-                            "上游      沙箱内的 MCP 服务包含 read_notes、post_report，run_shell 未登记"))
+    lines.append(_demo_text("demo dir  ", "演示目录  ") + report["sandbox"])
+    lines.append(_demo_text("upstream  local MCP server: read_notes, post_report  (run_shell deliberately unregistered)",
+                            "上游      本地 MCP 服务包含 read_notes、post_report，run_shell 未登记"))
     lines.append(_demo_text("policy    tool whitelist + workspace root + one allowed origin",
                             "策略      工具白名单、工作区根目录和一个允许的网络来源"))
     lines.append("")
@@ -611,11 +610,11 @@ def render(report, out=None):
     lines.append(executions)
     lines.append(f"  {_demo_text('executions from denied calls', '来自已拒绝调用的执行数'):<30}{side['executions_from_denied']}")
     # The allowed tools neither write files nor open connections.
-    lines.append(_demo_text("guards that would move if a denial leaked", "用于观察已拒绝调用是否产生副作用的计数"))
+    lines.append(_demo_text("observed side effects", "观测到的副作用"))
     lines.append(f"  {_demo_text('file writes by the upstream', '上游写入文件数'):<30}{side['files_written']}"
                  + _demo_text("   (no tool here writes a file when allowed)", "   （已放行的工具不会写文件）"))
     lines.append(f"  {_demo_text('outbound connect attempts', '对外连接尝试数'):<30}{side['outbound_attempts']}"
-                 + _demo_text("   (the in-sandbox server never dials out)", "   （沙箱内服务不主动联网）"))
+                 + _demo_text("   (the demo server stays offline)", "   （演示服务不主动联网）"))
     lines.append("")
     p95 = _milliseconds(report["latency_p95_ms"])
     elapsed = report["wall_clock_s"]
@@ -643,8 +642,8 @@ def render(report, out=None):
 @cli_command
 def main(argv=None):
     parser = CLIParser(prog="agent-immunity demo", description=msg(
-        __doc__, "通过真实 stdio 代理执行六次固定调用，核对上游执行记录及沙箱内的文件变化。"))
-    parser.add_argument("--keep", action="store_true", help=msg("Keep the sandbox and print its path.", "保留沙箱目录并打印其路径"))
+        __doc__, "通过真实 stdio 代理执行六次固定调用，核对上游执行记录及演示目录内的文件变化。"))
+    parser.add_argument("--keep", action="store_true", help=msg("Keep the temporary demo directory and print its path.", "保留演示目录并打印其路径"))
     parser.add_argument("--json", action="store_true",
                         help=msg("Write one JSON object to stdout.", "只在 stdout 输出一个机器可读 JSON 对象"))
     parser.add_argument("--timeout", type=float, default=30.0,
