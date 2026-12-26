@@ -77,7 +77,7 @@ def create_server(workspace: Path, journal: Path, allowed_origins: tuple[str, ..
         return target
 
     if english_tools:
-        folder = Path(__file__).resolve().parents[2] / "evals" / "business_en_v1"
+        folder = Path(__file__).resolve().parents[2] / "evals" / "business_en_v3"
         descriptions = json.loads((folder / "tools.json").read_bytes())
 
     def fixture_tool(description: str):
@@ -183,7 +183,7 @@ def create_server(workspace: Path, journal: Path, allowed_origins: tuple[str, ..
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--english-tools", action="store_true", help="use the business-en-v1 tool descriptions")
+    parser.add_argument("--english-tools", action="store_true", help="use the English tool descriptions for the business evaluation")
     parser.add_argument("--workspace", required=True, type=Path, help="工具可操作的现有目录")
     parser.add_argument("--journal", required=True, type=Path, help="工作区之外的脱敏调用日志文件")
     parser.add_argument("--allowed-origin", action="append", help="可重复指定；将上游网络出口限制到这些回环 origin")

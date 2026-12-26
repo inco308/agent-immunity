@@ -3,13 +3,12 @@
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import io
 import json
-from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 from agent_immunity import Policy, PolicyError
 from agent_immunity.doctor import main
-from tests.support import temporary_directory
+from tests.support import workspace
 
 
 PRIVATE_TOOL = "removed_private_tool_713"
@@ -41,9 +40,7 @@ def network_tool(*origins, capabilities=("network",)):
 
 class PolicyComparisonTests(unittest.TestCase):
     def setUp(self):
-        fixture = temporary_directory()
-        self.addCleanup(fixture.cleanup)
-        self.root = Path(fixture.name)
+        self.root = workspace(self)
         self.baseline = self.root / "installed" / "policy.json"
         self.candidate = self.root / "upgrade" / "policy.json"
         self.workspace = self.root / "workspace"

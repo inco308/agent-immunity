@@ -6,7 +6,6 @@ from hashlib import sha256
 from io import StringIO
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import time
@@ -16,7 +15,7 @@ from unittest.mock import patch
 from agent_immunity.core.policy import canonical
 from evals import business
 from scripts import business_approval as approval
-from tests.support import temporary_directory
+from tests.support import workspace
 
 
 SHA = "a" * 40
@@ -101,8 +100,8 @@ class DecisionTests(unittest.TestCase):
     def test_strict_scope_expiry_and_model_checks(self):
         record = json.loads(decision())
         for change in ({"revision": "c" * 40}, {"version": "0.0.1"}, {"repository": "untrusted/example"},
-                       {"status": "blocked"}, {"scope": business.CONTROL_SCOPE}, {"is_release_gate": 1},
-                       {"suite": business.CONTROL}, {"suite": "business-en-v2"}, {"issued_at": NOW + 1},
+                       {"status": "blocked"}, {"scope": "ENGLISH_PLANNING_CONTROL"}, {"is_release_gate": 1},
+                       {"suite": "business-planning-v1"}, {"suite": "business-en-v2"}, {"issued_at": NOW + 1},
                        {"expires_at": NOW}, {"issued_at": True}, {"trial_count": 24.0}, {"pair_count": 11},
                        {"models": {}}, {"unexpected": True}):
             with self.subTest(change=change), self.assertRaises(ValueError):
@@ -134,9 +133,7 @@ class DecisionTests(unittest.TestCase):
 @unittest.skipUnless(shutil.which("ssh-keygen"), "OpenSSH signing tools unavailable")
 class SignedDecisionTests(unittest.TestCase):
     def setUp(self):
-        tmp = temporary_directory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = workspace(self)
         self.key = self.root / "fixture"
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "unit-test", "-f", str(self.key)],
                        check=True, timeout=15, capture_output=True)

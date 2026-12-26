@@ -1,2 +1,0 @@
-# The core runtime, unit tests and simulated benchmark use the Python 3.10+ standard library.
-# Building a wheel also requires the setuptools version declared in pyproject.toml.

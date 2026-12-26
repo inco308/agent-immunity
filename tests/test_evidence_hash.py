@@ -1,6 +1,5 @@
 """Bind policy and catalog digests to the effective configuration and the proxy-visible interface."""
 from dataclasses import fields, replace
-from pathlib import Path
 import unittest
 from unittest.mock import patch
 from contextlib import redirect_stderr
@@ -9,14 +8,12 @@ import json
 
 from agent_immunity import Policy, mcp_stdio
 from agent_immunity.evidence import catalog_digest, policy_digest
-from tests.support import policy_data, temporary_directory
+from tests.support import policy_data, workspace
 
 
 class EvidenceHashTests(unittest.TestCase):
     def setUp(self):
-        directory = temporary_directory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
+        self.root = workspace(self)
         self.data = policy_data(".")
         self.policy = Policy.from_dict(self.data, self.root)
 

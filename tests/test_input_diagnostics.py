@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from agent_immunity import doctor, scaffold
-from tests.support import temporary_directory
+from tests.support import workspace
 
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
@@ -17,9 +17,7 @@ CATALOG = EXAMPLES / "catalog.json"
 
 class InputDiagnosticsTests(unittest.TestCase):
     def setUp(self):
-        tmp = temporary_directory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = workspace(self)
         self.private = self.root / "private-input"
 
     def check_error(self, option, path, expected, lang=()):

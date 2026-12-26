@@ -3,18 +3,18 @@
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
-from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 from agent_immunity.doctor import main
-from tests.support import temporary_directory
+from tests.support import workspace
 
 
 PRIVATE_TEXT = "SYNTHETIC_DOCTOR_DESCRIPTION_831"
 PRIVATE_VALUE = "SYNTHETIC_DOCTOR_ARGUMENT_917"
 PRIVATE_URL = "https://doctor-value.example.invalid"
 PRIVATE_LIMIT = 192731
+DIALECT = "https://json-schema.org/draft/2020-12/schema"
 
 
 def catalog_entry(properties, required=(), *, name="summarize", accepts_extra=False):
@@ -32,9 +32,7 @@ def catalog_entry(properties, required=(), *, name="summarize", accepts_extra=Fa
 
 class DoctorCliTests(unittest.TestCase):
     def setUp(self):
-        fixture = temporary_directory()
-        self.addCleanup(fixture.cleanup)
-        self.root = Path(fixture.name)
+        self.root = workspace(self)
         self.workspace = self.root / "workspace"
         self.workspace.mkdir()
         self.policy_file = self.root / "policy.json"
@@ -261,6 +259,44 @@ class DoctorCliTests(unittest.TestCase):
         catalog["tools"][0]["inputSchema"]["properties"]["count"] = {"type": "string"}
         self.catalog_file.write_text(json.dumps(catalog), encoding="utf-8")
         self.assert_outcome(self.run_command(args), status="error", codes=["TYPE_MISMATCH"])
+
+    def reader_schema(self):
+        self.policy["tools"] = {"read_text_file": {
+            "capabilities": ["read"], "parameters": {"path": "string"}, "path_fields": ["path"], "roots": ["."]}}
+        return {"$schema": DIALECT, "type": "object", "required": ["path"],
+                "properties": {"path": {"type": "string"}, "head": {"type": "integer"}},
+                "additionalProperties": False}
+
+    def check_schema(self, schema):
+        _, report = self.invoke(catalog={"tools": [{"name": "read_text_file", "inputSchema": schema}]})
+        return report["status"], [(item["code"], item.get("field")) for item in report["findings"]]
+
+    def test_matching_root_keeps_checks_for_required_and_type(self):
+        schema = self.reader_schema()
+        self.assertEqual(self.check_schema(schema), ("pass", []))
+        schema["required"].append("head")
+        schema["properties"]["path"]["type"] = "integer"
+        self.assertEqual(self.check_schema(schema), ("error", [("REQUIRED_MISMATCH", None), ("TYPE_MISMATCH", "path")]))
+
+    def test_unknown_root_dialects_and_references_still_require_review(self):
+        schema = self.reader_schema()
+        schema["required"].append("head")
+        for dialect in (DIALECT + "#", DIALECT + "/", DIALECT.replace("https", "http"), None, {}, ["2020-12"]):
+            with self.subTest(dialect=dialect):
+                schema["$schema"] = dialect
+                self.assertEqual(self.check_schema(schema), ("review", [("SCHEMA_REVIEW", None)]))
+        schema.update({"$schema": DIALECT, "$ref": "#/$defs/name"})
+        self.assertEqual(self.check_schema(schema), ("review", [("SCHEMA_REVIEW", None)]))
+
+    def test_root_dialect_does_not_whitelist_other_keywords_or_nested_declarations(self):
+        schema = self.reader_schema()
+        schema["minProperties"] = 1
+        self.assertEqual(self.check_schema(schema), ("review", [("SCHEMA_REVIEW", None)]))
+        del schema["minProperties"]
+        for key, value in (("$schema", DIALECT), ("$ref", "#/$defs/file"), ("maxLength", 20)):
+            with self.subTest(key=key):
+                schema["properties"]["path"] = {"type": "string", key: value}
+                self.assertEqual(self.check_schema(schema), ("review", [("SCHEMA_REVIEW", "path")]))
 
 
 if __name__ == "__main__":

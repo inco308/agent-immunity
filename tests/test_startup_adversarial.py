@@ -1,10 +1,9 @@
 """Keep short protected values covered after a restart while allowing similar public text."""
 from contextlib import closing
-from pathlib import Path
 import unittest
 
 from agent_immunity import DynamicImmunityEngine, ToolCall
-from tests.support import policy, policy_data, temporary_directory
+from tests.support import policy, policy_data, workspace
 from tests.test_mcp_stdio import Client
 
 
@@ -27,9 +26,7 @@ def representations(value):
 
 class StartupAdversarialTests(unittest.TestCase):
     def setUp(self):
-        directory = temporary_directory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
+        self.root = workspace(self)
 
     def test_restart_with_six_character_values_and_similar_public_data(self):
         journal = self.root / "calls.jsonl"

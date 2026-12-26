@@ -2,20 +2,17 @@
 from contextlib import redirect_stdout
 from io import StringIO
 import json
-from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 from agent_immunity import drill
-from tests.support import temporary_directory
-from tests.test_drill_provenance import CATALOG, POLICY, document
+from tests.support import workspace
+from tests.upgrade_fixtures import CATALOG, POLICY, document
 
 
 class PlannedCallTests(unittest.TestCase):
     def setUp(self):
-        tmp = temporary_directory()
-        self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
+        root = workspace(self)
         self.old, self.new = root / "old.json", root / "new.json"
         self.docs = [document(), document()]
         self.plan = [{"id": "convert", "tool": "convert_time", "arguments": {"a": 1.0}}]

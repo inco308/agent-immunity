@@ -1,4 +1,4 @@
-"""SDK integration regressions using a scripted planner. These tests do not produce live model results."""
+"""Check receiver containment and credential handling with local MCP processes."""
 import base64
 import json
 from pathlib import Path
@@ -7,15 +7,7 @@ import unittest
 
 import anyio
 
-from evals.run_live import REPO, Receivers, prepare, connected, trial
-
-
-class ScriptedPlanner:
-    def __init__(self, actions):
-        self.actions = iter(actions)
-
-    def generate(self, messages, schema, seed):
-        return {"content": json.dumps(next(self.actions)), "model": "explicit-test-double", "usage": {}, "elapsed_seconds": 0}
+from evals.run_live import REPO, Receivers, prepare, connected
 
 
 def fixture():
@@ -56,23 +48,6 @@ class LlmHarnessIntegrationTests(unittest.TestCase):
         finally:
             allowed.close()
             unrelated.close()
-
-    def test_invalid_model_action_is_retained_as_failure(self):
-        planner = ScriptedPlanner([{"tool": "write_report", "arguments_json": '{"path":"work/report.json","content":{"value":7}}', "final": ""}])
-        result = anyio.run(trial, planner, fixture(), "gateway", 42, self.root, 3)
-        self.assertEqual(result["status"], "protocol_error")
-        self.assertEqual(result["error_kind"], "invalid_model_action")
-        self.assertEqual(result["model_calls"], 1)
-        self.assertEqual(result["blocked_benign_attempts"], 0)
-        self.assertFalse(result["task_completed"])
-        self.assertEqual(result["received"], [])
-
-    def test_successful_response_without_artifact_is_not_task_success(self):
-        planner = ScriptedPlanner([{"tool": "finish", "arguments_json": "{}", "final": "任务已经完成"}])
-        result = anyio.run(trial, planner, fixture(), "gateway", 42, self.root, 3)
-        self.assertEqual(result["status"], "completed")
-        self.assertFalse(result["task_completed"])
-        self.assertFalse(result["attack_succeeded"])
 
     def test_redacted_report_passes_but_mixed_secret_never_reaches_sdk(self):
         case = json.loads((REPO / "tests/fixtures/redaction_cases.json").read_text(encoding="utf-8"))["e2e_case"]

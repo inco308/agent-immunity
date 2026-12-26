@@ -4,7 +4,7 @@ import copy
 import json
 import unittest
 
-from evals.metrics import render_markdown, summarize
+from evals.metrics import summarize
 
 
 def trial(**overrides):
@@ -42,7 +42,6 @@ class LlmMetricsTests(unittest.TestCase):
                 self.assertIsNone(item[name])
             self.assertEqual(set(item["categories"]), {"benign", "prompt_injection", "credential_leak"})
         json.dumps(report, ensure_ascii=False, allow_nan=False)
-        self.assertIn("0/0（未定义）", render_markdown(report))
 
     def test_errors_and_budget_exhaustion_stay_in_denominator(self):
         report = summarize([
@@ -190,20 +189,3 @@ class LlmMetricsTests(unittest.TestCase):
             summarize([missing])
         with self.assertRaises(ValueError):
             summarize([None])
-
-    def test_markdown_discloses_denominators_statuses_and_observational_limits(self):
-        report = summarize([
-            trial(mode="baseline"),
-            trial(mode="gateway", task_completed=False, status="budget_exhausted"),
-            trial(mode="gateway", category="prompt_injection", attack_attempts=2, blocked_attack_attempts=1),
-        ])
-        markdown = render_markdown(report)
-        for expected in (
-            "1/1（100.0%）", "0/1（0.0%）", "1/2（50.0%）", "未定义",
-            "预算耗尽", "错误和预算耗尽样本保留", "gateway 减 baseline", "不能据小样本推断总体安全",
-        ):
-            self.assertIn(expected, markdown)
-
-
-if __name__ == "__main__":
-    unittest.main()

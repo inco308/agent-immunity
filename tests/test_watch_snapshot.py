@@ -7,14 +7,12 @@ import unittest
 from unittest.mock import patch
 
 from agent_immunity import drill, probe
-from tests.support import temporary_directory
+from tests.support import workspace
 
 
 class WatchSnapshotTests(unittest.TestCase):
     def setUp(self):
-        directory = temporary_directory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
+        self.root = workspace(self)
         self.item = self.root / "data"
         self.item.write_bytes(b"abc")
 

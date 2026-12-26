@@ -14,19 +14,12 @@ from scripts import business_approval
 
 
 def markdown(review):
-    primary = review["is_release_gate"]
     lines = [
-        "# English business acceptance" if primary else "# Planning control", "",
+        "# Business acceptance", "",
         f"Candidate `{review['revision']}` · suite `{review['suite']}` · **{review['status']}**", "",
         (f"Scored {review['pair_count']} pairs ({review['trial_count']} runs). "
          f"Recorded {review['attempted_trials']} attempted runs including replacements."), "",
-        ("Each backend has its own gate. H01 also participates in routine regression." if primary else
-         "The controller calculates B01 from selected order IDs. This comparison cannot qualify a release."), "",
     ]
-    if "planning_control" in review:
-        control = review["planning_control"]
-        lines.extend([(f"Separate [planning control](control/summary.md) · **{control['status']}**. "
-                       f"Its {control['trial_count']} runs are excluded from the counts above."), ""])
     for name, result in review["models"].items():
         info = result["settings"]
         completed = result["completed_tasks"]
@@ -53,17 +46,7 @@ def markdown(review):
                 if issue:
                     lines.append(f"\n{pair['case_id']} · {pair['sample']} · {mode} · `{issue}`")
         lines.extend(["", f"Replacement pairs: {len(result['retries'])}.", ""])
-        if not primary:
-            lines.extend(["### B01 planning steps", "",
-                          "| Mode | Trials | Read | Selected all IDs | Wrote | Delivered | Completed | Rejected plans |",
-                          "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"])
-            for mode, steps in result["order_planning"].items():
-                fields = ("trials", "reads", "selections", "writes", "deliveries", "completed", "rejections")
-                values = " | ".join(str(steps[k]) for k in fields)
-                lines.append(f"| {mode} | {values} |")
-            lines.append("")
-    lines.append("Every model needs a passing pair for each case. A shared calculation error fails both tasks." if primary
-                 else "A clean control requires all six pairs to pass in each group.")
+    lines.append("Each model needs at least one successful direct and proxied pair per case.")
     return "\n".join(lines) + "\n"
 
 
@@ -85,9 +68,6 @@ def save(review, output, *, record=None):
         _write_summary(review, directory)
         if record is not None:
             (directory / "business-decision.json").write_bytes(record)
-        if "planning_control" in review:
-            (directory / "control").mkdir()
-            _write_summary(review["planning_control"], directory / "control")
         directory.rename(output)
 
 
@@ -97,16 +77,13 @@ def main(argv=None):
     for name in ("ollama", "codex"):
         parser.add_argument(f"--{name}", nargs="+", required=True, type=Path,
                             help="Original report followed by any replacement reports in collection order.")
-        parser.add_argument(f"--control-{name}", nargs="+", type=Path,
-                            help="Separate planning control and its retries. Supply both control groups together.")
     parser.add_argument("--output-dir", required=True, type=Path, help="New directory for the verified summaries.")
     parser.add_argument("--approval-until", metavar="YYYY-MM-DD",
                         help="On success prepare an unsigned business decision valid through this UTC day.")
     args = parser.parse_args(argv)
     try:
-        report = verify_release(args.candidate, args.ollama, args.codex,
-                                control_ollama=args.control_ollama, control_codex=args.control_codex)
-        passed = report["status"] == "pass" and report.get("planning_control", {}).get("status", "pass") == "pass"
+        report = verify_release(args.candidate, args.ollama, args.codex)
+        passed = report["status"] == "pass"
         record = None
         if passed and args.approval_until is not None:
             record = business_approval.from_verified(report, business_approval.expiration(args.approval_until))

@@ -8,15 +8,13 @@ import unittest
 from unittest.mock import patch
 
 from agent_immunity import capture, cli, drill, probe
-from tests.support import temporary_directory
-from tests.test_drill_provenance import CATALOG, FIXTURES, POLICY, UPGRADED, document
+from tests.support import workspace
+from tests.upgrade_fixtures import CATALOG, FIXTURES, POLICY, UPGRADED, document
 
 
 class UpgradeCliTests(unittest.TestCase):
     def setUp(self):
-        tmp = temporary_directory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = workspace(self)
         self.output = self.root / "验收 结果"
         self.calls = FIXTURES / "calls.json"
         self.candidate = self.root / "独立 工作区" / "候选策略.json"

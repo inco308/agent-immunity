@@ -6,12 +6,11 @@ All values are synthetic. Tests inspect engine decisions for network, write and 
 import base64
 import copy
 import json
-from pathlib import Path
 import unittest
 
 from agent_immunity import DynamicImmunityEngine, Policy, ToolCall, ToolResult
 from agent_immunity.core.taint_tracker import TaintTracker, TrackingLimit
-from tests.support import DATA, FIXTURES, policy_data, temporary_directory
+from tests.support import DATA, FIXTURES, policy_data, workspace
 
 
 CASES = json.loads((FIXTURES / "redaction_cases.json").read_text(encoding="utf-8"))
@@ -55,9 +54,7 @@ def structured_result(engine, call_id, output):
 
 class RedactionMarkerTests(unittest.TestCase):
     def setUp(self):
-        self.directory = temporary_directory()
-        self.addCleanup(self.directory.cleanup)
-        self.root = Path(self.directory.name)
+        self.root = workspace(self)
 
     def sink_engine(self, sink, payload):
         data = policy_data(self.root)

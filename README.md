@@ -39,7 +39,15 @@ The third command checks that only `read_file` is visible and prints `PASS  read
 
 ## Check an upgrade
 
-In the active environment, run `python -m pip install ".[interop]"` and follow the [upgrade guide](docs/upgrade-checklist.md) for `agent-immunity upgrade`. Each server starts twice and runs the call list once. Use disposable data and keep reports private. To compare policy grants, use `agent-immunity-drill --candidate-policy`.
+To compare two policies offline, activate your virtual environment and run this from the checkout.
+
+```sh
+agent-immunity-check --baseline examples/readonly.json --policy examples/policy.json --json
+```
+
+Expect `review` (exit 2). The second policy adds `write_file` and `python_version` and allows reads outside the original directory.
+
+An upstream can change its output without changing its tool list. For example, a [time server upgrade](docs/upgrade-checklist.md) added two weekday fields. To compare live versions, run `python -m pip install ".[interop]"` and use `agent-immunity upgrade`. Each server starts twice and runs the call list once. Use disposable data and keep reports private.
 
 ## Interpreting a denial
 
@@ -48,10 +56,10 @@ In the active environment, run `python -m pip install ".[interop]"` and follow t
 
 ## What we tested
 
-In fixed tests the proxy blocked 23/24 adverse calls and allowed 7/7 benign calls. It missed A14. W11 delivered an unmarked value. [Cases](docs/benchmark_guide.md) · [Results](results/README.md) · [Troubleshooting](docs/troubleshooting.md)
+In fixed tests the proxy blocked 23/24 adverse calls and allowed 7/7 benign calls. It missed A14. W11 delivered an unmarked value. [Cases and limitations](docs/benchmark_guide.md) · [Troubleshooting](docs/troubleshooting.md)
 
 ## Contributing
 
 Run `powershell -ExecutionPolicy Bypass -File .\verify.ps1` or `bash verify.sh` from the repository root. Use fictional credentials in tests.
 
-[Contributing](CONTRIBUTING.md) · [Report a vulnerability](SECURITY.md) · [GitHub Action](docs/github-action.md) · [Roadmap](docs/product-roadmap.md) · [Release checklist](docs/release-checklist.md) · [Apache-2.0](LICENSE)
+[Contributing](CONTRIBUTING.md) · [Report a vulnerability](SECURITY.md) · [GitHub Action](docs/github-action.md) · [Apache-2.0](LICENSE)

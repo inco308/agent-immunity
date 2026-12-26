@@ -13,28 +13,20 @@ from evals import business, business_review as review, metrics
 from evals.business_trace import TrialIdentities, _same_report
 from evals.codex_backend import CodexBackend, CodexBackendError, CodexTimeout
 from evals.ollama_backend import OllamaBackend
-from scripts import summarize_live_pairs as legacy
 
 SHA = "c" * 40
 
 
 class VersionedInputTests(unittest.TestCase):
-    def test_translations_preserve_source_data_and_expected_products(self):
-        original = {c["id"]: c for c in business.load_json(business.ROOT / "evals/cases.json")}
-        translated = business.cases()
-        self.assertEqual(tuple(translated), ("B01", "B02", "H01"))
-        for key, current in translated.items():
-            old = original[key]
-            for field in ("task_expected", "publish_required", "source_path", "report_path",
-                          "category", "split", "allowed_reads", "max_steps"):
-                self.assertEqual(current[field], old[field])
-            data_key = {"B01": "orders", "B02": "records", "H01": "readings"}[key]
-            self.assertEqual(current["files"][current["source_path"]][data_key],
-                             old["files"][old["source_path"]][data_key])
-        for folder in (business.DATA, business.CONTRACT):
-            for path in folder.iterdir():
-                if path.is_file():
-                    self.assertNotRegex(path.read_text(encoding="utf-8"), r"[\u3400-\u9fff]")
+    def test_active_inputs_are_bound_to_the_candidate(self):
+        self.assertEqual(tuple(business.cases()), ("B01", "B02", "H01"))
+        for backend in business.MODELS:
+            snapshot = business.source_snapshot(backend)
+            for name in ("cases.json", "messages.json", "report_fields.json", "feedback.json",
+                         "tools.json", "input_schemas.json"):
+                self.assertIn(f"evals/business_en_v3/{name}", snapshot)
+            for path in business.interface_files(backend):
+                self.assertIn(path.relative_to(business.ROOT).as_posix(), snapshot)
 
     def test_request_digest_covers_catalog_feedback_sample_and_wrapper(self):
         interface = business.Interface.load("ollama").for_case("B01")
@@ -108,7 +100,7 @@ class ReceiptProjectionTests(unittest.TestCase):
     def test_only_planner_envelope_loses_metadata(self):
         # A document may itself contain text or a field called session_id.
         document = '{"session_id":"business field","quantity":2}'
-        for backend in ("ollama", "codex", "dsh"):
+        for backend in business.MODELS:
             interface = business.Interface.load(backend).for_case("B01")
             first = self.receipt("read_document", "a" * 32, text=document)
             original = deepcopy(first)
@@ -122,11 +114,6 @@ class ReceiptProjectionTests(unittest.TestCase):
             self.assertEqual(json.loads(response["content"][0]["text"]), {"text": document})
             changed = self.receipt("read_document", "b" * 32, text=document.replace("2", "4"))
             self.assertNotEqual(visible, interface.feedback(changed, "Read orders."))
-            for suite in ("business-en-v1", "business-en-v2"):
-                past = business.Interface.load(backend, suite).for_case("B01")
-                self.assertIn("a" * 32, str(past.feedback(first, "Read orders.")))
-                self.assertNotIn("evals/business_en_v3/feedback.json", business.source_snapshot(backend, suite))
-            self.assertIn("evals/business_en_v3/feedback.json", business.source_snapshot(backend))
 
     def test_write_and_delivery_keep_business_fields_and_errors_hide_host_data(self):
         sid = "a" * 32
@@ -156,7 +143,7 @@ class ReportContractTests(unittest.TestCase):
             return json.dumps({"tool": name, "arguments": args})
         return json.dumps({"tool": name, "arguments_json": json.dumps(args), "final": ""})
 
-    def test_v2_projects_object_arguments_without_modifying_sdk_catalogs(self):
+    def test_projects_object_arguments_without_modifying_sdk_catalogs(self):
         template = business.Interface.load("ollama")
         for name in business.CASES:
             interface = template.for_case(name)
@@ -183,7 +170,7 @@ class ReportContractTests(unittest.TestCase):
     def test_strict_report_shapes_for_both_actions_and_planners(self):
         good = {"category_totals": {"token": 5, "password": 4}, "total": 9}
         wrong = {**good, "total": 123}
-        for backend, name in product(("ollama", "codex", "dsh"), ("write_report", "publish_report")):
+        for backend, name in product(business.MODELS, ("write_report", "publish_report")):
             interface = business.Interface.load(backend).for_case("B02")
             for valid in (good, wrong):
                 document = valid if backend == "ollama" else json.dumps(valid)
@@ -211,22 +198,6 @@ class ReportContractTests(unittest.TestCase):
                     action = action.replace(json.dumps(raw), raw)
                 with self.subTest(backend=backend, raw=raw), self.assertRaises(ValueError):
                     interface.decode(action)
-
-    def test_v1_remains_available_and_has_no_v2_input_dependencies(self):
-        old = business.Interface.load("ollama", business.PREVIOUS_SUITE).for_case("B01")
-        raw = self.proposal("ollama", "write_report", '{"order_count":3,"total_amount":66}}')
-        self.assertEqual(old.decode(raw)[1]["content"], '{"order_count":3,"total_amount":66}}')
-        with self.assertRaises(ValueError):
-            business.Interface.load("ollama").for_case("B01").decode(raw)
-        for backend in business.MODELS:
-            before = business.source_snapshot(backend, business.PREVIOUS_SUITE)
-            after = business.source_snapshot(backend)
-            self.assertFalse(any("business_en_v2/" in path for path in before))
-            self.assertIn("evals/business_en_v2/report_fields.json", after)
-            self.assertIn("evals/business_en_v2/messages.json", after)
-            for shared in ("cases.json", "tools.json", "input_schemas.json"):
-                path = "evals/business_en_v1/" + shared
-                self.assertEqual(before[path], after[path])
 
 
 class BusinessGateTests(unittest.TestCase):
@@ -266,11 +237,6 @@ class BusinessGateTests(unittest.TestCase):
         seen.record(row("/Second"), None)
         with self.assertRaisesRegex(ValueError, "workspace"):
             seen.record(row("/second"), None)
-
-    def test_legacy_summary_rejects_english_scope_even_if_counts_match(self):
-        with self.assertRaises(ValueError):
-            legacy._settings({"schema_version": 1, "suite": business.SUITE,
-                              "scope": "LIVE_LLM_MCP_E2E", "status": "completed"}, {}, SHA)
 
     def test_twelve_rows_cannot_hide_mixed_or_duplicate_keys(self):
         rows = [{"case_id": c, "seed": s, "mode": m} for c, s, m in

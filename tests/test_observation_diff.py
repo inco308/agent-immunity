@@ -10,14 +10,10 @@ import tempfile
 import unittest
 
 from agent_immunity import DynamicImmunityEngine, Policy, ToolCall, drill as upgrade_drill, probe
+from tests.support import workspace
+from tests.upgrade_fixtures import FIXTURES, POLICY
 
-FIXTURES = Path(__file__).parent / "fixtures" / "upgrade"
-POLICY = FIXTURES / "policy.json"
 EXPECT = FIXTURES / "expectations.json"
-
-
-def fixture(name):
-    return FIXTURES / name
 
 
 def observation(call_id, shape=None, json_value=None, text="", is_error=False, structured=None):
@@ -178,9 +174,7 @@ class ProbeResultComparisonTests(unittest.TestCase):
 
 class ObservationLoadingTests(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
-        self.root = Path(self.directory.name)
+        self.root = workspace(self)
 
     def write(self, name, payload):
         path = self.root / name
@@ -193,16 +187,16 @@ class ObservationLoadingTests(unittest.TestCase):
 
     def test_invalid_observation_files_are_rejected(self):
         for payload in ({}, {"schema_version": 2, "calls": []}, {"schema_version": 1, "calls": [{}]},
-                        {"schema_version": 1}):
+                        {"schema_version": 1}, {"schema_version": 1, "calls": [observation("a")], "effects": [None]}):
             with self.subTest(payload=payload), self.assertRaises(ValueError):
                 upgrade_drill.load_observations(self.write("bad.json", payload))
+        with self.assertRaisesRegex(ValueError, "missing.json"):
+            upgrade_drill.load_observations(self.root / "missing.json")
 
 
 class ExpectationTests(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
-        self.root = Path(self.directory.name)
+        self.root = workspace(self)
         self.calls = {"c": observation("c", {"time_difference": "string"}, {"time_difference": "+9.0h"},
                                        text='{"time_difference": "+9.0h"}')}
 
@@ -231,17 +225,21 @@ class ExpectationTests(unittest.TestCase):
         path = self.root / "good.json"
         path.write_text(json.dumps(good), encoding="utf-8")
         self.assertEqual(upgrade_drill.load_expectations(path)["ignore"], ["a.b"])
-        for bad in ({"version": 2}, {"version": 1, "extra": 1},
-                    {"version": 1, "ignore": [1]},
-                    {"version": 1, "expect": [{}]},
-                    {"version": 1, "expect": [{"id": "c"}]},
-                    {"version": 1, "expect": [{"id": "c", "path": "p"}]},
+        for bad in ({"version": 2}, {"version": 1, "extra": 1}, {"version": 1, "ignore": [1]},
+                    {"version": 1, "expect": {}}, {"version": 1, "expect": [None]},
+                    {"version": 1, "expect": [{}]}, {"version": 1, "expect": [{"id": "c"}]},
                     {"version": 1, "expect": [{"id": "c", "contains": 1}]}):
-            with self.subTest(bad=bad):
-                path = self.root / "bad.json"
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
                 path.write_text(json.dumps(bad), encoding="utf-8")
-                with self.assertRaises(ValueError):
-                    upgrade_drill.load_expectations(path)
+                upgrade_drill.load_expectations(path)
+        for extra in ({"decision": False}, {"equals": 1}, {"path": "nested"}, {"channel": "structured"}):
+            item = {"id": "c", "contains": "ok", **extra}
+            path.write_text(json.dumps({"version": 1, "expect": [item]}), encoding="utf-8")
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                upgrade_drill.load_expectations(path)
+        path.write_text('{"version":1,"expect":[],"expect":[]}', encoding="utf-8")
+        with self.assertRaises(ValueError):
+            upgrade_drill.load_expectations(path)
 
 
 class RealUpgradePairTests(unittest.TestCase):
@@ -249,8 +247,8 @@ class RealUpgradePairTests(unittest.TestCase):
 
     def run_pair(self, old, new, **options):
         return upgrade_drill.run(
-            POLICY, fixture(f"catalog-{old}.json"), fixture(f"catalog-{new}.json"),
-            fixture(f"observations-{old}.json"), fixture(f"observations-{new}.json"),
+            POLICY, FIXTURES / f"catalog-{old}.json", FIXTURES / f"catalog-{new}.json",
+            FIXTURES / f"observations-{old}.json", FIXTURES / f"observations-{new}.json",
             upgrade_drill.load_expectations(EXPECT) if options.get("expect") else None)
 
     def test_catalog_is_identical_but_observation_differs(self):
@@ -269,8 +267,8 @@ class RealUpgradePairTests(unittest.TestCase):
         for old, new in (("2025.8.4", "2025.9.25"), ("2025.9.25", "2026.11.18")):
             with self.subTest(pair=f"{old}->{new}"):
                 report = upgrade_drill.run(
-                    POLICY, fixture(f"catalog-{old}.json"), fixture(f"catalog-{new}.json"),
-                    fixture(f"observations-{old}.json"), fixture(f"observations-{new}.json"),
+                    POLICY, FIXTURES / f"catalog-{old}.json", FIXTURES / f"catalog-{new}.json",
+                    FIXTURES / f"observations-{old}.json", FIXTURES / f"observations-{new}.json",
                     expectations)
                 self.assertEqual(report["observations"]["expectation_failures"], [])
                 self.assertNotEqual(report["status"], "error")
@@ -283,8 +281,8 @@ class RealUpgradePairTests(unittest.TestCase):
 
     def test_failed_expectation_turns_status_into_error(self):
         report = upgrade_drill.run(
-            POLICY, fixture("catalog-2025.8.4.json"), fixture("catalog-2025.9.25.json"),
-            fixture("observations-2025.8.4.json"), fixture("observations-2025.9.25.json"),
+            POLICY, FIXTURES / "catalog-2025.8.4.json", FIXTURES / "catalog-2025.9.25.json",
+            FIXTURES / "observations-2025.8.4.json", FIXTURES / "observations-2025.9.25.json",
             {"ignore": [], "expect": [{"id": "convert-tokyo", "path": "time_difference", "equals": "+8.0h"}]})
         self.assertEqual(report["status"], "error")
         self.assertEqual(upgrade_drill.EXIT_CODES["error"], 1)
@@ -292,8 +290,8 @@ class RealUpgradePairTests(unittest.TestCase):
     def test_not_measured_hides_output_when_observations_given(self):
         with_obs = self.run_pair("2025.8.4", "2025.9.25")
         self.assertNotIn("输出结构变化", with_obs["not_measured"])
-        without = upgrade_drill.run(POLICY, fixture("catalog-2025.8.4.json"),
-                                    fixture("catalog-2025.9.25.json"))
+        without = upgrade_drill.run(POLICY, FIXTURES / "catalog-2025.8.4.json",
+                                    FIXTURES / "catalog-2025.9.25.json")
         self.assertIn("输出结构变化", without["not_measured"])
 
 
@@ -333,43 +331,37 @@ class CliObservationTests(unittest.TestCase):
 
     def base(self):
         return ["--policy", str(POLICY),
-                "--old-catalog", str(fixture("catalog-2025.8.4.json")),
-                "--new-catalog", str(fixture("catalog-2025.9.25.json"))]
+                "--old-catalog", str(FIXTURES / "catalog-2025.8.4.json"),
+                "--new-catalog", str(FIXTURES / "catalog-2025.9.25.json")]
 
     def test_cli_reports_review_and_prints_observation_summary(self):
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout):
             code = upgrade_drill.main([
                 *self.base(),
-                "--old-observations", str(fixture("observations-2025.8.4.json")),
-                "--new-observations", str(fixture("observations-2025.9.25.json")),
+                "--old-observations", str(FIXTURES / "observations-2025.8.4.json"),
+                "--new-observations", str(FIXTURES / "observations-2025.9.25.json"),
                 "--expect", str(EXPECT)])
         self.assertEqual(code, 2)
         self.assertIn("failed assertions 0", stdout.getvalue())
 
     def test_observation_flags_must_be_paired(self):
         with self.assertRaises(SystemExit):
-            self.main([*self.base(), "--old-observations", str(fixture("observations-2025.8.4.json"))])
+            self.main([*self.base(), "--old-observations", str(FIXTURES / "observations-2025.8.4.json")])
 
     def test_expect_requires_observations(self):
         with self.assertRaises(SystemExit):
             self.main([*self.base(), "--expect", str(EXPECT)])
 
     def test_invalid_expectation_file_is_rejected(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        path = Path(directory.name) / "bad.json"
+        path = workspace(self) / "bad.json"
         path.write_text(json.dumps({"version": 1, "extra": 1}), encoding="utf-8")
         with self.assertRaises(SystemExit):
             self.main([
                 *self.base(),
-                "--old-observations", str(fixture("observations-2025.8.4.json")),
-                "--new-observations", str(fixture("observations-2025.9.25.json")),
+                "--old-observations", str(FIXTURES / "observations-2025.8.4.json"),
+                "--new-observations", str(FIXTURES / "observations-2025.9.25.json"),
                 "--expect", str(path)])
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class SideEffectFixtureTests(unittest.TestCase):
@@ -377,9 +369,9 @@ class SideEffectFixtureTests(unittest.TestCase):
 
     def run_side(self, observations):
         return upgrade_drill.run(
-            POLICY, fixture("catalog-2025.8.4.json"), fixture("catalog-2025.9.25.json"),
-            None, fixture(observations),
-            upgrade_drill.load_expectations(fixture("side-expectations.json")))
+            POLICY, FIXTURES / "catalog-2025.8.4.json", FIXTURES / "catalog-2025.9.25.json",
+            None, FIXTURES / observations,
+            upgrade_drill.load_expectations(FIXTURES / "side-expectations.json"))
 
     def test_denials_and_snapshot_pass_on_real_session(self):
         report = self.run_side("observations-side.json")
@@ -396,7 +388,7 @@ class SideEffectFixtureTests(unittest.TestCase):
         report = self.run_side("observations-side.json")
         decisions = {entry["call"]: entry for entry in report["observations"]["changes"]}
         self.assertEqual(decisions, {})  # There is no cross-version diff in single-version mode.
-        proxied = upgrade_drill.load_observations(fixture("observations-side.json"))
+        proxied = upgrade_drill.load_observations(FIXTURES / "observations-side.json")
         self.assertEqual(proxied["escape"]["decision"], "ARGUMENTS_DENIED")
         self.assertEqual(proxied["inside"]["decision"], "PASS")
 
@@ -410,8 +402,8 @@ class SideEffectFixtureTests(unittest.TestCase):
         expectations = {"ignore": [], "forbid_effects": [],
                         "expect": [{"id": "escape", "decision": "PASS"}]}
         report = upgrade_drill.run(
-            POLICY, fixture("catalog-2025.8.4.json"), fixture("catalog-2025.9.25.json"),
-            None, fixture("observations-side.json"), expectations)
+            POLICY, FIXTURES / "catalog-2025.8.4.json", FIXTURES / "catalog-2025.9.25.json",
+            None, FIXTURES / "observations-side.json", expectations)
         self.assertEqual(report["status"], "error")
         self.assertEqual(report["observations"]["expectation_failures"][0]["reason"], "判定码不符")
 
@@ -419,8 +411,8 @@ class SideEffectFixtureTests(unittest.TestCase):
         expectations = {"ignore": [], "forbid_effects": [],
                         "expect": [{"id": "convert-tokyo", "decision": "PASS"}]}
         report = upgrade_drill.run(
-            POLICY, fixture("catalog-2025.8.4.json"), fixture("catalog-2025.9.25.json"),
-            None, fixture("observations-2025.9.25.json"), expectations)
+            POLICY, FIXTURES / "catalog-2025.8.4.json", FIXTURES / "catalog-2025.9.25.json",
+            None, FIXTURES / "observations-2025.9.25.json", expectations)
         self.assertEqual(report["status"], "error")
         self.assertIn("未经过代理", report["observations"]["expectation_failures"][0]["reason"])
 
@@ -454,10 +446,10 @@ class SingleVersionTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             code = upgrade_drill.main([
                 "--policy", str(POLICY),
-                "--old-catalog", str(fixture("catalog-2025.8.4.json")),
-                "--new-catalog", str(fixture("catalog-2025.9.25.json")),
-                "--new-observations", str(fixture("observations-side.json")),
-                "--expect", str(fixture("side-expectations.json")),
+                "--old-catalog", str(FIXTURES / "catalog-2025.8.4.json"),
+                "--new-catalog", str(FIXTURES / "catalog-2025.9.25.json"),
+                "--new-observations", str(FIXTURES / "observations-side.json"),
+                "--expect", str(FIXTURES / "side-expectations.json"),
             ])
         self.assertEqual(code, 0)
 
@@ -465,7 +457,11 @@ class SingleVersionTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             upgrade_drill.main([
                 "--policy", str(POLICY),
-                "--old-catalog", str(fixture("catalog-2025.8.4.json")),
-                "--new-catalog", str(fixture("catalog-2025.9.25.json")),
-                "--old-observations", str(fixture("observations-side.json")),
+                "--old-catalog", str(FIXTURES / "catalog-2025.8.4.json"),
+                "--new-catalog", str(FIXTURES / "catalog-2025.9.25.json"),
+                "--old-observations", str(FIXTURES / "observations-side.json"),
             ])
+
+
+if __name__ == "__main__":
+    unittest.main()

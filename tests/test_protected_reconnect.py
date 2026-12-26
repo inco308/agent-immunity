@@ -4,12 +4,11 @@ from contextlib import closing
 from hashlib import sha256
 import json
 import os
-from pathlib import Path
 import unittest
 from uuid import uuid4
 
 from scripts.workflow_observer import Receivers, snapshot
-from tests.support import DATA, FIXTURES, policy_data, temporary_directory
+from tests.support import DATA, FIXTURES, policy_data, workspace
 from tests.test_mcp_stdio import Client
 
 FIRST, SECOND = "AI_TEST_PROTECTED_A", "AI_TEST_PROTECTED_B"
@@ -19,9 +18,7 @@ PUBLIC = DATA["second_secret"][:-1] + "X"
 
 class ProtectedReconnectTests(unittest.TestCase):
     def setUp(self):
-        temp = temporary_directory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name) / "workspace"
+        self.root = workspace(self) / "workspace"
         self.root.mkdir()
         self.audit = self.root.parent / "audit.jsonl"
         self.probe = self.root / "probe.py"

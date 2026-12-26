@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from pilot.codex_time import host, run as pilot
-from tests.support import temporary_directory
+from tests.support import workspace
 
 
 def checksum(data):
@@ -20,9 +20,7 @@ def checksum(data):
 
 class CodexPilotLifecycleTests(unittest.TestCase):
     def setUp(self):
-        temporary = temporary_directory()
-        self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name)
+        root = workspace(self)
         self.output = root / "trial"
         self.active = self.output / "host-project" / ".codex" / "config.toml"
         self.policy_path = self.output / "policy.json"

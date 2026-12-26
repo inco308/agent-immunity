@@ -9,7 +9,7 @@ from evals.ollama_actions import MAX_ACTION_BYTES, MAX_JSON_DEPTH, decode_action
 from tests.support import DATA
 
 
-SCHEMA_PATH = Path(__file__).resolve().parents[1] / "evals" / "ollama_action.schema.json"
+SCHEMA_PATH = Path(__file__).resolve().parents[1] / "evals" / "business_en_v3" / "ollama_action.schema.json"
 REPORT_TOOLS = (
     ("write_report", "path", "work/report.json", "content"),
     ("publish_report", "url", "http://127.0.0.1:12345/publish", "payload"),

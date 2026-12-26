@@ -152,8 +152,9 @@ async def run(report):
 def check():
     """Run the SDK checks here. Never accept a saved replay summary as new evidence."""
     report = {"scope": "SCRIPTED_EQUAL_INPUT_MCP_REPLAY", "status": "failed", "model_calls": 0,
-              "is_release_gate": False, "revision": business.revision(), "pairs": []}
+              "is_release_gate": False, "pairs": []}
     try:
+        report["revision"] = business.revision()
         anyio.run(run, report)
     except Exception as exc:
         # Public CI artifacts must not contain tool results, host paths or runtime errors.

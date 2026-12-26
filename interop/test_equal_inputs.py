@@ -54,3 +54,11 @@ class EqualInputTests(unittest.TestCase):
         self.assertFalse(report["is_release_gate"])
         self.assertEqual(report["error_type"], "ValueError")
         self.assertNotIn("private path", output.getvalue())
+
+    def test_missing_git_metadata_fails_before_launching_servers(self):
+        with patch.object(replay.business, "revision", side_effect=OSError("private path")), \
+                patch.object(replay, "run") as run:
+            report = replay.check()
+        run.assert_not_called()
+        self.assertEqual((report["status"], report["error_type"]), ("failed", "OSError"))
+        self.assertNotIn("private path", str(report))

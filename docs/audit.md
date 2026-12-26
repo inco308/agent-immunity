@@ -56,8 +56,6 @@ An audit failure before dispatch prevents the call from reaching the upstream. A
 - Give each gateway process its own file. Multiple writers have no coordination.
 - Reads, writes and network activity inside an upstream tool require separate observation.
 
-For implementations with chained auditing and decision receipts, see the [comparison of related projects](competitive-landscape.md).
-
 <a name="与内存事件的关系"></a>
 
 ## Relationship to in-memory events
@@ -76,4 +74,4 @@ grep '"event": "decision"' artifacts/audit.jsonl
 python -c "import collections,json; print(collections.Counter(json.loads(line)['code'] for line in open('artifacts/audit.jsonl', encoding='utf-8')))"
 ```
 
-Use the tool label and code to identify the recorded decision. The log omits request IDs, session IDs and arguments, so identical calls can produce indistinguishable entries. To investigate a particular write, use host or upstream records with request-level correlation, or use `agent-immunity-probe --watch` to compare directory snapshots. See [step 7 of the upgrade checklist](upgrade-checklist.md#7-verify-side-effects).
+Use the tool label and code to identify the recorded decision. The log omits request IDs, session IDs and arguments, so identical calls can produce indistinguishable entries. To investigate a particular write, use host or upstream records with request-level correlation, or use `agent-immunity-probe --watch` to compare directory snapshots. See [checking side effects](upgrade-checklist.md#verify-side-effects).
